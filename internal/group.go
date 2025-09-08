@@ -3,6 +3,7 @@ package internal
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -64,12 +65,7 @@ func (pairs runOncePairs) runOncePairFor(nodeID uint) runOncePair {
 }
 
 func (pairs runOncePairs) hasRunOncePair(pair runOncePair) bool {
-	for i := range pairs {
-		if pairs[i] == pair {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(pairs, pair)
 }
 
 func (pairs runOncePairs) hasBeforeAllFor(containerID uint) bool {
