@@ -158,6 +158,16 @@ func runSerial(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig t
 	return suite
 }
 
+type parallelSuiteReporter struct {
+	reporters.Reporter
+	suiteSucceeded bool
+}
+
+func (reporter *parallelSuiteReporter) SuiteDidEnd(report types.Report) {
+	reporter.suiteSucceeded = report.SuiteSucceeded
+	reporter.Reporter.SuiteDidEnd(report)
+}
+
 func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string) TestSuite {
 	type procResult struct {
 		proc                 int
@@ -168,7 +178,7 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 
 	numProcs := cliConfig.ComputedProcs()
 	procOutput := make([]*bytes.Buffer, numProcs)
-	procExitResult := make([]string, numProcs)
+	procResultsByID := make([]procResult, numProcs)
 	coverProfiles := []string{}
 
 	blockProfiles := []string{}
@@ -178,7 +188,8 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 
 	procResults := make(chan procResult)
 
-	server, err := parallel_support.NewServer(numProcs, reporters.NewDefaultReporter(reporterConfig, formatter.ColorableStdOut))
+	reporter := &parallelSuiteReporter{Reporter: reporters.NewDefaultReporter(reporterConfig, formatter.ColorableStdOut)}
+	server, err := parallel_support.NewServer(numProcs, reporter)
 	command.AbortIfError("Failed to start parallel spec server", err)
 	server.Start()
 	defer server.Close()
@@ -250,7 +261,7 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 		result := <-procResults
 		passed = passed && result.passed
 		suite.HasProgrammaticFocus = suite.HasProgrammaticFocus || result.hasProgrammaticFocus
-		procExitResult[result.proc-1] = result.exitResult
+		procResultsByID[result.proc-1] = result
 	}
 	if passed {
 		suite.State = TestSuiteStatePassed
@@ -258,8 +269,11 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 		suite.State = TestSuiteStateFailed
 	}
 
+	reportProcessFailures := false
 	select {
 	case <-server.GetSuiteDone():
+		// SuiteDidEnd records the result before the server closes this channel.
+		reportProcessFailures = reporter.suiteSucceeded && !passed
 		fmt.Println("")
 	case <-time.After(time.Second):
 		//one of the nodes never finished reporting to the server.  Something must have gone wrong.
@@ -271,7 +285,7 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 			fmt.Fprint(formatter.ColorableStdErr, formatter.F("{{bold}}Output from proc %d:{{/}}\n", proc))
 			fmt.Fprintln(os.Stderr, formatter.Fi(1, "%s", procOutput[proc-1].String()))
 			fmt.Fprint(formatter.ColorableStdErr, formatter.F("{{bold}}Exit result of proc %d:{{/}}\n", proc))
-			fmt.Fprintln(os.Stderr, formatter.Fi(1, "%s\n", procExitResult[proc-1]))
+			fmt.Fprintln(os.Stderr, formatter.Fi(1, "%s\n", procResultsByID[proc-1].exitResult))
 		}
 		fmt.Fprintf(os.Stderr, "** End **")
 	}
@@ -281,7 +295,10 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 		if proc == 1 && checkForNoTestsWarning(procOutput[0]) && cliConfig.RequireSuite {
 			suite.State = TestSuiteStateFailed
 		}
-		if strings.Contains(output, "deprecated Ginkgo functionality") {
+		result := procResultsByID[proc-1]
+		if reportProcessFailures && !result.passed {
+			fmt.Fprintf(os.Stderr, "Parallel process %d returned %s after Ginkgo reported a successful suite.\n%s", proc, result.exitResult, output)
+		} else if strings.Contains(output, "deprecated Ginkgo functionality") {
 			fmt.Fprintln(os.Stderr, output)
 		}
 	}
