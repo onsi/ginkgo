@@ -9,45 +9,66 @@ import (
 )
 
 var _ = Describe("Failing Specs", func() {
-	It("reports failing Go examples after parallel Ginkgo specs pass", func() {
+	It("reports a failing Go example once, from process 1, after parallel Ginkgo specs pass", func() {
+		GinkgoT().Setenv("GINKGO_RUN_GO_TESTS_ON_ALL_PROCS", "")
 		fm.MountFixture("mixed_example")
-		session := startGinkgo(fm.PathTo("mixed_example"), "--no-color", "--procs=2")
+		session := startGinkgo(fm.PathTo("mixed_example"), "--no-color", "--procs=3")
 		Eventually(session).Should(gexec.Exit(1))
 
 		Expect(string(session.Out.Contents())).To(ContainSubstring("SUCCESS! -- 1 Passed | 0 Failed"))
 		stderr := string(session.Err.Contents())
-		Expect(stderr).To(ContainSubstring("--- FAIL: Example"))
-		Expect(stderr).To(ContainSubstring("actual example output"))
-		Expect(stderr).To(ContainSubstring("expected example output"))
 		Expect(strings.Count(stderr, "--- FAIL: Example")).To(Equal(1))
-		Expect(stderr).To(ContainSubstring("1 other parallel process exited unsuccessfully with the same output as a process shown above."))
-		Expect(stderr).To(ContainSubstring("run outside of Ginkgo, on every parallel process"))
-	})
-
-	It("prints a failing Go example once even when every process reports deprecations", func() {
-		fm.MountFixture("mixed_example_deprecated")
-		session := startGinkgo(fm.PathTo("mixed_example_deprecated"), "--no-color", "--procs=3")
-		Eventually(session).Should(gexec.Exit(1))
-
-		stderr := string(session.Err.Contents())
-		Expect(strings.Count(stderr, "--- FAIL: Example")).To(Equal(1))
-		Expect(stderr).To(ContainSubstring("2 other parallel processes exited unsuccessfully with the same output as a process shown above."))
-		Expect(stderr).To(ContainSubstring("run outside of Ginkgo, on every parallel process"))
-	})
-
-	It("prints distinct parallel process failures separately and only hints when outputs repeat", func() {
-		fm.MountFixture("distinct_failures")
-		session := startGinkgo(fm.PathTo("distinct_failures"), "--no-color", "--procs=3")
-		Eventually(session).Should(gexec.Exit(1))
-
-		stderr := string(session.Err.Contents())
 		Expect(stderr).To(ContainSubstring("Parallel process 1 returned"))
-		Expect(stderr).To(ContainSubstring("plain test failure unique to process 1"))
-		Expect(stderr).To(ContainSubstring("Parallel process 2 returned"))
-		Expect(stderr).To(ContainSubstring("plain test failure unique to process 2"))
-		Expect(stderr).NotTo(ContainSubstring("Parallel process 3 returned"))
+		Expect(stderr).To(ContainSubstring("actual example output"))
 		Expect(stderr).NotTo(ContainSubstring("with the same output"))
 		Expect(stderr).NotTo(ContainSubstring("run outside of Ginkgo"))
+	})
+
+	Context("when plain Go tests run on every process", func() {
+		BeforeEach(func() {
+			GinkgoT().Setenv("GINKGO_RUN_GO_TESTS_ON_ALL_PROCS", "1")
+		})
+
+		It("reports failing Go examples after parallel Ginkgo specs pass", func() {
+			fm.MountFixture("mixed_example")
+			session := startGinkgo(fm.PathTo("mixed_example"), "--no-color", "--procs=2")
+			Eventually(session).Should(gexec.Exit(1))
+
+			Expect(string(session.Out.Contents())).To(ContainSubstring("SUCCESS! -- 1 Passed | 0 Failed"))
+			stderr := string(session.Err.Contents())
+			Expect(stderr).To(ContainSubstring("--- FAIL: Example"))
+			Expect(stderr).To(ContainSubstring("actual example output"))
+			Expect(stderr).To(ContainSubstring("expected example output"))
+			Expect(strings.Count(stderr, "--- FAIL: Example")).To(Equal(1))
+			Expect(stderr).To(ContainSubstring("1 other parallel process exited unsuccessfully with the same output as a process shown above."))
+			Expect(stderr).To(ContainSubstring("run outside of Ginkgo, on every parallel process"))
+		})
+
+		It("prints a failing Go example once even when every process reports deprecations", func() {
+			fm.MountFixture("mixed_example_deprecated")
+			session := startGinkgo(fm.PathTo("mixed_example_deprecated"), "--no-color", "--procs=3")
+			Eventually(session).Should(gexec.Exit(1))
+
+			stderr := string(session.Err.Contents())
+			Expect(strings.Count(stderr, "--- FAIL: Example")).To(Equal(1))
+			Expect(stderr).To(ContainSubstring("2 other parallel processes exited unsuccessfully with the same output as a process shown above."))
+			Expect(stderr).To(ContainSubstring("run outside of Ginkgo, on every parallel process"))
+		})
+
+		It("prints distinct parallel process failures separately and only hints when outputs repeat", func() {
+			fm.MountFixture("distinct_failures")
+			session := startGinkgo(fm.PathTo("distinct_failures"), "--no-color", "--procs=3")
+			Eventually(session).Should(gexec.Exit(1))
+
+			stderr := string(session.Err.Contents())
+			Expect(stderr).To(ContainSubstring("Parallel process 1 returned"))
+			Expect(stderr).To(ContainSubstring("plain test failure unique to process 1"))
+			Expect(stderr).To(ContainSubstring("Parallel process 2 returned"))
+			Expect(stderr).To(ContainSubstring("plain test failure unique to process 2"))
+			Expect(stderr).NotTo(ContainSubstring("Parallel process 3 returned"))
+			Expect(stderr).NotTo(ContainSubstring("with the same output"))
+			Expect(stderr).NotTo(ContainSubstring("run outside of Ginkgo"))
+		})
 	})
 
 	Describe("when the tests contain failures", func() {
