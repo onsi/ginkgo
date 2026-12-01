@@ -20,6 +20,8 @@ import (
 	"github.com/onsi/ginkgo/v2/types"
 )
 
+var goTestTimingRegexp = regexp.MustCompile(`\(\d+(\.\d+)?s\)`)
+
 func RunCompiledSuite(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string) TestSuite {
 	suite.State = TestSuiteStateFailed
 	suite.HasProgrammaticFocus = false
@@ -306,7 +308,8 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 	}
 
 	filterRanNothing := false
-	reportedProc, otherFailedProcs := 0, 0
+	failureCounts := map[string]int{}
+	collapsedProcs := 0
 	for proc := 1; proc <= cliConfig.ComputedProcs(); proc++ {
 		output := procOutput[proc-1].String()
 		if proc > 1 && strings.Contains(output, "testing: warning: no tests to run") {
@@ -316,22 +319,27 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 			suite.State = TestSuiteStateFailed
 		}
 		result := procResultsByID[proc-1]
-		if reportProcessFailures && !result.passed && reportedProc == 0 {
-			reportedProc = proc
+		if reportProcessFailures && !result.passed {
+			// go test timings differ between otherwise-identical failures
+			key := goTestTimingRegexp.ReplaceAllString(output, "(0.00s)")
+			failureCounts[key] += 1
+			if failureCounts[key] > 1 {
+				collapsedProcs += 1
+				continue
+			}
 			fmt.Fprintf(os.Stderr, "Parallel process %d returned %s after Ginkgo reported a successful suite.\n%s", proc, result.exitResult, output)
 			continue
-		}
-		if reportProcessFailures && !result.passed {
-			otherFailedProcs += 1
 		}
 		if strings.Contains(output, "deprecated Ginkgo functionality") {
 			fmt.Fprintln(os.Stderr, output)
 		}
 	}
-	if reportedProc > 0 {
-		if otherFailedProcs > 0 {
-			fmt.Fprintf(os.Stderr, "%d other parallel process(es) also exited unsuccessfully; only the output from process %d is shown.\n", otherFailedProcs, reportedProc)
-		}
+	if collapsedProcs == 1 {
+		fmt.Fprintln(os.Stderr, "1 other parallel process exited unsuccessfully with the same output as a process shown above.")
+	} else if collapsedProcs > 1 {
+		fmt.Fprintf(os.Stderr, "%d other parallel processes exited unsuccessfully with the same output as a process shown above.\n", collapsedProcs)
+	}
+	if collapsedProcs > 0 {
 		fmt.Fprintln(os.Stderr, "Plain Go tests, examples, and benchmarks run outside of Ginkgo, on every parallel process.  Run with --procs=1 to see their output once.")
 	}
 
