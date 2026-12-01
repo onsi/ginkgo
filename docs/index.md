@@ -2844,6 +2844,46 @@ You can call `Skip` in any subject or setup nodes.  If called in a `BeforeEach`,
 
 You cannot call `Skip` in a container node - `Skip` only applies during the Run Phase, not the Tree Construction Phase.
 
+#### Testing helpers that call Skip or Fail
+Suites often grow helpers that wrap `Skip`, `Fail`, or assertions - and these helpers deserve tests of their own.  Testing them is awkward, however.  `Skip` and `Fail` record their outcome on the current spec and then panic.  Catching the panic (e.g. with Gomega's `Panic()` matcher) is not enough: the outcome has already been recorded, and the spec that is testing the helper is skipped or failed along with it.
+
+`InterceptSpecState` solves this.  It runs a function and returns the outcome that `Skip`, `Fail`, or `AbortSuite` recorded while it ran - without applying that outcome to the current spec:
+
+```go
+import "github.com/onsi/ginkgo/v2/types"
+
+func SkipIfEnvSet(env string) {
+  if os.Getenv(env) != "" {
+    Skip(env + " is set")
+  }
+}
+
+It("skips when the variable is set", func() {
+  GinkgoT().Setenv("FOO", "bar")
+  state, failure := InterceptSpecState(func() { SkipIfEnvSet("FOO") })
+  Expect(state).To(Equal(types.SpecStateSkipped))
+  Expect(failure.Message).To(Equal("FOO is set"))
+})
+
+It("does nothing when the variable is not set", func() {
+  state, failure := InterceptSpecState(func() { SkipIfEnvSet("FOO") })
+  Expect(state).To(Equal(types.SpecStatePassed))
+  Expect(failure).To(BeZero())
+})
+```
+
+`InterceptSpecState` returns a `types.SpecState` and a `types.Failure`.  Both `Skip` and `Fail` are intercepted, as are failed Gomega assertions and calls to `GinkgoT().Fatal()`.  `AbortSuite` is intercepted too: the suite is **not** aborted and it is up to you to decide what to do with the returned `types.SpecStateAborted`.  If nothing was recorded, `InterceptSpecState` returns `types.SpecStatePassed` and a zero `Failure`.  A failure that was recorded _before_ the call is left alone and still fails the spec.  Any panic that is _not_ the result of `Skip`, `Fail`, or `AbortSuite` is not intercepted - it propagates and the spec is reported as panicked as usual.
+
+Because an intercepted outcome could otherwise vanish without a trace, every intercepted outcome other than a pass is recorded on the spec as a [Report Entry](#attaching-data-to-reports) named `InterceptSpecState`.  The entry includes the intercepted state, message, and location.  It is emitted with `ReportEntryVisibilityFailureOrVerbose` - so you will see it in the console output if the spec fails or if you run with `-v` - and it is always included in machine-readable reports.
+
+A few things to keep in mind:
+
+- `InterceptSpecState` is for testing code that calls `Skip` and `Fail`.  Reach for the existing tools first when you want to do something else with failures: use `Eventually(func(g Gomega) {...})` to retry assertions until they pass, use [`FlakeAttempts` or `MustPassRepeatedly`](#repeating-spec-runs-and-managing-flaky-specs) to retry a whole spec, and use Gomega's `InterceptGomegaFailures` to collect assertion failures.  Intercepting Ginkgo's failure state in the middle of a spec makes the spec harder to reason about, so use it sparingly.
+- Ginkgo's failure state is global.  If a goroutine that uses `GinkgoRecover` records a failure while the function passed to `InterceptSpecState` is running, that failure is intercepted too.
+- Timeouts and interrupts are **not** intercepted.  If the spec times out, or the suite is interrupted, while the function is running Ginkgo reports it as usual.
+- Failures intercepted by `InterceptSpecState` do not trigger [`DeferOnFailure`](#capturing-failure-state-deferonfailure) callbacks.
+- Like `Skip`, you can call `InterceptSpecState` in any subject or setup node but not in a container node.
+
 #### Focused Specs
 Ginkgo allows you to `Focus` individual specs, or containers of specs.  When Ginkgo detects focused specs in a suite, it skips all other specs and _only_ runs the focused specs.
 
