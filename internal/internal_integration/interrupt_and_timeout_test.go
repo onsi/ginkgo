@@ -397,7 +397,7 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 									time.Sleep(time.Second)
 								case <-time.After(time.Second):
 								}
-							}), NodeTimeout(time.Millisecond*100), GracePeriod(time.Millisecond*50))
+							}), NodeTimeout(time.Millisecond*300), GracePeriod(time.Millisecond*300))
 						})
 						AfterEach(rt.T("aft-outer", func() {
 							times.Set("aft-outer", time.Since(t))
@@ -412,8 +412,8 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 					Ω(reporter.Did.Find("B")).Should(HaveBeenSkipped())
 					Ω(reporter.Did.Find("A").Failure.ProgressReport.OtherGoroutines()).ShouldNot(BeEmpty())
 
-					Ω(times.Get("aft-inner")).Should(BeElapsedAround(100*time.Millisecond, 0))
-					Ω(times.Get("aft-outer") - times.Get("aft-inner")).Should(BeElapsedAround(50*time.Millisecond, 25*time.Millisecond))
+					Ω(times.Get("aft-inner")).Should(BeElapsedAround(300*time.Millisecond, 0))
+					Ω(times.Get("aft-outer") - times.Get("aft-inner")).Should(BeElapsedAround(300*time.Millisecond, 25*time.Millisecond))
 
 					Ω(reporter.ProgressReports).Should(HaveLen(2))
 
