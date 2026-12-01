@@ -16,22 +16,28 @@ var _ = Describe("Running tests in parallel", func() {
 	var reporter2 *FakeReporter
 	var rt2 *RunTracker
 	var serialValidator chan any
-	var otherProcStarted *sync.WaitGroup
 
-	meetOtherProc := func() {
-		otherProcStarted.Done()
-		met := make(chan struct{})
-		go func() {
-			otherProcStarted.Wait()
-			close(met)
-		}()
-		select {
-		case <-met:
-		case <-time.After(10 * time.Second):
+	const rendezvousCap = 10 * time.Second
+
+	// newRendezvous returns a function that blocks until it has been called twice (or rendezvousCap passes)
+	newRendezvous := func() func() {
+		started := &sync.WaitGroup{}
+		started.Add(2)
+		return func() {
+			started.Done()
+			met := make(chan struct{})
+			go func() {
+				started.Wait()
+				close(met)
+			}()
+			select {
+			case <-met:
+			case <-time.After(rendezvousCap):
+			}
 		}
 	}
 
-	var fixture = func(rt *RunTracker, proc int) {
+	var fixture = func(rt *RunTracker, proc int, meetOtherProc func()) {
 		SynchronizedBeforeSuite(func() []byte {
 			rt.Run("before-suite-1")
 			return []byte("floop")
@@ -110,8 +116,7 @@ var _ = Describe("Running tests in parallel", func() {
 
 	BeforeEach(func() {
 		serialValidator = make(chan any)
-		otherProcStarted = &sync.WaitGroup{}
-		otherProcStarted.Add(2)
+		meetOtherProc := newRendezvous()
 		//set up configuration for proc 1 and proc 2
 
 		//SetUpForParallel starts up a server, sets up a client, and sets up the exitChannels map - they're all cleaned up automatically after the test
@@ -127,7 +132,7 @@ var _ = Describe("Running tests in parallel", func() {
 		// construct suite 1...
 		suite1 := internal.NewSuite()
 		WithSuite(suite1, func() {
-			fixture(rt, 1)
+			fixture(rt, 1, meetOtherProc)
 			Ω(suite1.BuildTree()).Should(Succeed())
 		})
 
@@ -135,7 +140,7 @@ var _ = Describe("Running tests in parallel", func() {
 		suite2 := internal.NewSuite()
 		rt2 = NewRunTracker()
 		WithSuite(suite2, func() {
-			fixture(rt2, 2)
+			fixture(rt2, 2, meetOtherProc)
 			Ω(suite2.BuildTree()).Should(Succeed())
 		})
 
@@ -158,8 +163,8 @@ var _ = Describe("Running tests in parallel", func() {
 		}()
 
 		// eventually both suites should finish (and succeed)...
-		Eventually(finished).Should(Receive(Equal(true)))
-		Eventually(finished).Should(Receive(Equal(true)))
+		Eventually(finished, 2*rendezvousCap).Should(Receive(Equal(true)))
+		Eventually(finished, 2*rendezvousCap).Should(Receive(Equal(true)))
 		// and now we're ready to make asserts on the various run trackers and reporters
 	})
 

@@ -602,7 +602,7 @@ var _ = Describe("DeferOnFailure", func() {
 		Context("when the callback has no NodeTimeout", func() {
 			var elapsed time.Duration
 			BeforeEach(func() {
-				conf.GracePeriod = 100 * time.Millisecond
+				conf.GracePeriod = 400 * time.Millisecond
 				RunFixture("default bound", func() {
 					BeforeEach(func() {
 						DeferOnFailure(func(ctx SpecContext) {
@@ -618,7 +618,7 @@ var _ = Describe("DeferOnFailure", func() {
 
 			It("bounds it by one GracePeriod", func() {
 				Ω(rt).Should(HaveTracked("A", "OF-cancelled"))
-				Ω(elapsed).Should(BeElapsedAround(100*time.Millisecond, 50*time.Millisecond))
+				Ω(elapsed).Should(BeElapsedAround(400*time.Millisecond, 50*time.Millisecond))
 				Ω(reporter.Did.Find("A").AdditionalFailures[0].State).Should(Equal(types.SpecStateTimedout))
 			})
 		})

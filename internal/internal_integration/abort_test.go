@@ -180,7 +180,7 @@ var _ = Describe("handling test aborts", func() {
 					select {
 					case <-ctx.Done():
 						rt.Run("dc-done")
-					case <-time.After(10 * time.Second): // far longer than the interrupt handler's polling takes, however loaded the machine is
+					case <-time.After(10 * time.Second): // far longer than the interrupt handler's polling takes
 						rt.Run("dc-after")
 					}
 				})

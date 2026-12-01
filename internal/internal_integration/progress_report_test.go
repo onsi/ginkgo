@@ -11,9 +11,8 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// pollWatcher lets a running node block until Ginkgo has polled it for progress a given number of times, instead of
-// sleeping for a fixed time and hoping a loaded machine ran the polling timer often enough in that time.
-// Call watchProgressPolls from inside the running node.
+// pollWatcher counts Ginkgo's progress polls so a node can block until it has been polled a given number of times.
+// Call watchProgressPolls inside a RunFixture fixture, so it is attached before any polling timer starts, and Wait from the node.
 type pollWatcher struct {
 	lock    sync.Mutex
 	polls   []time.Time
@@ -318,13 +317,13 @@ var _ = Describe("Progress Reporting", func() {
 		var watcher *pollWatcher
 		var start time.Time
 		BeforeEach(func() {
-			conf.PollProgressAfter = 100 * time.Millisecond
+			conf.PollProgressAfter = 300 * time.Millisecond
 			conf.PollProgressInterval = 50 * time.Millisecond
 			success, _ := RunFixture("emitting spec progress", func() {
+				watcher = watchProgressPolls(2)
 				Describe("a container", func() {
 					It("A", func() {
 						cl = types.NewCodeLocation(0)
-						watcher = watchProgressPolls(2)
 						start = time.Now()
 						watcher.Wait()
 					})
@@ -336,10 +335,11 @@ var _ = Describe("Progress Reporting", func() {
 		It("emits progress periodically", func() {
 			Ω(len(reporter.ProgressReports)).Should(BeNumerically(">", 1))
 
-			// the polling timer starts just before the node does, so the first poll cannot come a full PollProgressAfter
-			// early, and the interval timer only starts once the previous poll is done
+			// the body goroutine is launched before the polling timer is created, so start can trail the timer by a
+			// scheduling delay; the 50ms allowance covers it and still sits far above PollProgressInterval.
+			// the interval timer only starts once the previous poll is done
 			polls := watcher.Polls()
-			Ω(polls[0].Sub(start)).Should(BeNumerically(">=", conf.PollProgressAfter/2))
+			Ω(polls[0].Sub(start)).Should(BeNumerically(">=", conf.PollProgressAfter-50*time.Millisecond))
 			Ω(polls[1].Sub(polls[0])).Should(BeNumerically(">=", conf.PollProgressInterval))
 
 			for _, pr := range reporter.ProgressReports {
@@ -361,10 +361,10 @@ var _ = Describe("Progress Reporting", func() {
 			conf.PollProgressAfter = time.Hour
 			conf.PollProgressInterval = time.Hour
 			success, _ := RunFixture("emitting spec progress", func() {
+				watcher = watchProgressPolls(2)
 				Describe("a container", func() {
 					It("A", func() {
 						cl = types.NewCodeLocation(0)
-						watcher = watchProgressPolls(2)
 						watcher.Wait()
 					}, PollProgressAfter(20*time.Millisecond), PollProgressInterval(10*time.Millisecond))
 				})
@@ -394,11 +394,12 @@ var _ = Describe("Progress Reporting", func() {
 			conf.PollProgressAfter = time.Hour
 			conf.PollProgressInterval = time.Hour
 			success, _ := RunFixture("emitting spec progress", func() {
+				watcher := watchProgressPolls(2)
 				SynchronizedBeforeSuite(func() []byte {
 					cl = types.NewCodeLocation(0)
 					return []byte("hello")
 				}, func(_ []byte) {
-					watchProgressPolls(2).Wait()
+					watcher.Wait()
 				}, PollProgressAfter(20*time.Millisecond), PollProgressInterval(10*time.Millisecond))
 				Describe("a container", func() {
 					It("A", func() {})
@@ -422,11 +423,12 @@ var _ = Describe("Progress Reporting", func() {
 			conf.PollProgressAfter = time.Hour
 			conf.PollProgressInterval = time.Hour
 			success, _ := RunFixture("emitting spec progress", func() {
+				watcher := watchProgressPolls(2)
 				Describe("a container", func() {
 					It("A", func() {
 						cl = types.NewCodeLocation(0)
 						DeferCleanup(func() {
-							watchProgressPolls(2).Wait()
+							watcher.Wait()
 						}, PollProgressAfter(20*time.Millisecond), PollProgressInterval(10*time.Millisecond))
 					})
 				})

@@ -15,6 +15,12 @@ import (
 	"github.com/onsi/ginkgo/v2/types"
 )
 
+// LoadSlack is how late a timer-driven event may be observed on a heavily loaded machine.
+// Timing assertions pair it with a lower bound that holds by construction, so it only guards against
+// waiting far too long.  It must stay below the smallest difference between two configured timeouts
+// that the assertion needs to tell apart.  A configured duration shorter than LoadSlack only has its lateness caught grossly.
+const LoadSlack = 250 * time.Millisecond
+
 type OmegaMatcherWithDescription struct {
 	OmegaMatcher
 	Description string
@@ -372,8 +378,8 @@ func BeSpecEvent(options ...any) OmegaMatcher {
 			matcher = HaveField("Attempt", x)
 			description = append(description, fmt.Sprintf("Attempt=%d", x))
 		case time.Duration:
-			// the lower bound holds because the fixtures wait on timers; the upper bound is generous so that a loaded machine can't trip it
-			matcher = HaveField("Duration", And(BeNumerically(">=", x/2), BeNumerically("<=", x+500*time.Millisecond)))
+			// the lower bound is loose (half the duration); the upper bound allows for a loaded machine
+			matcher = HaveField("Duration", And(BeNumerically(">=", x/2), BeNumerically("<=", x+LoadSlack)))
 			description = append(description, "Duration="+x.String())
 		case types.NodeType:
 			matcher = HaveField("NodeType", x)

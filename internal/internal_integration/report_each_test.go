@@ -105,7 +105,7 @@ var _ = Describe("Sending reports to ReportBeforeEach and ReportAfterEach nodes"
 						case <-ctx.Done():
 							rt.Run("timeout-reporter")
 							reports["timeout"] = append(reports["timeout"], report)
-						case <-time.After(10 * time.Second): // the 10ms NodeTimeout must win, however loaded the machine is
+						case <-time.After(10 * time.Second): // the 10ms NodeTimeout must win
 						}
 					}, NodeTimeout(10*time.Millisecond))
 				})

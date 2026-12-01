@@ -2,7 +2,6 @@ package internal_integration_test
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -80,15 +79,7 @@ var _ = Describe("ReportEntries", func() {
 						Ω(len(CurrentSpecReport().ReportEntries)).Should(BeNumerically("<", (i+1)*10))
 					}
 					// the ticker goroutine is not guaranteed to have been scheduled three times in the 100ms above
-					for start := time.Now(); time.Since(start) < 10*time.Second; time.Sleep(5 * time.Millisecond) {
-						names := ""
-						for _, entry := range CurrentSpecReport().ReportEntries {
-							names += entry.Name + ","
-						}
-						if strings.Contains(names, "report-2,") {
-							break
-						}
-					}
+					Eventually(func() []types.ReportEntry { return CurrentSpecReport().ReportEntries }).WithTimeout(10 * time.Second).Should(ContainElement(HaveField("Name", "report-2")))
 				})
 
 				ReportAfterEach(func(report SpecReport) {
