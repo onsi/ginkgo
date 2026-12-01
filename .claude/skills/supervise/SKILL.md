@@ -81,7 +81,7 @@ Scope them to what the change can affect, and put them in the brief:
 - **Closing ceremony / release candidate:** the CI command,
   `go run ./ginkgo -r -randomize-all -randomize-suites -race -trace -procs=2`, plus
   `go mod tidy && git diff --exit-code go.mod go.sum`.
-- **Docs only:** read the rendered section, with no test 
+- **Docs only:** read the rendered section, with no test run.
 
 Before blaming a timeout or flake on the code, check `uptime`: heavy machine load looks exactly like a
 timing flake.
