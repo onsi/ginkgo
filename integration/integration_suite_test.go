@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	"github.com/onsi/ginkgo/v2/reporters"
@@ -229,6 +230,19 @@ func ginkgoCommand(dir string, args ...string) *exec.Cmd {
 
 func startGinkgo(dir string, args ...string) *gexec.Session {
 	cmd := ginkgoCommand(dir, args...)
+	session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
+	Ω(err).ShouldNot(HaveOccurred())
+	return session
+}
+
+// startGinkgoWithColor runs the CLI with GINKGO_NO_COLOR scrubbed from the environment so that colored output is expected unless --no-color is passed
+func startGinkgoWithColor(dir string, args ...string) *gexec.Session {
+	cmd := ginkgoCommand(dir, args...)
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GINKGO_NO_COLOR=") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
 	session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
 	Ω(err).ShouldNot(HaveOccurred())
 	return session

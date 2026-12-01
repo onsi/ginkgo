@@ -364,6 +364,9 @@ func extractSuiteConfiguration(args []any) (Labels, SemVerConstraints, Component
 	}
 	exitIfErrors(configErrors)
 
+	// formatter.F (used for deprecation and configuration messages) is process-global and independent of the reporters' own formatters
+	formatter.ApplyNoColor(reporterConfig.NoColor)
+
 	configErrors = types.VetConfig(flagSet, suiteConfig, reporterConfig)
 	if len(configErrors) > 0 {
 		fmt.Fprint(formatter.ColorableStdErr, formatter.F("{{red}}Ginkgo detected configuration issues:{{/}}\n"))

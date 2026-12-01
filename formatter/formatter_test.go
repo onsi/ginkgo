@@ -190,3 +190,29 @@ var _ = Describe("Formatter", func() {
 		})
 	})
 })
+
+var _ = Describe("ApplyNoColor", func() {
+	BeforeEach(func() {
+		original := formatter.SingletonFormatter
+		DeferCleanup(func() { formatter.SingletonFormatter = original })
+		formatter.SingletonFormatter.ColorMode = formatter.ColorModeTerminal
+	})
+
+	It("strips the color from the package-level F, Fi, and Fiw when noColor is true", func() {
+		formatter.ApplyNoColor(true)
+		Ω(formatter.F("{{red}}hi{{/}}")).Should(Equal("hi"))
+		Ω(formatter.Fi(1, "{{red}}hi{{/}}")).Should(Equal("  hi"))
+		Ω(formatter.Fiw(0, 10, "{{red}}hi{{/}}")).Should(Equal("hi"))
+	})
+
+	It("leaves the singleton alone when noColor is false", func() {
+		formatter.ApplyNoColor(false)
+		Ω(formatter.F("{{bold}}hi{{/}}")).Should(Equal("\x1b[1mhi\x1b[0m"))
+	})
+
+	It("does not re-enable color once it has been disabled", func() {
+		formatter.ApplyNoColor(true)
+		formatter.ApplyNoColor(false)
+		Ω(formatter.F("{{bold}}hi{{/}}")).Should(Equal("hi"))
+	})
+})
