@@ -89,7 +89,7 @@ func goTestFiles(dir string, goFlagsConfig types.GoFlagsConfig) ([]string, bool)
 		return nil, false
 	}
 	args := append([]string{"list"}, buildFlags...)
-	args = append(args, "-f", "{{range .TestGoFiles}}{{println .}}{{end}}{{range .XTestGoFiles}}{{println .}}{{end}}", "./")
+	args = append(args, "-find", "-f", "{{range .TestGoFiles}}{{println .}}{{end}}{{range .XTestGoFiles}}{{println .}}{{end}}", "./")
 	cmd := exec.Command("go", args...)
 	cmd.Dir = dir
 	output, err := cmd.Output()

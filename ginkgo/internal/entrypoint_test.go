@@ -3,6 +3,7 @@ package internal_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	"github.com/onsi/ginkgo/v2/ginkgo/internal"
@@ -108,6 +109,30 @@ var _ = Describe("Go test entrypoint detection", func() {
 			Ω(internal.LDFlagsWithEntrypointStamp(types.GoFlagsConfig{}, false, stamp, goFlagsWithLDFlags)).Should(Equal("-w -s -X " + stamp))
 			Ω(internal.LDFlagsWithEntrypointStamp(types.GoFlagsConfig{LDFlags: "-X a=b"}, true, stamp, goFlagsWithLDFlags)).Should(Equal("-X a=b -X " + stamp))
 		})
+
+		DescribeTable("agrees with GenerateGoTestCompileArgs about the default -w -s",
+			func(config types.GoFlagsConfig, preserveSymbols bool) {
+				ldflags := func(config types.GoFlagsConfig) string {
+					args, err := types.GenerateGoTestCompileArgs(config, "./", "..", preserveSymbols)
+					Ω(err).ShouldNot(HaveOccurred())
+					for _, arg := range args {
+						if strings.HasPrefix(arg, "--ldflags=") {
+							return strings.TrimPrefix(arg, "--ldflags=")
+						}
+					}
+					return ""
+				}
+				merged := config
+				merged.LDFlags = internal.LDFlagsWithEntrypointStamp(config, preserveSymbols, stamp, noGoFlags)
+				Ω(strings.TrimSpace(strings.Replace(ldflags(merged), "-X "+stamp, "", 1))).Should(Equal(ldflags(config)))
+			},
+			Entry("no symbols needed", types.GoFlagsConfig{}, false),
+			Entry("symbols preserved", types.GoFlagsConfig{}, true),
+			Entry("a profile needs symbols", types.GoFlagsConfig{CPUProfile: "cpu.out"}, false),
+			Entry("user ldflags", types.GoFlagsConfig{LDFlags: "-X a=b"}, false),
+			Entry("user ldflags with symbols preserved", types.GoFlagsConfig{LDFlags: "-X a=b"}, true),
+			Entry("user pattern ldflags", types.GoFlagsConfig{LDFlags: "all=-X a=b"}, false),
+		)
 
 		It("does not consult GOFLAGS unless it matters", func() {
 			consulted := false

@@ -279,15 +279,18 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 	}
 
 	reportProcessFailures := false
-	timedOut := false
+	// a suite may legitimately skip (e.g. t.Skip) before calling RunSpecs, in which case no process ever reaches the server
+	reportingFailed := false
 	select {
 	case <-server.GetSuiteDone():
 		// SuiteDidEnd records the result before the server closes this channel.
 		reportProcessFailures = reporter.suiteSucceeded && !passed
 		fmt.Println("")
 	case <-time.After(time.Second):
-		timedOut = true
-		suite.State = TestSuiteStateFailed
+		if server.SuiteDidBegin() {
+			reportingFailed = true
+			suite.State = TestSuiteStateFailed
+		}
 		//one of the nodes never finished reporting to the server.  Something must have gone wrong.
 		fmt.Fprint(formatter.ColorableStdErr, formatter.F("\n{{bold}}{{red}}Ginkgo timed out waiting for all parallel procs to report back{{/}}\n"))
 		fmt.Fprint(formatter.ColorableStdErr, formatter.F("{{gray}}Test suite:{{/}} %s (%s)\n\n", suite.PackageName, suite.Path))
@@ -319,10 +322,10 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 		}
 	}
 
-	if len(goTestFilterArgs) > 0 && (timedOut || filterRanNothing) {
+	if len(goTestFilterArgs) > 0 && (reportingFailed || filterRanNothing) {
 		suite.State = TestSuiteStateFailed
-		fmt.Fprint(formatter.ColorableStdErr, formatter.F("\n{{bold}}{{red}}Ginkgo told parallel processes 2..N to run only %s, and they did not report back as expected.{{/}}\n", entrypoint))
-		fmt.Fprint(formatter.ColorableStdErr, formatter.Fiw(0, formatter.COLS, "The CLI believes %s is the Test function that calls RunSpecs, but the test binary does not appear to contain it, so those processes ran no specs.  Set {{light-gray}}%s=1{{/}} to run without this filtering and file an issue if you can.\n\n", entrypoint, GoTestEntrypointEscapeHatchEnvVar))
+		fmt.Fprint(formatter.ColorableStdErr, formatter.F("\n{{bold}}{{red}}Ginkgo told parallel processes 2..N to run only %s, and the suite did not complete.{{/}}\n", entrypoint))
+		fmt.Fprint(formatter.ColorableStdErr, formatter.Fiw(0, formatter.COLS, "The CLI passed {{light-gray}}--test.run=^%s${{/}} to those processes because it believes %s is the Test function that calls RunSpecs.  If it is not, processes 2..N ran no specs.  Set {{light-gray}}%s=1{{/}} to run without this filtering.\n\n", entrypoint, entrypoint, GoTestEntrypointEscapeHatchEnvVar))
 	}
 
 	if len(coverProfiles) > 0 {

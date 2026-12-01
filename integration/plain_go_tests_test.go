@@ -172,6 +172,31 @@ var _ = Describe("Running plain Go tests alongside a parallel suite", func() {
 		})
 	})
 
+	Describe("when no process ever reaches RunSpecs", func() {
+		BeforeEach(func() {
+			fm.MountFixture("skip_before_run_specs")
+		})
+
+		It("passes when the suite skips itself before RunSpecs", func() {
+			session := startGinkgo(fm.PathTo("skip_before_run_specs"), "--no-color", "--procs=3")
+			Eventually(session).Should(gexec.Exit(0))
+			Ω(string(session.Err.Contents())).ShouldNot(ContainSubstring("GINKGO_RUN_GO_TESTS_ON_ALL_PROCS"))
+		})
+
+		It("passes when the suite skips itself before RunSpecs and the escape hatch is set", func() {
+			GinkgoT().Setenv("GINKGO_RUN_GO_TESTS_ON_ALL_PROCS", "1")
+			session := startGinkgo(fm.PathTo("skip_before_run_specs"), "--no-color", "--procs=3")
+			Eventually(session).Should(gexec.Exit(0))
+		})
+
+		It("passes when the user selects only a plain Go test", func() {
+			session := startGinkgo(fm.PathTo("plain_go_tests"), "--no-color", "--procs=3", "--", "-test.run=^TestPlain$")
+			Eventually(session).Should(gexec.Exit(0))
+			Ω(string(session.Err.Contents())).ShouldNot(ContainSubstring("GINKGO_RUN_GO_TESTS_ON_ALL_PROCS"))
+			Ω(plainTestRuns()).Should(Equal(3))
+		})
+	})
+
 	Describe("when a parallel process exits without reporting back", func() {
 		It("fails the suite even though every process exited cleanly", func() {
 			fm.MountFixture("parallel_proc_exits")
