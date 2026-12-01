@@ -3,6 +3,7 @@
 ### Features
 
 ### Fixes
+- `ginkgo -p` now runs plain Go `testing` tests, Examples and fuzz seeds only on process 1, instead of once per process (which also duplicated an Example's output).  The CLI finds the `Test` function that calls `RunSpecs` when it compiles the suite - and records it in binaries built by `ginkgo build` - and passes `--test.run=^TestEntry$` to processes 2..N.  When the entrypoint can't be determined (e.g. `RunSpecs` behind a helper with several `Test` functions, a binary built with plain `go test -c`) or you pass your own `-test.run`, `-test.skip`, `-test.bench` or `-test.fuzz`, nothing is filtered, as before.  Set `GINKGO_RUN_GO_TESTS_ON_ALL_PROCS` to any non-empty value to disable the filtering.
 
 ### Maintenance
 

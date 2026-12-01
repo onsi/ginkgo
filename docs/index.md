@@ -2295,6 +2295,10 @@ First, the Ginkgo CLI compiles a single test binary (via `go test -c`).  It then
 
 Each of these processes then enters the Tree Construction Phase and all processes generate an identical spec tree and, therefore, an identical list of specs to run.  The processes then enter the Run Phase and start running their specs.  They coordinate via the Ginkgo CLI (which acts a server) to figure out the next spec to run, and report to the CLI as specs finish running.  The CLI then takes care of generating a single coherent output stream of the running specs.  In essence, this is a simple map-reduce system with the CLI playing the role of a centralized server.
 
+Ginkgo only distributes _specs_.  If your package also contains plain Go `testing` tests, examples, or fuzz seeds alongside your Ginkgo suite, Ginkgo does not want them running `N` times.  When the CLI can identify your suite's entrypoint - the one `Test` function that calls `RunSpecs` - it tells processes `2` through `N` to run only that function (via `--test.run=^TestEntry$`), so plain Go tests, examples, and fuzz seeds run just once, on process `1`.  The CLI works out the entrypoint when it compiles your suite and embeds it in the test binary, so this works for precompiled binaries built with `ginkgo build` too.
+
+When the CLI cannot identify the entrypoint with confidence, it does not filter and these tests run on every process, as they would under any other runner.  That is the case when `RunSpecs` is called from a helper and the package has more than one `Test` function (or has a `TestMain`), when the test binary was built with plain `go test -c`, and when you pass your own `-test.run`, `-test.skip`, `-test.bench`, or `-test.fuzz` after `--`.  You can also turn the filtering off by setting `GINKGO_RUN_GO_TESTS_ON_ALL_PROCS` to any non-empty value in the environment of the `ginkgo` command.
+
 With few exceptions, the different test processes do not communicate with one another and for most spec suites you, the developer, do not need to worry about which spec is running on which process.  This makes it easy to parallelize your suites and get some major performance gains.
 
 There are, however, contexts where you _do_ need to be aware of which process a given spec is running on.  In particular, there are several patterns for building effective parallelizable integration suites that need this information. We will explore such patterns in much more detail in the [Patterns chapter](#patterns-for-parallel-integration-specs) - feel free to jump straight there if you're interested!  For now we'll simply introduce some of the building blocks that Ginkgo provides for implementing these patterns.
@@ -2460,7 +2464,9 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 #### The ginkgo CLI vs go test
 One last word before we close out the topic of Spec Parallelization.  Ginkgo's process-based server-client parallelization model should make clear why you need to use the `ginkgo` CLI to run parallel specs instead of `go test`.  While Ginkgo suites are fully compatible with `go test` there _are_ some features, most notably parallelization, that require the use of the` ginkgo` CLI.
 
-Ordinary Go tests and examples in the same package can run in every parallel test process.  If Ginkgo reports a successful suite and a process exits unsuccessfully, the CLI prints that process's output to help identify the failure.
+Any plain Go tests, examples, or fuzz seeds in your package run once under `go test`.  `ginkgo -p` keeps that true by running them only on process `1` - provided it can [identify your suite's entrypoint](#mental-model-how-ginkgo-runs-parallel-specs).
+
+If Ginkgo reports a successful suite but a parallel process exits unsuccessfully (for example, because a plain Go test or example failed), the CLI prints that process's output to help identify the failure.
 
 We recommend embracing the `ginkgo` CLI as part of your toolchain and workflow.  It's designed to make the process of writing and iterating on complex spec suites as painless as possible.  Consider, for example, the `watch` subcommand:
 
@@ -5922,6 +5928,8 @@ GOOS=linux GOARCH=amd64 ginkgo build path/to/package
 ```
 
 will build a linux binary.
+
+`ginkgo build` records the name of your suite's `Test` function in the binary so that, when you run it in parallel, [plain Go tests run only on process 1](#mental-model-how-ginkgo-runs-parallel-specs).  A binary built with plain `go test -c` has no such record and runs plain Go tests on every process.
 
 Finally, the `build` command accepts a subset of the flags of the `run` command.  This is because some flags apply at compile time whereas others apply at run-time only.  This can be a bit confusing with the `go test` toolchain but Ginkgo tries to make things clearer by carefully controlling the availability of flags across the two commands.
 
