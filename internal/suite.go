@@ -584,6 +584,7 @@ func (suite *Suite) InterceptSpecState(cl types.CodeLocation, f func()) (state t
 			suite.failer.Panic(types.NewCodeLocationWithStackTrace(2), e)
 			state, failure = types.SpecStatePassed, types.Failure{}
 			if e != nil {
+				// a runtime.Goexit keeps unwinding on its own once this returns: re-panicking would turn it into a crash
 				panic(e)
 			}
 			return

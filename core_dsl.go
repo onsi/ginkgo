@@ -540,7 +540,7 @@ func GinkgoRecover() {
 			return
 		}
 		// Skip, Fail, and AbortSuite have already recorded their outcome.  Recording a panic as well is a no-op
-		// unless InterceptSpecState has drained the outcome in between, in which case it would mis-report it
+		// unless the outcome was drained in between (by InterceptSpecState or the end of the node), in which case it would mis-report it
 		if internal.IsFailurePanic(e) {
 			return
 		}
