@@ -188,6 +188,12 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 
 	procResults := make(chan procResult)
 
+	entrypoint := suite.GoTestEntrypoint
+	if suite.Precompiled {
+		entrypoint = FindGoTestEntrypointInBinary(suite.PathToCompiledTest)
+	}
+	goTestFilterArgs := GoTestFilterArgs(entrypoint, additionalArgs)
+
 	reporter := &parallelSuiteReporter{Reporter: reporters.NewDefaultReporter(reporterConfig, formatter.ColorableStdOut)}
 	server, err := parallel_support.NewServer(numProcs, reporter)
 	command.AbortIfError("Failed to start parallel spec server", err)
@@ -237,6 +243,9 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 		command.AbortIfError("Failed to generate test run arguments", err)
 		args = append([]string{"--test.timeout=0"}, args...)
 		args = append(args, additionalArgs...)
+		if proc > 1 {
+			args = append(args, goTestFilterArgs...)
+		}
 
 		cmd, buf := buildAndStartCommand(suite, args, false)
 		var exited atomic.Bool

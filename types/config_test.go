@@ -3,6 +3,7 @@ package types_test
 import (
 	"flag"
 	"net/http"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	"github.com/onsi/ginkgo/v2/types"
@@ -245,6 +246,54 @@ var _ = Describe("Config", func() {
 				errors = types.VetConfig(flagSet, suiteConf, repConf)
 				Ω(errors).Should(ConsistOf(types.GinkgoErrors.ConflictingVerbosityConfiguration()))
 			})
+		})
+	})
+
+	Describe("GenerateGoTestCompileArgsWithLinkerStamp", func() {
+		const stamp = "github.com/onsi/ginkgo/v2/internal.SuiteEntrypoint=ginkgo-suite-entrypoint[TestEntry]"
+
+		ldflagsFor := func(goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, linkerStamp string) []string {
+			args, err := types.GenerateGoTestCompileArgsWithLinkerStamp(goFlagsConfig, "./", "..", preserveSymbols, linkerStamp)
+			Ω(err).ShouldNot(HaveOccurred())
+			out := []string{}
+			for _, arg := range args {
+				if strings.HasPrefix(arg, "--ldflags") {
+					out = append(out, arg)
+				}
+			}
+			return out
+		}
+
+		It("appends the stamp to the default -w -s", func() {
+			Ω(ldflagsFor(types.GoFlagsConfig{}, false, stamp)).Should(Equal([]string{"--ldflags=-w -s -X " + stamp}))
+		})
+
+		It("appends the stamp to user supplied flags, producing a single -ldflags argument", func() {
+			Ω(ldflagsFor(types.GoFlagsConfig{LDFlags: "-X a=b"}, false, stamp)).Should(Equal([]string{"--ldflags=-X a=b -X " + stamp}))
+		})
+
+		It("only adds the stamp when symbols are needed or preserved", func() {
+			Ω(ldflagsFor(types.GoFlagsConfig{}, true, stamp)).Should(Equal([]string{"--ldflags=-X " + stamp}))
+			Ω(ldflagsFor(types.GoFlagsConfig{CPUProfile: "cpu.out"}, false, stamp)).Should(Equal([]string{"--ldflags=-X " + stamp}))
+		})
+
+		It("leaves the pattern=args form of -ldflags untouched", func() {
+			Ω(ldflagsFor(types.GoFlagsConfig{LDFlags: "all=-X a=b"}, false, stamp)).Should(Equal([]string{"--ldflags=all=-X a=b"}))
+		})
+
+		It("changes nothing without a stamp", func() {
+			Ω(ldflagsFor(types.GoFlagsConfig{}, false, "")).Should(Equal([]string{"--ldflags=-w -s"}))
+			Ω(ldflagsFor(types.GoFlagsConfig{}, true, "")).Should(BeEmpty())
+			Ω(ldflagsFor(types.GoFlagsConfig{LDFlags: "-X a=b"}, false, "")).Should(Equal([]string{"--ldflags=-X a=b"}))
+		})
+
+		It("is what GenerateGoTestCompileArgs produces when no stamp is given", func() {
+			config := types.GoFlagsConfig{LDFlags: "-X a=b", Tags: "foo"}
+			a, err := types.GenerateGoTestCompileArgs(config, "./", "..", false)
+			Ω(err).ShouldNot(HaveOccurred())
+			b, err := types.GenerateGoTestCompileArgsWithLinkerStamp(config, "./", "..", false, "")
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(a).Should(Equal(b))
 		})
 	})
 })

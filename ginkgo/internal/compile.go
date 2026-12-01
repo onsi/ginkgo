@@ -46,7 +46,14 @@ func CompileSuite(suite TestSuite, goFlagsConfig types.GoFlagsConfig, preserveSy
 		suite.CompilationError = fmt.Errorf("Failed to get relative path from package to the current working directory:\n%s", err.Error())
 		return suite
 	}
-	args, err := types.GenerateGoTestCompileArgs(goFlagsConfig, "./", pathToInvocationPath, preserveSymbols)
+	linkerStamp := ""
+	if suite.IsGinkgo {
+		suite.GoTestEntrypoint = FindGoTestEntrypoint(suite.Path, entrypointBuildTags(goFlagsConfig))
+		if suite.GoTestEntrypoint != "" {
+			linkerStamp = EntrypointLinkerStamp(suite.GoTestEntrypoint)
+		}
+	}
+	args, err := types.GenerateGoTestCompileArgsWithLinkerStamp(goFlagsConfig, "./", pathToInvocationPath, preserveSymbols, linkerStamp)
 	if err != nil {
 		suite.State = TestSuiteStateFailedToCompile
 		suite.CompilationError = fmt.Errorf("Failed to generate go test compile flags:\n%s", err.Error())

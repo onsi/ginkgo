@@ -285,6 +285,12 @@ func RunSpecs(t GinkgoTestingT, description string, args ...any) bool {
 		default:
 			outputInterceptor = internal.NewOutputInterceptor()
 		}
+		if suiteConfig.ParallelProcess == 1 {
+			// referencing the stamped variable keeps the linker from dropping it, which would silently discard the -X stamp
+			if warning := internal.SuiteEntrypointWarning(internal.SuiteEntrypoint, t); warning != "" {
+				fmt.Fprintln(os.Stderr, warning)
+			}
+		}
 		client = parallel_support.NewClient(suiteConfig.ParallelHost)
 		if !client.Connect() {
 			client = nil
