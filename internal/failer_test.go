@@ -221,4 +221,14 @@ var _ = Describe("Failer", func() {
 			Ω(failer.GetFailure()).Should(Equal(failure))
 		})
 	})
+
+	Describe("IsFailurePanic", func() {
+		It("identifies the value Skip, Fail, and AbortSuite panic with, and nothing else", func() {
+			Ω(internal.IsFailurePanic(types.GinkgoErrors.UncaughtGinkgoPanic(clA))).Should(BeTrue())
+			Ω(internal.IsFailurePanic(types.GinkgoErrors.RerunningSuite())).Should(BeFalse())
+			Ω(internal.IsFailurePanic(types.GinkgoError{Heading: "Your Test Panicked", CodeLocation: clA})).Should(BeFalse())
+			Ω(internal.IsFailurePanic("boom")).Should(BeFalse())
+			Ω(internal.IsFailurePanic(nil)).Should(BeFalse())
+		})
+	})
 })

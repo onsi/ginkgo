@@ -2879,7 +2879,7 @@ Because an intercepted outcome could otherwise vanish without a trace, every int
 A few things to keep in mind:
 
 - `InterceptSpecState` is for testing code that calls `Skip` and `Fail`.  Reach for the existing tools first when you want to do something else with failures: use `Eventually(func(g Gomega) {...})` to retry assertions until they pass, use [`FlakeAttempts` or `MustPassRepeatedly`](#repeating-spec-runs-and-managing-flaky-specs) to retry a whole spec, and use Gomega's `InterceptGomegaFailures` to collect assertion failures.  Intercepting Ginkgo's failure state in the middle of a spec makes the spec harder to reason about, so use it sparingly.
-- Ginkgo's failure state is global.  If a goroutine that uses `GinkgoRecover` records a failure while the function passed to `InterceptSpecState` is running, that failure is intercepted too.
+- Ginkgo's failure state is global.  If a goroutine that uses `GinkgoRecover` records a failure while the function passed to `InterceptSpecState` is running, that failure is intercepted too.  For the same reason, do not call `InterceptSpecState` from several goroutines at once - they would steal each other's outcomes.
 - Timeouts and interrupts are **not** intercepted.  If the spec times out, or the suite is interrupted, while the function is running Ginkgo reports it as usual.
 - Failures intercepted by `InterceptSpecState` do not trigger [`DeferOnFailure`](#capturing-failure-state-deferonfailure) callbacks.
 - Like `Skip`, you can call `InterceptSpecState` in any subject or setup node but not in a container node.

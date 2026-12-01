@@ -2,6 +2,7 @@ package internal_integration_test
 
 import (
 	"os"
+	"runtime"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -32,12 +33,12 @@ var _ = Describe("InterceptSpecState", func() {
 		gotResult = true
 	}
 
-	// an earlier failure, recorded deterministically by a goroutine that has finished by the time it returns
+	// records a failure from a goroutine that has recovered, and so is done with the failer, by the time this returns
 	failInGoroutine := func(message string) {
 		done := make(chan struct{})
 		go func() {
-			defer GinkgoRecover()
 			defer close(done)
+			defer GinkgoRecover()
 			Fail(message)
 		}()
 		<-done
@@ -238,8 +239,8 @@ var _ = Describe("InterceptSpecState", func() {
 				It("A", func() {
 					done := make(chan struct{})
 					go func() {
-						defer GinkgoRecover()
 						defer close(done)
+						defer GinkgoRecover()
 						Skip("earlier skip")
 					}()
 					<-done
@@ -280,6 +281,79 @@ var _ = Describe("InterceptSpecState", func() {
 				Ω(reporter.Did.Find("A")).Should(HavePanicked("boom"))
 				Ω(reporter.Did.Find("B")).Should(HavePassed())
 				Ω(interceptEntries("A")).Should(BeEmpty())
+			})
+
+			It("reports the panic at the user's code, not inside Ginkgo", func() {
+				Ω(reporter.Did.Find("A").Failure.Location.FileName).Should(HaveSuffix("intercept_spec_state_test.go"))
+				Ω(reporter.Did.Find("A").Failure.Location.String()).ShouldNot(ContainSubstring("internal/suite.go"))
+			})
+		})
+
+		Context("when f recorded an outcome before panicking", func() {
+			BeforeEach(func() {
+				success, _ := RunFixture("intercept wrapped panic", func() {
+					It("re-panics a recovered skip with a wrapper", func() {
+						InterceptSpecState(func() {
+							defer func() {
+								if e := recover(); e != nil {
+									panic("wrapped panic")
+								}
+							}()
+							Skip("inner skip")
+						})
+					})
+					It("panics after a goroutine failure", func() {
+						InterceptSpecState(func() {
+							failInGoroutine("goroutine failure")
+							panic("boom")
+						})
+					})
+				})
+				Ω(success).Should(BeFalse())
+			})
+
+			It("keeps the recorded outcome, as it would without InterceptSpecState: the first outcome wins", func() {
+				Ω(reporter.Did.Find("re-panics a recovered skip with a wrapper")).Should(HaveBeenSkippedWithMessage("inner skip"))
+				Ω(reporter.Did.Find("panics after a goroutine failure")).Should(HaveFailed("goroutine failure"))
+			})
+		})
+
+		Context("when f exits the goroutine with runtime.Goexit", func() {
+			BeforeEach(func() {
+				success, _ := RunFixture("intercept goexit", func() {
+					It("A", func() {
+						intercept(func() {
+							runtime.Goexit()
+						})
+						rt.Run("unreachable")
+					})
+				})
+				Ω(success).Should(BeFalse())
+			})
+
+			It("is not intercepted: the spec is reported as panicked at the user's code", func() {
+				Ω(rt).Should(HaveTrackedNothing())
+				Ω(reporter.Did.Find("A")).Should(HavePanicked())
+				Ω(reporter.Did.Find("A").Failure.Location.FileName).Should(HaveSuffix("intercept_spec_state_test.go"))
+			})
+		})
+
+		Context("when f panics with nil", func() {
+			BeforeEach(func() {
+				success, _ := RunFixture("intercept panic nil", func() {
+					It("A", func() {
+						intercept(func() {
+							panic(nil)
+						})
+						rt.Run("unreachable")
+					})
+				})
+				Ω(success).Should(BeFalse())
+			})
+
+			It("is reported as panicked", func() {
+				Ω(rt).Should(HaveTrackedNothing())
+				Ω(reporter.Did.Find("A")).Should(HavePanicked())
 			})
 		})
 
@@ -404,6 +478,36 @@ var _ = Describe("InterceptSpecState", func() {
 			Ω(rt).Should(HaveTracked("after", "on-failure"))
 			Ω(reporter.Did.Find("A")).Should(HavePassed())
 			Ω(reporter.Did.Find("B")).Should(HaveFailed("failed outside"))
+		})
+	})
+
+	Describe("when InterceptSpecState drains between a goroutine's Fail and its GinkgoRecover", func() {
+		BeforeEach(func() {
+			success, _ := RunFixture("intercept between fail and recover", func() {
+				It("A", func() {
+					recorded, drained, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+					go func() {
+						defer close(finished)
+						defer GinkgoRecover()
+						defer func() {
+							// runs after Fail has recorded its outcome and before GinkgoRecover
+							close(recorded)
+							<-drained
+						}()
+						Fail("failed in goroutine")
+					}()
+					intercept(func() { <-recorded })
+					close(drained)
+					<-finished
+				})
+			})
+			Ω(success).Should(BeTrue())
+		})
+
+		It("does not record the goroutine's recovered Ginkgo panic as a second, panicking, failure", func() {
+			Ω(state).Should(Equal(types.SpecStateFailed))
+			Ω(failure.Message).Should(Equal("failed in goroutine"))
+			Ω(reporter.Did.Find("A")).Should(HavePassed())
 		})
 	})
 

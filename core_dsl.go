@@ -503,7 +503,7 @@ preserved and still fails the spec.  Every intercepted outcome other than a pass
 
 Only the outcomes recorded by Skip, Fail, and AbortSuite are intercepted.  Any other panic raised by f propagates and fails the spec as usual, and
 timeouts and interrupts are not intercepted.  Ginkgo's failure state is global: a failure recorded by another goroutine (e.g. one that uses
-GinkgoRecover) while f runs is intercepted too.
+GinkgoRecover) while f runs is intercepted too, so do not call InterceptSpecState from several goroutines at once - they would steal each other's outcomes.
 
 You can call InterceptSpecState in any Setup or Subject node closure.
 
@@ -537,6 +537,11 @@ func GinkgoRecover() {
 	e := recover()
 	if e != nil {
 		if _, ok := e.(ignorablePanic); ok {
+			return
+		}
+		// Skip, Fail, and AbortSuite have already recorded their outcome.  Recording a panic as well is a no-op
+		// unless InterceptSpecState has drained the outcome in between, in which case it would mis-report it
+		if internal.IsFailurePanic(e) {
 			return
 		}
 		global.Failer.Panic(types.NewCodeLocationWithStackTrace(1), e)

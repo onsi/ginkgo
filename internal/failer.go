@@ -112,3 +112,9 @@ func (f *Failer) Restore(state types.SpecState, failure types.Failure) {
 	f.state = state
 	f.failure = failure
 }
+
+// IsFailurePanic identifies the value that Skip, Fail, and AbortSuite panic with, by rebuilding it from its own code location
+func IsFailurePanic(e any) bool {
+	ginkgoError, ok := e.(types.GinkgoError)
+	return ok && e == types.GinkgoErrors.UncaughtGinkgoPanic(ginkgoError.CodeLocation)
+}
