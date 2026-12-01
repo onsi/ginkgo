@@ -1,6 +1,8 @@
 package integration_test
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/onsi/gomega/gexec"
@@ -17,6 +19,9 @@ var _ = Describe("Failing Specs", func() {
 		Expect(stderr).To(ContainSubstring("--- FAIL: Example"))
 		Expect(stderr).To(ContainSubstring("actual example output"))
 		Expect(stderr).To(ContainSubstring("expected example output"))
+		Expect(strings.Count(stderr, "--- FAIL: Example")).To(Equal(1))
+		Expect(stderr).To(ContainSubstring("1 other parallel process(es) also exited unsuccessfully; only the output from process"))
+		Expect(stderr).To(ContainSubstring("run outside of Ginkgo, on every parallel process"))
 	})
 
 	Describe("when the tests contain failures", func() {

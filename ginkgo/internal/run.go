@@ -306,6 +306,7 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 	}
 
 	filterRanNothing := false
+	reportedProc, otherFailedProcs := 0, 0
 	for proc := 1; proc <= cliConfig.ComputedProcs(); proc++ {
 		output := procOutput[proc-1].String()
 		if proc > 1 && strings.Contains(output, "testing: warning: no tests to run") {
@@ -315,11 +316,23 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 			suite.State = TestSuiteStateFailed
 		}
 		result := procResultsByID[proc-1]
-		if reportProcessFailures && !result.passed {
+		if reportProcessFailures && !result.passed && reportedProc == 0 {
+			reportedProc = proc
 			fmt.Fprintf(os.Stderr, "Parallel process %d returned %s after Ginkgo reported a successful suite.\n%s", proc, result.exitResult, output)
-		} else if strings.Contains(output, "deprecated Ginkgo functionality") {
+			continue
+		}
+		if reportProcessFailures && !result.passed {
+			otherFailedProcs += 1
+		}
+		if strings.Contains(output, "deprecated Ginkgo functionality") {
 			fmt.Fprintln(os.Stderr, output)
 		}
+	}
+	if reportedProc > 0 {
+		if otherFailedProcs > 0 {
+			fmt.Fprintf(os.Stderr, "%d other parallel process(es) also exited unsuccessfully; only the output from process %d is shown.\n", otherFailedProcs, reportedProc)
+		}
+		fmt.Fprintln(os.Stderr, "Plain Go tests, examples, and benchmarks run outside of Ginkgo, on every parallel process.  Run with --procs=1 to see their output once.")
 	}
 
 	if len(goTestFilterArgs) > 0 && (reportingFailed || filterRanNothing) {
