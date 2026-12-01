@@ -372,7 +372,8 @@ func BeSpecEvent(options ...any) OmegaMatcher {
 			matcher = HaveField("Attempt", x)
 			description = append(description, fmt.Sprintf("Attempt=%d", x))
 		case time.Duration:
-			matcher = HaveField("Duration", BeNumerically("~", x, time.Duration(float64(x)*0.9)))
+			// the lower bound holds because the fixtures wait on timers; the upper bound is generous so that a loaded machine can't trip it
+			matcher = HaveField("Duration", And(BeNumerically(">=", x/2), BeNumerically("<=", x+500*time.Millisecond)))
 			description = append(description, "Duration="+x.String())
 		case types.NodeType:
 			matcher = HaveField("NodeType", x)

@@ -1,6 +1,7 @@
 package internal_integration_test
 
 import (
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -15,6 +16,20 @@ var _ = Describe("Running tests in parallel", func() {
 	var reporter2 *FakeReporter
 	var rt2 *RunTracker
 	var serialValidator chan any
+	var otherProcStarted *sync.WaitGroup
+
+	meetOtherProc := func() {
+		otherProcStarted.Done()
+		met := make(chan struct{})
+		go func() {
+			otherProcStarted.Wait()
+			close(met)
+		}()
+		select {
+		case <-met:
+		case <-time.After(10 * time.Second):
+		}
+	}
 
 	var fixture = func(rt *RunTracker, proc int) {
 		SynchronizedBeforeSuite(func() []byte {
@@ -24,11 +39,13 @@ var _ = Describe("Running tests in parallel", func() {
 			rt.Run("before-suite-2 " + string(proc1Data))
 		})
 
+		// A and B each hold their proc until the other has started, so each proc must run exactly one of them
+		// no matter how slowly one proc gets going on a loaded machine
 		It("A", rt.T("A", func() {
-			time.Sleep(10 * time.Millisecond)
+			meetOtherProc()
 		}))
 		It("B", rt.T("B", func() {
-			time.Sleep(10 * time.Millisecond)
+			meetOtherProc()
 		}))
 		It("C", rt.T("C", func() {
 			time.Sleep(10 * time.Millisecond)
@@ -93,6 +110,8 @@ var _ = Describe("Running tests in parallel", func() {
 
 	BeforeEach(func() {
 		serialValidator = make(chan any)
+		otherProcStarted = &sync.WaitGroup{}
+		otherProcStarted.Add(2)
 		//set up configuration for proc 1 and proc 2
 
 		//SetUpForParallel starts up a server, sets up a client, and sets up the exitChannels map - they're all cleaned up automatically after the test

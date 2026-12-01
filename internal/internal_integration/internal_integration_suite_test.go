@@ -22,6 +22,7 @@ import (
 func TestSuiteTests(t *testing.T) {
 	interrupt_handler.ABORT_POLLING_INTERVAL = 200 * time.Millisecond
 	format.TruncatedDiff = false
+	SetDefaultEventuallyTimeout(10 * time.Second)
 	RegisterFailHandler(Fail)
 	suiteConfig, _ := GinkgoConfiguration()
 	suiteConfig.GracePeriod = time.Second
@@ -42,6 +43,19 @@ var client parallel_support.Client
 var exitChannels map[int]chan any
 
 var triggerProgressSignal func()
+
+// loadSlack is how late a timer-driven event may be observed on a heavily loaded machine.
+// Timing assertions pair it with a lower bound that holds by construction, so it only guards against
+// waiting far too long.  It must stay below the smallest difference between two configured timeouts
+// that the assertion needs to tell apart.
+const loadSlack = 250 * time.Millisecond
+
+// BeElapsedAround matches a duration in [expected-early, expected+loadSlack].  Pass early=0 when the clock was
+// started before the timer being measured; pass a small allowance when it was started inside the node body,
+// after the node's context and timers were created.
+func BeElapsedAround(expected, early time.Duration) OmegaMatcher {
+	return And(BeNumerically(">=", expected-early), BeNumerically("<=", expected+loadSlack))
+}
 
 func progressSignalRegistrar(handler func()) context.CancelFunc {
 	triggerProgressSignal = handler

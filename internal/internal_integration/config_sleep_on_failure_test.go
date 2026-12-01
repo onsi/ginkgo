@@ -82,7 +82,7 @@ var _ = Describe("--sleep-on-failure", func() {
 		})
 
 		It("does not pause and emits no pause progress report", func() {
-			Ω(time.Since(start)).Should(BeNumerically("<", time.Second))
+			Ω(time.Since(start)).Should(BeNumerically("<", 30*time.Second)) // the pause would be an hour
 			Ω(rt).Should(HaveTracked("A", "aft"))
 			Ω(reporter.ProgressReports).Should(BeEmpty())
 		})
@@ -103,7 +103,7 @@ var _ = Describe("--sleep-on-failure", func() {
 		})
 
 		It("does not pause (teardown is already running, nothing to inspect)", func() {
-			Ω(time.Since(start)).Should(BeNumerically("<", time.Second))
+			Ω(time.Since(start)).Should(BeNumerically("<", 30*time.Second)) // the pause would be an hour
 			Ω(rt).Should(HaveTracked("A", "aft"))
 			Ω(reporter.ProgressReports).Should(BeEmpty())
 		})

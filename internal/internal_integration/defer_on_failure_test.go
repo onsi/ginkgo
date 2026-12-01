@@ -618,7 +618,7 @@ var _ = Describe("DeferOnFailure", func() {
 
 			It("bounds it by one GracePeriod", func() {
 				Ω(rt).Should(HaveTracked("A", "OF-cancelled"))
-				Ω(elapsed).Should(BeNumerically("~", 100*time.Millisecond, 80*time.Millisecond))
+				Ω(elapsed).Should(BeElapsedAround(100*time.Millisecond, 50*time.Millisecond))
 				Ω(reporter.Did.Find("A").AdditionalFailures[0].State).Should(Equal(types.SpecStateTimedout))
 			})
 		})

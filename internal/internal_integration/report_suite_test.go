@@ -34,7 +34,7 @@ var _ = Describe("Sending reports to ReportBeforeSuite and ReportAfterSuite node
 				}
 			})
 			ReportBeforeSuite(func(ctx SpecContext, report Report) {
-				timeout := 200 * time.Millisecond
+				timeout := 20 * time.Millisecond // far inside the 500ms NodeTimeout, which only the timeout variants should hit
 				if timeoutInReportBeforeSuiteB {
 					timeout = timeout + 1*time.Second
 				}
@@ -73,7 +73,7 @@ var _ = Describe("Sending reports to ReportBeforeSuite and ReportAfterSuite node
 				outputInterceptor.AppendInterceptedOutput("out-report-after-suite-B")
 			})
 			ReportAfterSuite("Report C", func(ctx SpecContext, report Report) {
-				timeout := 200 * time.Millisecond
+				timeout := 20 * time.Millisecond // far inside the 500ms NodeTimeout, which only the timeout variants should hit
 				if timeoutInReportAfterSuiteC {
 					timeout = timeout + 1*time.Second
 				}

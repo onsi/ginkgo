@@ -18,7 +18,7 @@ var _ = Describe("Generating Timelines", func() {
 				Describe("a timeout", func() {
 					BeforeEach(func() {
 						writer.Print("bef\n")
-						time.Sleep(time.Millisecond * 200)
+						watchProgressPolls(1).Wait()
 					}, PollProgressAfter(time.Millisecond*100))
 					It("spec", func(ctx SpecContext) {
 						writer.Print("it\n")
@@ -62,7 +62,7 @@ var _ = Describe("Generating Timelines", func() {
 		Ω(timeline).Should(BeTimelineExactlyMatching(
 			BeSpecEvent(types.SpecEventNodeStart, types.NodeTypeBeforeEach, TLWithOffset(0), clLine(4), "a timeout"),
 			BeProgressReport("Automatically polling progress:", TLWithOffset("bef\n"), clLine(4), types.NodeTypeBeforeEach),
-			BeSpecEvent(types.SpecEventNodeEnd, types.NodeTypeBeforeEach, TLWithOffset("bef\n"), clLine(4), time.Millisecond*200),
+			BeSpecEvent(types.SpecEventNodeEnd, types.NodeTypeBeforeEach, TLWithOffset("bef\n"), clLine(4), time.Millisecond*100),
 
 			BeSpecEvent(types.SpecEventNodeStart, types.NodeTypeIt, TLWithOffset("bef\n"), clLine(8), "spec"),
 			BeSpecEvent(types.SpecEventByStart, TLWithOffset("bef\nit\n"), clLine(10), "waiting"),
@@ -126,7 +126,7 @@ var _ = Describe("Generating Timelines", func() {
 		}
 		Ω(t).Should(BeTimelineExactlyMatching(
 			BeSpecEvent(types.SpecEventNodeStart, types.NodeTypeBeforeEach, TLWithOffset(0), clLine(4), "a timeout"),
-			BeSpecEvent(types.SpecEventNodeEnd, types.NodeTypeBeforeEach, TLWithOffset("bef\n"), clLine(4), time.Millisecond*200),
+			BeSpecEvent(types.SpecEventNodeEnd, types.NodeTypeBeforeEach, TLWithOffset("bef\n"), clLine(4), time.Millisecond*100),
 			BeSpecEvent(types.SpecEventNodeStart, types.NodeTypeIt, TLWithOffset("bef\n"), clLine(8), "spec"),
 			BeSpecEvent(types.SpecEventByStart, TLWithOffset("bef\nit\n"), clLine(10), "waiting"),
 			BeSpecEvent(types.SpecEventByEnd, TLWithOffset("bef\nit\n"), clLine(10), "waiting", time.Millisecond*100),

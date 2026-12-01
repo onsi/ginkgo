@@ -168,7 +168,7 @@ var _ = Describe("The AroundNode decorator", func() {
 			Ω(success).Should(BeFalse())
 			Ω(reporter.Did.Find("A")).Should(HaveTimedOut())
 			Eventually(c, ctx).Should(BeClosed())
-		}, NodeTimeout(time.Second))
+		}, NodeTimeout(10*time.Second))
 
 	})
 
