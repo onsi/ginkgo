@@ -1,6 +1,14 @@
 ## Unreleased
 
 ### Features
+
+### Fixes
+
+### Maintenance
+
+## 2.35.0
+
+### Features
 - `InterceptSpecState(f)` runs `f` and returns the `types.SpecState` and `types.Failure` that `Skip`, `Fail` (including failed assertions), or `AbortSuite` recorded while it ran, without applying them to the current spec.  This makes it possible to unit-test helpers that wrap `Skip` and `Fail`.  Every intercepted non-passing outcome is recorded on the spec as a report entry so it stays visible.  See https://onsi.github.io/ginkgo/#testing-helpers-that-call-skip-or-fail Thanks @jghiloni for proposing it in #1693/#1694!
 
 ### Fixes
