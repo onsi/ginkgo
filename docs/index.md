@@ -2460,6 +2460,8 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 #### The ginkgo CLI vs go test
 One last word before we close out the topic of Spec Parallelization.  Ginkgo's process-based server-client parallelization model should make clear why you need to use the `ginkgo` CLI to run parallel specs instead of `go test`.  While Ginkgo suites are fully compatible with `go test` there _are_ some features, most notably parallelization, that require the use of the` ginkgo` CLI.
 
+Ordinary Go tests and examples in the same package can run in every parallel test process.  If Ginkgo reports a successful suite and a process exits unsuccessfully, the CLI prints that process's output to help identify the failure.
+
 We recommend embracing the `ginkgo` CLI as part of your toolchain and workflow.  It's designed to make the process of writing and iterating on complex spec suites as painless as possible.  Consider, for example, the `watch` subcommand:
 
 ```bash

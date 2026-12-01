@@ -7,6 +7,18 @@ import (
 )
 
 var _ = Describe("Failing Specs", func() {
+	It("reports failing Go examples after parallel Ginkgo specs pass", func() {
+		fm.MountFixture("mixed_example")
+		session := startGinkgo(fm.PathTo("mixed_example"), "--no-color", "--procs=2")
+		Eventually(session).Should(gexec.Exit(1))
+
+		Expect(string(session.Out.Contents())).To(ContainSubstring("SUCCESS! -- 1 Passed | 0 Failed"))
+		stderr := string(session.Err.Contents())
+		Expect(stderr).To(ContainSubstring("--- FAIL: Example"))
+		Expect(stderr).To(ContainSubstring("actual example output"))
+		Expect(stderr).To(ContainSubstring("expected example output"))
+	})
+
 	Describe("when the tests contain failures", func() {
 		BeforeEach(func() {
 			fm.MountFixture("fail")
