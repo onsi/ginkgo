@@ -77,7 +77,8 @@ Scope them to what the change can affect, and put them in the brief:
 - **CLI** (`ginkgo/`, `types/`): `go test -count=1 ./ginkgo/... ./types/...` plus the focused
   integration specs.
 - **Before anything lands on master:** the full integration suite,
-  `go run ./ginkgo -r -p ./integration` (several minutes; the --procs sweep will settle the best value).
+  `go run ./ginkgo -r -p ./integration` (about a minute on a 10-core machine; a sweep found no flakes from
+  2 to 10 procs and little gain past the performance-core count).
 - **Closing ceremony / release candidate:** the CI command,
   `go run ./ginkgo -r -randomize-all -randomize-suites -race -trace -procs=2`, plus
   `go mod tidy && git diff --exit-code go.mod go.sum`.
