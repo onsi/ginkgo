@@ -701,12 +701,6 @@ func VetAndInitializeCLIAndGoConfig(cliConfig CLIConfig, goFlagsConfig GoFlagsCo
 
 // GenerateGoTestCompileArgs is used by the Ginkgo CLI to generate command line arguments to pass to the go test -c command when compiling the test
 func GenerateGoTestCompileArgs(goFlagsConfig GoFlagsConfig, packageToBuild string, pathToInvocationPath string, preserveSymbols bool) ([]string, error) {
-	return GenerateGoTestCompileArgsWithLinkerStamp(goFlagsConfig, packageToBuild, pathToInvocationPath, preserveSymbols, "")
-}
-
-// GenerateGoTestCompileArgsWithLinkerStamp is GenerateGoTestCompileArgs plus a linker `-X` definition (of the form importpath.name=value)
-// that is merged into the -ldflags passed to the go command.  An empty linkerStamp changes nothing.
-func GenerateGoTestCompileArgsWithLinkerStamp(goFlagsConfig GoFlagsConfig, packageToBuild string, pathToInvocationPath string, preserveSymbols bool, linkerStamp string) ([]string, error) {
 	// if the user has set the CoverProfile run-time flag make sure to set the build-time cover flag to make sure
 	// the built test binary can generate a coverprofile
 	if goFlagsConfig.CoverProfile != "" {
@@ -731,16 +725,6 @@ func GenerateGoTestCompileArgsWithLinkerStamp(goFlagsConfig GoFlagsConfig, packa
 
 	if !goFlagsConfig.NeedsSymbols() && goFlagsConfig.LDFlags == "" && !preserveSymbols {
 		goFlagsConfig.LDFlags = "-w -s"
-	}
-
-	if linkerStamp != "" {
-		switch {
-		case goFlagsConfig.LDFlags == "":
-			goFlagsConfig.LDFlags = "-X " + linkerStamp
-		case strings.HasPrefix(goFlagsConfig.LDFlags, "-"):
-			goFlagsConfig.LDFlags += " -X " + linkerStamp
-		}
-		// a pattern=args value is left alone: the appended flag could land in a pattern that does not apply to the test binary
 	}
 
 	args := []string{"test", "-c", packageToBuild}

@@ -2297,7 +2297,9 @@ Each of these processes then enters the Tree Construction Phase and all processe
 
 Ginkgo only distributes _specs_.  If your package also contains plain Go `testing` tests, examples, or fuzz seeds alongside your Ginkgo suite, Ginkgo does not want them running `N` times.  When the CLI can identify your suite's entrypoint - the one `Test` function that calls `RunSpecs` - it tells processes `2` through `N` to run only that function (via `--test.run=^TestEntry$`), so plain Go tests, examples, and fuzz seeds run just once, on process `1`.  The CLI works out the entrypoint when it compiles your suite and embeds it in the test binary, so this works for precompiled binaries built with `ginkgo build` too.
 
-When the CLI cannot identify the entrypoint with confidence, it does not filter and these tests run on every process, as they would under any other runner.  That is the case when `RunSpecs` is called from a helper and the package has more than one `Test` function (or has a `TestMain`), when the test binary was built with plain `go test -c`, and when you pass your own `-test.run`, `-test.skip`, `-test.bench`, or `-test.fuzz` after `--`.  You can also turn the filtering off by setting `GINKGO_RUN_GO_TESTS_ON_ALL_PROCS` to any non-empty value in the environment of the `ginkgo` command.
+When the CLI cannot identify the entrypoint with confidence, it does not filter and these tests run on every process, as they would under any other runner.  That is the case when `RunSpecs` is called from a helper and the package has more than one `Test` function (or has a `TestMain`), when you run a precompiled binary built with plain `go test -c`, or built by `ginkgo build` while `GOFLAGS` sets `-ldflags` or with the `pattern=args` form of `--ldflags`, and when you pass your own `-test.run`, `-test.skip`, `-test.bench`, or `-test.fuzz` after `--`.  You can also turn the filtering off by setting `GINKGO_RUN_GO_TESTS_ON_ALL_PROCS` to any non-empty value in the environment of the `ginkgo` command.
+
+If the CLI filtered processes `2` through `N` and they then run no tests or never report back - because the entrypoint it identified is not the one that is compiled - the suite fails with an error that names the entrypoint and `GINKGO_RUN_GO_TESTS_ON_ALL_PROCS`.
 
 With few exceptions, the different test processes do not communicate with one another and for most spec suites you, the developer, do not need to worry about which spec is running on which process.  This makes it easy to parallelize your suites and get some major performance gains.
 
@@ -5929,7 +5931,7 @@ GOOS=linux GOARCH=amd64 ginkgo build path/to/package
 
 will build a linux binary.
 
-`ginkgo build` records the name of your suite's `Test` function in the binary so that, when you run it in parallel, [plain Go tests run only on process 1](#mental-model-how-ginkgo-runs-parallel-specs).  A binary built with plain `go test -c` has no such record and runs plain Go tests on every process.
+`ginkgo build` records the name of your suite's `Test` function in the binary so that, when you run it in parallel, [plain Go tests run only on process 1](#mental-model-how-ginkgo-runs-parallel-specs).  A binary built with plain `go test -c` has no such record and runs plain Go tests on every process, as does one built while `GOFLAGS` sets `-ldflags` (the CLI will not override your linker flags).
 
 Finally, the `build` command accepts a subset of the flags of the `run` command.  This is because some flags apply at compile time whereas others apply at run-time only.  This can be a bit confusing with the `go test` toolchain but Ginkgo tries to make things clearer by carefully controlling the availability of flags across the two commands.
 

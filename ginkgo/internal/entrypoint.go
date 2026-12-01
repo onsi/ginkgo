@@ -2,13 +2,12 @@ package internal
 
 import (
 	"go/ast"
-	"go/build"
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -31,17 +30,12 @@ func EntrypointLinkerStamp(entrypoint string) string {
 
 // FindGoTestEntrypoint returns the name of the one Test function in the _test.go files of dir that go test would run and that
 // is responsible for calling RunSpecs.  It returns "" whenever that cannot be determined with confidence.
-// tags is the (comma or space separated) list of build tags the suite is compiled with.
-func FindGoTestEntrypoint(dir string, tags string) string {
-	if strings.Contains(os.Getenv("GOFLAGS"), "tags") {
-		return ""
-	}
-
-	ctxt := build.Default
-	ctxt.BuildTags = append(append([]string{}, ctxt.BuildTags...), strings.FieldsFunc(tags, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })...)
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+//
+// The files come from `go list` rather than go/build: go/build cannot see the go env file, cgo being disabled automatically, or the
+// toolchain's release tags, and an entrypoint chosen from the wrong files makes processes 2..N run nothing.
+func FindGoTestEntrypoint(dir string, goFlagsConfig types.GoFlagsConfig) string {
+	files, ok := goTestFiles(dir, goFlagsConfig)
+	if !ok {
 		return ""
 	}
 
@@ -50,35 +44,25 @@ func FindGoTestEntrypoint(dir string, tags string) string {
 	testsCallingRunSpecs := []string{}
 	hasTestMain := false
 
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		if match, err := ctxt.MatchFile(dir, name); err != nil {
-			return ""
-		} else if !match {
-			continue
-		}
+	for _, name := range files {
 		file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.SkipObjectResolution)
 		if err != nil {
 			return ""
 		}
-		testingNames, testingIsDotImported := testingImportNames(file)
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Recv != nil || fn.Body == nil {
+			if !ok || fn.Recv != nil {
 				continue
 			}
 			if fn.Name.Name == "TestMain" {
 				hasTestMain = true
 				continue
 			}
-			if !isTestFuncName(fn.Name.Name) || !hasTestSignature(fn.Type, testingNames, testingIsDotImported) {
+			if !isTestFuncName(fn.Name.Name) || !hasTestSignature(fn.Type) {
 				continue
 			}
 			allTests = append(allTests, fn.Name.Name)
-			if callsRunSpecs(fn.Body) {
+			if fn.Body != nil && callsRunSpecs(fn.Body) {
 				testsCallingRunSpecs = append(testsCallingRunSpecs, fn.Name.Name)
 			}
 		}
@@ -93,23 +77,26 @@ func FindGoTestEntrypoint(dir string, tags string) string {
 	return ""
 }
 
-func testingImportNames(file *ast.File) (names map[string]bool, dotImported bool) {
-	names = map[string]bool{}
-	for _, spec := range file.Imports {
-		path, err := strconv.Unquote(spec.Path.Value)
-		if err != nil || path != "testing" {
-			continue
-		}
-		switch {
-		case spec.Name == nil:
-			names["testing"] = true
-		case spec.Name.Name == ".":
-			dotImported = true
-		case spec.Name.Name != "_":
-			names[spec.Name.Name] = true
-		}
+// goTestFiles asks the go command which _test.go files of the package in dir it compiles into the test binary,
+// given the build flags that decide which files are selected.
+func goTestFiles(dir string, goFlagsConfig types.GoFlagsConfig) ([]string, bool) {
+	selection := types.GoFlagsConfig{
+		Tags: goFlagsConfig.Tags, Race: goFlagsConfig.Race, MSan: goFlagsConfig.MSan, ASan: goFlagsConfig.ASan,
+		Mod: goFlagsConfig.Mod, ModFile: goFlagsConfig.ModFile, Compiler: goFlagsConfig.Compiler,
 	}
-	return names, dotImported
+	buildFlags, err := types.GenerateFlagArgs(types.GoBuildFlags, map[string]any{"Go": &selection})
+	if err != nil {
+		return nil, false
+	}
+	args := append([]string{"list"}, buildFlags...)
+	args = append(args, "-f", "{{range .TestGoFiles}}{{println .}}{{end}}{{range .XTestGoFiles}}{{println .}}{{end}}", "./")
+	cmd := exec.Command("go", args...)
+	cmd.Dir = dir
+	output, err := cmd.Output()
+	if err != nil {
+		return nil, false
+	}
+	return strings.Fields(string(output)), true
 }
 
 func isTestFuncName(name string) bool {
@@ -124,7 +111,9 @@ func isTestFuncName(name string) bool {
 	return !unicode.IsLower(r)
 }
 
-func hasTestSignature(fnType *ast.FuncType, testingNames map[string]bool, testingIsDotImported bool) bool {
+// hasTestSignature mirrors cmd/go's isTestFunc: one parameter of type *T or *pkg.T, no results, no type parameters.
+// The parameter's package is not checked because the go command does not check it either.
+func hasTestSignature(fnType *ast.FuncType) bool {
 	if fnType.TypeParams != nil && len(fnType.TypeParams.List) > 0 {
 		return false
 	}
@@ -140,10 +129,9 @@ func hasTestSignature(fnType *ast.FuncType, testingNames map[string]bool, testin
 	}
 	switch x := star.X.(type) {
 	case *ast.SelectorExpr:
-		pkg, ok := x.X.(*ast.Ident)
-		return ok && testingNames[pkg.Name] && x.Sel.Name == "T"
+		return x.Sel.Name == "T"
 	case *ast.Ident:
-		return testingIsDotImported && x.Name == "T"
+		return x.Name == "T"
 	}
 	return false
 }
@@ -164,6 +152,36 @@ func callsRunSpecs(body *ast.BlockStmt) bool {
 		return !found
 	})
 	return found
+}
+
+// LDFlagsWithEntrypointStamp returns the -ldflags to compile with once the entrypoint stamp is added.
+// goFlagsSetLDFlags is only consulted when the stamp would otherwise be the only linker flag.
+func LDFlagsWithEntrypointStamp(goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, stamp string, goFlagsSetLDFlags func() bool) string {
+	ldflags := goFlagsConfig.LDFlags
+	if ldflags == "" && !goFlagsConfig.NeedsSymbols() && !preserveSymbols {
+		ldflags = "-w -s"
+	}
+	switch {
+	case ldflags == "":
+		// a -ldflags on the command line replaces the one in GOFLAGS rather than adding to it
+		if goFlagsSetLDFlags() {
+			return ""
+		}
+		return "-X " + stamp
+	case strings.HasPrefix(ldflags, "-"):
+		return ldflags + " -X " + stamp
+	}
+	// the pattern=args form could place the flag where it does not apply to the test binary
+	return ldflags
+}
+
+// goFlagsSetLDFlags reports whether the GOFLAGS the go command will use in dir, which include those set with go env -w, contain -ldflags.
+// It reports true when that cannot be determined.
+func goFlagsSetLDFlags(dir string) bool {
+	cmd := exec.Command("go", "env", "GOFLAGS")
+	cmd.Dir = dir
+	output, err := cmd.Output()
+	return err != nil || strings.Contains(string(output), "ldflags")
 }
 
 // FindGoTestEntrypointInBinary looks for the entrypoint stamp the CLI embeds at compile time.  It only reads the file; the binary is never executed.
@@ -208,19 +226,4 @@ func GoTestFilterArgs(entrypoint string, additionalArgs []string) []string {
 		}
 	}
 	return []string{"--test.run=^" + entrypoint + "$"}
-}
-
-// entrypointBuildTags is the list of build tags go will consider satisfied: the user's -tags plus those implied by the sanitizer flags
-func entrypointBuildTags(goFlagsConfig types.GoFlagsConfig) string {
-	tags := []string{goFlagsConfig.Tags}
-	if goFlagsConfig.Race {
-		tags = append(tags, "race")
-	}
-	if goFlagsConfig.MSan {
-		tags = append(tags, "msan")
-	}
-	if goFlagsConfig.ASan {
-		tags = append(tags, "asan")
-	}
-	return strings.Join(tags, ",")
 }

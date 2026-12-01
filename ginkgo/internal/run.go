@@ -242,10 +242,10 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 		args, err := types.GenerateGinkgoTestRunArgs(procGinkgoConfig, reporterConfig, procGoFlagsConfig)
 		command.AbortIfError("Failed to generate test run arguments", err)
 		args = append([]string{"--test.timeout=0"}, args...)
-		args = append(args, additionalArgs...)
 		if proc > 1 {
 			args = append(args, goTestFilterArgs...)
 		}
+		args = append(args, additionalArgs...)
 
 		cmd, buf := buildAndStartCommand(suite, args, false)
 		var exited atomic.Bool
@@ -279,12 +279,15 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 	}
 
 	reportProcessFailures := false
+	timedOut := false
 	select {
 	case <-server.GetSuiteDone():
 		// SuiteDidEnd records the result before the server closes this channel.
 		reportProcessFailures = reporter.suiteSucceeded && !passed
 		fmt.Println("")
 	case <-time.After(time.Second):
+		timedOut = true
+		suite.State = TestSuiteStateFailed
 		//one of the nodes never finished reporting to the server.  Something must have gone wrong.
 		fmt.Fprint(formatter.ColorableStdErr, formatter.F("\n{{bold}}{{red}}Ginkgo timed out waiting for all parallel procs to report back{{/}}\n"))
 		fmt.Fprint(formatter.ColorableStdErr, formatter.F("{{gray}}Test suite:{{/}} %s (%s)\n\n", suite.PackageName, suite.Path))
@@ -299,8 +302,12 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 		fmt.Fprintf(os.Stderr, "** End **")
 	}
 
+	filterRanNothing := false
 	for proc := 1; proc <= cliConfig.ComputedProcs(); proc++ {
 		output := procOutput[proc-1].String()
+		if proc > 1 && strings.Contains(output, "testing: warning: no tests to run") {
+			filterRanNothing = true
+		}
 		if proc == 1 && checkForNoTestsWarning(procOutput[0]) && cliConfig.RequireSuite {
 			suite.State = TestSuiteStateFailed
 		}
@@ -310,6 +317,12 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 		} else if strings.Contains(output, "deprecated Ginkgo functionality") {
 			fmt.Fprintln(os.Stderr, output)
 		}
+	}
+
+	if len(goTestFilterArgs) > 0 && (timedOut || filterRanNothing) {
+		suite.State = TestSuiteStateFailed
+		fmt.Fprint(formatter.ColorableStdErr, formatter.F("\n{{bold}}{{red}}Ginkgo told parallel processes 2..N to run only %s, and they did not report back as expected.{{/}}\n", entrypoint))
+		fmt.Fprint(formatter.ColorableStdErr, formatter.Fiw(0, formatter.COLS, "The CLI believes %s is the Test function that calls RunSpecs, but the test binary does not appear to contain it, so those processes ran no specs.  Set {{light-gray}}%s=1{{/}} to run without this filtering and file an issue if you can.\n\n", entrypoint, GoTestEntrypointEscapeHatchEnvVar))
 	}
 
 	if len(coverProfiles) > 0 {

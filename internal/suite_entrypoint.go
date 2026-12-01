@@ -29,5 +29,5 @@ func SuiteEntrypointWarning(stamp string, t any) string {
 
 	return fmt.Sprintf("Ginkgo CLI warning: this suite was built expecting RunSpecs to be called from %s, but it was called from %s.\n"+
 		"Parallel processes other than #1 were told to run only %s and may not run any specs.\n"+
-		"Set GINKGO_RUN_GO_TESTS_ON_ALL_PROCS=1 to disable this filtering.\n", stamped, actual, stamped)
+		"Set GINKGO_RUN_GO_TESTS_ON_ALL_PROCS=1 to disable this filtering.", stamped, actual, stamped)
 }

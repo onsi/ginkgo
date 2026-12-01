@@ -18,8 +18,4 @@ func TestEntry(t *testing.T) {
 	runSuite(t)
 }
 
-func TestBench(b *testing.B) {}
-
 func TestWithResult(t *testing.T) error { return nil }
-
-func TestTwoArgs(t *testing.T, other int) {}
