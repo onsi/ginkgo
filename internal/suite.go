@@ -559,6 +559,48 @@ func (suite *Suite) AddReportEntry(entry ReportEntry) error {
 	return nil
 }
 
+func (suite *Suite) InterceptSpecState(cl types.CodeLocation, f func()) (state types.SpecState, failure types.Failure, err error) {
+	if suite.phase != PhaseRun {
+		return types.SpecStatePassed, types.Failure{}, types.GinkgoErrors.InterceptSpecStateNotDuringRunPhase(cl)
+	}
+
+	priorState, priorFailure := suite.failer.Drain()
+
+	defer func() {
+		// recover only works when called directly by the deferred function - do not move it into a helper
+		e := recover()
+
+		state, failure = suite.failer.Drain()
+		// a failure recorded before the call is the spec's first failure and is never erased
+		suite.failer.Restore(priorState, priorFailure)
+
+		// only the panic that Skip, Fail, and AbortSuite emit is intercepted: any other panic is a genuine
+		// bug in f and must reach runNode to be reported as one
+		if e != nil && !isFailurePanic(e) {
+			state, failure = types.SpecStatePassed, types.Failure{}
+			panic(e)
+		}
+
+		if state != types.SpecStatePassed {
+			entry, entryErr := NewReportEntry("InterceptSpecState", cl, types.ReportEntryVisibilityFailureOrVerbose,
+				fmt.Sprintf("Intercepted %s at %s\n%s", state, failure.Location, failure.Message))
+			if entryErr == nil {
+				entryErr = suite.AddReportEntry(entry)
+			}
+			err = entryErr
+		}
+	}()
+
+	f()
+	return
+}
+
+// isFailurePanic identifies the value Skip, Fail, and AbortSuite panic with, by rebuilding it from its own code location
+func isFailurePanic(e any) bool {
+	ginkgoError, ok := e.(types.GinkgoError)
+	return ok && e == types.GinkgoErrors.UncaughtGinkgoPanic(ginkgoError.CodeLocation)
+}
+
 func (suite *Suite) generateProgressReport(fullReport bool) types.ProgressReport {
 	timelineLocation := suite.generateTimelineLocation()
 

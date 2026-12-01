@@ -42,6 +42,7 @@ var PreviewSpecs = ginkgo.PreviewSpecs
 var Skip = ginkgo.Skip
 var Fail = ginkgo.Fail
 var AbortSuite = ginkgo.AbortSuite
+var InterceptSpecState = ginkgo.InterceptSpecState
 var GinkgoRecover = ginkgo.GinkgoRecover
 var Describe = ginkgo.Describe
 var FDescribe = ginkgo.FDescribe

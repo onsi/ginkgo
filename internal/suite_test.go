@@ -593,6 +593,23 @@ var _ = Describe("Suite", func() {
 			})
 		})
 
+		Describe("InterceptSpecState", func() {
+			Context("when called outside of the run phase", func() {
+				It("errors and does not call the function", func() {
+					called := false
+					state, failure, err := suite.InterceptSpecState(cl, func() { called = true })
+					Ω(err).Should(MatchError(types.GinkgoErrors.InterceptSpecStateNotDuringRunPhase(cl)))
+					Ω(state).Should(Equal(types.SpecStatePassed))
+					Ω(failure).Should(BeZero())
+
+					Ω(suite.BuildTree()).Should(Succeed())
+					_, _, err = suite.InterceptSpecState(cl, func() { called = true })
+					Ω(err).Should(MatchError(types.GinkgoErrors.InterceptSpecStateNotDuringRunPhase(cl)))
+					Ω(called).Should(BeFalse())
+				})
+			})
+		})
+
 		When("using when", func() {
 			It("prepends 'when' to the test name", func() {
 				Ω(CurrentSpecReport().FullText()).Should(ContainSubstring(" when using when prepends"))

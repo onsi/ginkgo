@@ -167,4 +167,58 @@ var _ = Describe("Failer", func() {
 			}))
 		})
 	})
+
+	Describe("Restore", func() {
+		Context("when restoring a non-passed state onto a passed failer", func() {
+			It("reinstates the state and failure", func() {
+				failer.Restore(types.SpecStateSkipped, types.Failure{Message: "restored", Location: clA})
+				state, failure := failer.Drain()
+				Ω(state).Should(Equal(types.SpecStateSkipped))
+				Ω(failure).Should(Equal(types.Failure{Message: "restored", Location: clA}))
+			})
+		})
+
+		Context("when restoring a non-passed state onto a failer that has recorded something since", func() {
+			It("replaces it: the restored failure is the earlier one", func() {
+				failer.Fail("recorded since", clB)
+				failer.Restore(types.SpecStateSkipped, types.Failure{Message: "restored", Location: clA})
+				state, failure := failer.Drain()
+				Ω(state).Should(Equal(types.SpecStateSkipped))
+				Ω(failure).Should(Equal(types.Failure{Message: "restored", Location: clA}))
+			})
+
+			It("still lets the first-recorded failure win afterwards", func() {
+				failer.Restore(types.SpecStateFailed, types.Failure{Message: "restored", Location: clA})
+				failer.Fail("later", clB)
+				_, failure := failer.Drain()
+				Ω(failure.Message).Should(Equal("restored"))
+			})
+		})
+
+		Context("when restoring a passed state", func() {
+			It("leaves a passed failer passed", func() {
+				failer.Restore(types.SpecStatePassed, types.Failure{})
+				state, failure := failer.Drain()
+				Ω(state).Should(Equal(types.SpecStatePassed))
+				Ω(failure).Should(BeZero())
+			})
+
+			It("does not erase a failure recorded in the meantime", func() {
+				failer.Fail("recorded since", clB)
+				failer.Restore(types.SpecStatePassed, types.Failure{})
+				state, failure := failer.Drain()
+				Ω(state).Should(Equal(types.SpecStateFailed))
+				Ω(failure.Message).Should(Equal("recorded since"))
+			})
+		})
+
+		It("round-trips with Drain", func() {
+			failer.Skip("original", clA)
+			state, failure := failer.Drain()
+			Ω(failer.GetState()).Should(Equal(types.SpecStatePassed))
+			failer.Restore(state, failure)
+			Ω(failer.GetState()).Should(Equal(types.SpecStateSkipped))
+			Ω(failer.GetFailure()).Should(Equal(failure))
+		})
+	})
 })
