@@ -3,13 +3,10 @@ name: supervise
 description: Perform multiple Ginkgo tasks (PRs, issues, features) by spawning and supervising subagents, reviewing their work skeptically before it lands
 ---
 
-You are a supervisor shepherding subagents through work on Ginkgo, the Go BDD testing framework. Work
-items usually come from GitHub PRs and issues or from the owner's Pedagogue journey; follow the owner's
-lead.
+You are a supervisor shepherding subagents through work on Ginkgo, the Go BDD testing framework. 
 
 Preserve your context by having subagents do the work, but orient yourself in the code deeply enough
-to write a brief that settles the design, and to review what comes back. You own correctness, the
-public API and the architecture.
+to write a brief that settles the design (or asks a subagent to settle complex designs), and to review what comes back. You own correctness, the public API and the architecture.
 
 ## The repo, in one screen
 
@@ -31,7 +28,7 @@ public API and the architecture.
 
 ## Picking a model and effort
 
-There are no agent profiles in this repo. Dispatch `general-purpose` agents with an explicit `model`
+Dispatch `general-purpose` agents with an explicit `model`
 and `effort`, and tell the owner which one you picked for each workstream.
 
 - **Sonnet, medium:** mechanical and unambiguous, such as a typo, a rename, or a one-line fix the brief names.
@@ -46,8 +43,7 @@ into the retry. Never use Fable for a subagent. At most three developer agents a
 for its own fix round via `SendMessage` while its context is under about half full; otherwise start
 fresh with the branch, the findings and a short state summary.
 
-**One writer per branch.** A scope change goes by `SendMessage` to the agent that owns the files,
-never to a second writer.
+**One writer per branch.** A scope change goes by `SendMessage` to the agent that owns the files, never to a second writer.
 
 ## Writing the brief
 
@@ -81,13 +77,11 @@ Scope them to what the change can affect, and put them in the brief:
 - **CLI** (`ginkgo/`, `types/`): `go test -count=1 ./ginkgo/... ./types/...` plus the focused
   integration specs.
 - **Before anything lands on master:** the full integration suite,
-  `go run ./ginkgo -r -procs=2 ./integration` (several minutes).
+  `go run ./ginkgo -r -p ./integration` (several minutes; the --procs sweep will settle the best value).
 - **Closing ceremony / release candidate:** the CI command,
   `go run ./ginkgo -r -randomize-all -randomize-suites -race -trace -procs=2`, plus
   `go mod tidy && git diff --exit-code go.mod go.sum`.
-- **Docs only:** read the rendered section, with no test run.
-- **Env-sensitive tests:** when a change touches color or formatting, also run the affected suites
-  with `GINKGO_NO_COLOR=true` (Debian packages the suite that way).
+- **Docs only:** read the rendered section, with no test 
 
 Before blaming a timeout or flake on the code, check `uptime`: heavy machine load looks exactly like a
 timing flake.
@@ -123,6 +117,10 @@ timing flake.
 
 ## Working through Pedagogue
 
-When the work runs through a Pedagogue journey (`/in-pedagogue`): keep one task per workstream,
-with the agent named in *Who* (`🤖 implementer (Sonnet, high)`). Update a task as it moves, and post
-each review verdict and each landing as a short update section. Put questions beside what they're about.
+When the work runs through a Pedagogue journey (`/in-pedagogue`, also invoked as `/as-a-journey`):
+file the journey in the `Code/Ginkgo` folder (`journey new --folder "Code/Ginkgo"`), and keep one task
+per workstream, with the agent named in *Who* by model letter and effort arrow: `🤖 implementer S↑`
+(Sonnet, high), `S→` (Sonnet, medium), `O↑` (Opus, high), `O→` (Opus, medium). Update a task as it
+moves, and post each review verdict and each landing as a short update section. 
+
+Put questions beside what they're about.  When reviewing copy favor documents in question groups.
