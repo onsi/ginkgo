@@ -122,7 +122,7 @@ func NewCodeLocationWithStackTrace(skip int) CodeLocation {
 	return cl
 }
 
-var ginkgoFrameRE = regexp.MustCompile(`^(created by )?(.*/vendor/)?github\.com/onsi/ginkgo/v2[./]`)
+var ginkgoFrameRE = regexp.MustCompile(`^(created by )?(.*/vendor/)?github\.com/onsi/ginkgo/v2[./_]`)
 var stdlibPathRE = regexp.MustCompile(`\/pkg\/testing\/|\/pkg\/runtime\/`)
 
 // PruneStack removes references to functions that are internal to Ginkgo
@@ -134,8 +134,7 @@ var stdlibPathRE = regexp.MustCompile(`\/pkg\/testing\/|\/pkg\/runtime\/`)
 // entry.
 func PruneStack(fullStackTrace string, skip int) string {
 	stack := strings.Split(fullStackTrace, "\n")
-	// Ensure that the even entries are the method names and the
-	// odd entries the source code information.
+	// Frames are a function line followed by a source code line.
 	if len(stack) > 0 && strings.HasPrefix(stack[0], "goroutine ") {
 		// Ignore "goroutine 29 [running]:" line.
 		stack = stack[1:]
@@ -149,12 +148,20 @@ func PruneStack(fullStackTrace string, skip int) string {
 	if os.Getenv("GINKGO_PRUNE_STACK") == "FALSE" {
 		prunedStack = stack
 	} else {
-		for i := 0; i < len(stack)/2; i++ {
-			// Ginkgo's frames are recognized by function name: the checkout directory can have any name and users' own paths can contain "ginkgo".
-			if !ginkgoFrameRE.MatchString(stack[i*2]) && !stdlibPathRE.MatchString(stack[i*2+1]) {
-				prunedStack = append(prunedStack, stack[i*2])
-				prunedStack = append(prunedStack, stack[i*2+1])
+		if len(stack) > 0 && stack[len(stack)-1] == "" {
+			stack = stack[:len(stack)-1]
+		}
+		// A frame is a function line plus the tab-indented line after it; other lines, such as "...N frames elided...", are kept as they are.
+		for i := 0; i < len(stack); i++ {
+			if strings.HasPrefix(stack[i], "\t") || i+1 >= len(stack) || !strings.HasPrefix(stack[i+1], "\t") {
+				prunedStack = append(prunedStack, stack[i])
+				continue
 			}
+			// Ginkgo's frames are recognized by function name: the checkout directory can have any name and users' own paths can contain "ginkgo".
+			if !ginkgoFrameRE.MatchString(stack[i]) && !stdlibPathRE.MatchString(stack[i+1]) {
+				prunedStack = append(prunedStack, stack[i], stack[i+1])
+			}
+			i++
 		}
 	}
 	return strings.Join(prunedStack, "\n")

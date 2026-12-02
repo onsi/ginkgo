@@ -112,8 +112,8 @@ var _ = Describe("CodeLocation", func() {
 	})
 
 	Describe("PruneStack", func() {
-		It("removes Ginkgo's frames by function name and the Go test and runtime frames by path", func() {
-			// Hard-coded string in the format debug.Stack() produces.
+		It("removes Ginkgo's frames by function name and, for legacy-layout paths, the /pkg/testing/ and /pkg/runtime/ frames", func() {
+			// The /pkg/ paths are the legacy GOROOT layout; current Go has no /pkg/ in them.
 			input := `goroutine 29 [running]:
 runtime/debug.Stack()
 	/usr/goroot/src/runtime/debug/stack.go:26 +0x5e
@@ -184,6 +184,45 @@ mycode.MyCode(0x1)
 created by github.com/onsi/ginkgo/v2/internal.(*Suite).runNode in goroutine 7
 	/Users/whoever/renamed/internal/suite.go:910 +0x80`
 			Ω(types.PruneStack(input, 0)).Should(Equal("mycode.MyCode(0x1)\n\t/Users/whoever/gospace/src/mycode/code.go:10 +0x44"))
+		})
+
+		It("keeps testing frames in the current GOROOT layout", func() {
+			input := `goroutine 1 [running]:
+runtime/debug.Stack()
+	/usr/goroot/src/runtime/debug/stack.go:26 +0x5e
+testing.tRunner(0x1, 0x2)
+	/usr/goroot/src/testing/testing.go:1934 +0x37`
+			Ω(types.PruneStack(input, 0)).Should(Equal("testing.tRunner(0x1, 0x2)\n\t/usr/goroot/src/testing/testing.go:1934 +0x37"))
+		})
+
+		It("keeps pairing frames after a frames-elided line", func() {
+			input := `goroutine 1 [running]:
+runtime/debug.Stack()
+	/usr/goroot/src/runtime/debug/stack.go:26 +0x5e
+mycode.Recurse(0x1)
+	/Users/whoever/gospace/src/mycode/code.go:10 +0x44
+...150 frames elided...
+github.com/onsi/ginkgo/v2/internal.(*Suite).runNode.func3()
+	/Users/whoever/renamed/internal/suite.go:900 +0x1c4
+mycode.MyCode(0x1)
+	/Users/whoever/gospace/src/mycode/code.go:20 +0x44
+created by github.com/onsi/ginkgo/v2/internal.(*Suite).runNode in goroutine 7
+	/Users/whoever/renamed/internal/suite.go:910 +0x80
+`
+			Ω(types.PruneStack(input, 0)).Should(Equal(`mycode.Recurse(0x1)
+	/Users/whoever/gospace/src/mycode/code.go:10 +0x44
+...150 frames elided...
+mycode.MyCode(0x1)
+	/Users/whoever/gospace/src/mycode/code.go:20 +0x44`))
+		})
+
+		It("prunes frames from the root _test package", func() {
+			input := `goroutine 1 [running]:
+runtime/debug.Stack()
+	/usr/goroot/src/runtime/debug/stack.go:26 +0x5e
+github.com/onsi/ginkgo/v2_test.TestX(0x1)
+	/Users/whoever/renamed/x_test.go:5 +0x30`
+			Ω(types.PruneStack(input, 0)).Should(Equal(""))
 		})
 	})
 })
