@@ -188,6 +188,35 @@ var _ = Describe("Profiling Specs", MarkSlow, func() {
 			})
 		})
 
+		DescribeTable("combines coverage across Go modules outside a workspace", func(goFlags string) {
+			fm.MountFixture("multimodule_coverage")
+			cmd := ginkgoCommand(fm.PathTo("multimodule_coverage"), "--no-color", "--cover", "-r")
+			cmd.Env = append(cmd.Environ(), "GOWORK=off", "GOFLAGS="+goFlags)
+			session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
+			Expect(err).NotTo(HaveOccurred())
+
+			Eventually(session).Should(gexec.Exit(0))
+			Expect(session.Out).To(gbytes.Say(`composite coverage: 50\.0% of statements`))
+			content := fm.ContentOf("multimodule_coverage", "coverprofile.out")
+			Expect(content).To(ContainSubstring("example.com/coverage/coverage.go:"))
+			Expect(content).To(MatchRegexp(`(?m)^example\.com/coverage/v2/coverage\.go:\d+\.\d+,\d+\.\d+ 3 0$`))
+		},
+			Entry("with module lookup", ""),
+			Entry("with vendoring", "-mod=vendor"),
+		)
+
+		DescribeTable("finalizes composite coverage after a suite hook", func(hook string, exitCode int, output string) {
+			fm.MountFixture("multimodule_coverage")
+			fm.WriteFile("multimodule_coverage", "after-run.sh", hook+"\n")
+			session := startGinkgo(fm.PathTo("multimodule_coverage"), "--no-color", "--cover", "--after-run-hook=sh after-run.sh")
+			Eventually(session).Should(gexec.Exit(exitCode))
+			Expect(session.Out).To(gbytes.Say("After-run-hook succeeded:"))
+			Expect(string(session.Out.Contents()) + string(session.Err.Contents())).To(MatchRegexp(output))
+		},
+			Entry("when the source file has moved", "mv coverage.go coverage.go.saved", 0, `composite coverage: 66\.7% of statements`),
+			Entry("when the profile is malformed", "echo invalid profile > coverprofile.out", 1, "bad mode line: invalid profile"),
+		)
+
 		Context("when -output-dir is set", func() {
 			BeforeEach(func() {
 				fm.MountFixture("combined_coverage")
