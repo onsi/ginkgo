@@ -4257,7 +4257,7 @@ You can also specify the `--covermode` to be one of `set` ("was this code called
 
 When run with `--cover`, Ginkgo will generate a single `coverprofile.out` file that captures the coverage statistics of all the suites that ran.  You can change the name of this file by specifying `-coverprofile=filename`.  If you would like to keep separate coverprofiles for each suite use the `--keep-separate-coverprofiles` option.
 
-When a covered package cannot be resolved from the current Go module, Ginkgo uses the statement counts in the merged profile to compute coverage. To inspect the individual functions with `go tool cover -func`, use a Go module or workspace that can resolve the covered packages.
+If `go tool cover -func` fails, Ginkgo computes the composite coverage from the statement counts in the merged profile, provided the profile can be parsed. The result can differ from Go's function report because the profile also includes statements in package-level function literals. To inspect individual functions with `go tool cover -func`, use a Go module or workspace that can resolve the covered packages.
 
 Note that `-coverprofile` only takes a filename, not a path.  To place the coverprofile in a particular path you should specify `--output-dir` the generated coverprofile will be placed in the requested directory.  If you also specify `--keep-separate-coverprofiles` individual package coverprofiles will be placed in the requested directory and namespaced with a prefix that contains the name of the package in question.
 

@@ -205,6 +205,18 @@ var _ = Describe("Profiling Specs", MarkSlow, func() {
 			Entry("with vendoring", "-mod=vendor"),
 		)
 
+		DescribeTable("finalizes composite coverage after a suite hook", func(hook string, exitCode int, output string) {
+			fm.MountFixture("multimodule_coverage")
+			fm.WriteFile("multimodule_coverage", "after-run.sh", hook+"\n")
+			session := startGinkgo(fm.PathTo("multimodule_coverage"), "--no-color", "--cover", "--after-run-hook=sh after-run.sh")
+			Eventually(session).Should(gexec.Exit(exitCode))
+			Expect(session.Out).To(gbytes.Say("After-run-hook succeeded:"))
+			Expect(string(session.Out.Contents()) + string(session.Err.Contents())).To(MatchRegexp(output))
+		},
+			Entry("when the source file has moved", "mv coverage.go coverage.go.saved", 0, `composite coverage: 66\.7% of statements`),
+			Entry("when the profile is malformed", "echo invalid profile > coverprofile.out", 1, "bad mode line: invalid profile"),
+		)
+
 		Context("when -output-dir is set", func() {
 			BeforeEach(func() {
 				fm.MountFixture("combined_coverage")
