@@ -1,12 +1,17 @@
 package internal
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/google/pprof/profile"
 	"github.com/onsi/ginkgo/v2/reporters"
@@ -176,6 +181,11 @@ func GetCoverageFromCoverProfile(profile string) (float64, error) {
 	cmd := exec.Command("go", "tool", "cover", "-func", profile)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
+		if _, exited := err.(*exec.ExitError); exited {
+			if coverage, ok := recordedStatementCoverage(profile, output); ok {
+				return coverage, nil
+			}
+		}
 		return 0, fmt.Errorf("Could not process Coverprofile %s: %s - %s", profile, err.Error(), string(output))
 	}
 	re := regexp.MustCompile(`total:\s*\(statements\)\s*(\d*\.\d*)\%`)
@@ -190,6 +200,68 @@ func GetCoverageFromCoverProfile(profile string) (float64, error) {
 	}
 
 	return coverage, nil
+}
+
+func recordedStatementCoverage(profile string, coverOutput []byte) (float64, bool) {
+	profiles, err := cover.ParseProfiles(profile)
+	if err != nil || !hasCoverPackageLookupFailure(profiles, coverOutput) {
+		return 0, false
+	}
+	var covered, total int64
+	for _, file := range profiles {
+		for _, block := range file.Blocks {
+			total += int64(block.NumStmt)
+			if block.Count > 0 {
+				covered += int64(block.NumStmt)
+			}
+		}
+	}
+	if total == 0 {
+		return 0, true
+	}
+	return 100 * float64(covered) / float64(total), true
+}
+
+func hasCoverPackageLookupFailure(profiles []*cover.Profile, coverOutput []byte) bool {
+	packages := map[string]bool{}
+	args := []string{"list", "-e", "-json=ImportPath,Dir,Error", "--"}
+	for _, file := range profiles {
+		// Like go tool cover, resolve import paths and leave file paths alone.
+		if filepath.IsAbs(file.FileName) || strings.HasPrefix(file.FileName, ".") {
+			continue
+		}
+		pkg := path.Dir(file.FileName)
+		if !packages[pkg] {
+			args = append(args, pkg)
+			packages[pkg] = true
+		}
+	}
+	if len(packages) == 0 {
+		return false
+	}
+
+	output, err := exec.Command("go", args...).Output()
+	if err != nil {
+		return false
+	}
+	coverFailure := strings.ReplaceAll("\n"+strings.TrimSpace(string(coverOutput)), "\r\n", "\n")
+	matched := false
+	decoder := json.NewDecoder(bytes.NewReader(output))
+	for {
+		var pkg struct {
+			ImportPath string
+			Dir        string
+			Error      *struct{ Err string }
+		}
+		if err := decoder.Decode(&pkg); err != nil {
+			return err == io.EOF && matched
+		}
+		if packages[pkg.ImportPath] && pkg.Dir == "" && pkg.Error != nil && pkg.Error.Err != "" {
+			// The failed lookup must account for the cover error before using the recorded counts.
+			failure := strings.ReplaceAll(strings.TrimSpace(pkg.Error.Err), "\r\n", "\n")
+			matched = matched || strings.HasSuffix(coverFailure, "\ncover: "+failure)
+		}
+	}
 }
 
 func MergeProfiles(profilePaths []string, destination string) error {

@@ -188,6 +188,23 @@ var _ = Describe("Profiling Specs", MarkSlow, func() {
 			})
 		})
 
+		DescribeTable("combines coverage across Go modules outside a workspace", func(goFlags string) {
+			fm.MountFixture("multimodule_coverage")
+			cmd := ginkgoCommand(fm.PathTo("multimodule_coverage"), "--no-color", "--cover", "-r")
+			cmd.Env = append(cmd.Environ(), "GOWORK=off", "GOFLAGS="+goFlags)
+			session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
+			Expect(err).NotTo(HaveOccurred())
+
+			Eventually(session).Should(gexec.Exit(0))
+			Expect(session.Out).To(gbytes.Say(`composite coverage: 50\.0% of statements`))
+			content := fm.ContentOf("multimodule_coverage", "coverprofile.out")
+			Expect(content).To(ContainSubstring("example.com/coverage/coverage.go:"))
+			Expect(content).To(MatchRegexp(`(?m)^example\.com/coverage/v2/coverage\.go:\d+\.\d+,\d+\.\d+ 3 0$`))
+		},
+			Entry("with module lookup", ""),
+			Entry("with vendoring", "-mod=vendor"),
+		)
+
 		Context("when -output-dir is set", func() {
 			BeforeEach(func() {
 				fm.MountFixture("combined_coverage")
