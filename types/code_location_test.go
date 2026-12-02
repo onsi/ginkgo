@@ -112,38 +112,78 @@ var _ = Describe("CodeLocation", func() {
 	})
 
 	Describe("PruneStack", func() {
-		It("should remove any references to ginkgo and pkg/testing and pkg/runtime", func() {
-			// Hard-coded string, loosely based on what debug.Stack() produces.
-			input := `Skip: skip()
-/Skip/me
-Skip: skip()
-/Skip/me
-Something: Func()
-/Users/whoever/gospace/src/github.com/onsi/ginkgo/whatever.go:10 (0x12314)
-SomethingInternalToGinkgo: Func()
-/Users/whoever/gospace/src/github.com/onsi/ginkgo/whatever_else.go:10 (0x12314)
-Oops: BlowUp()
-/usr/goroot/pkg/strings/oops.go:10 (0x12341)
-MyCode: Func()
-/Users/whoever/gospace/src/mycode/code.go:10 (0x12341)
-MyCodeTest: Func()
-/Users/whoever/gospace/src/mycode/code_test.go:10 (0x12341)
-TestFoo: RunSpecs(t, "Foo Suite")
-/Users/whoever/gospace/src/mycode/code_suite_test.go:12 (0x37f08)
-TestingT: Blah()
-/usr/goroot/pkg/testing/testing.go:12 (0x37f08)
-Something: Func()
-/usr/goroot/pkg/runtime/runtime.go:12 (0x37f08)
+		It("removes Ginkgo's frames by function name and the Go test and runtime frames by path", func() {
+			// Hard-coded string in the format debug.Stack() produces.
+			input := `goroutine 29 [running]:
+runtime/debug.Stack()
+	/usr/goroot/src/runtime/debug/stack.go:26 +0x5e
+github.com/onsi/ginkgo/v2/types.NewCodeLocationWithStackTrace(0x1)
+	/Users/whoever/renamed/types/code_location.go:120 +0x40
+github.com/onsi/ginkgo/v2/internal.(*Suite).runNode(0x14000123456, {0x1}, 0x2)
+	/Users/whoever/renamed/internal/suite.go:900 +0x1c4
+github.com/onsi/ginkgo/v2/internal_test.TestHelper(0x1)
+	/Users/whoever/renamed/internal/helper_test.go:10 +0x20
+github.com/onsi/ginkgo/v2.It({0x1}, {0x2, 0x3, 0x4})
+	/Users/whoever/renamed/core_dsl.go:50 +0x30
+mycode.Oops(0x1)
+	/usr/goroot/src/strings/oops.go:10 +0x44
+mycode.MyCode(0x1)
+	/home/u/ginkgo/myapp/code.go:10 +0x44
+mycode_test.MyCodeTest(0x1)
+	/home/u/ginkgo/myapp/code_test.go:10 +0x44
+github.com/example/vendored/vendor/github.com/onsi/ginkgo/v2/internal.(*Suite).Run(0x1)
+	/Users/whoever/gospace/src/github.com/example/vendored/vendor/github.com/onsi/ginkgo/v2/internal/suite.go:20 +0x44
+mycode_test.TestFoo(0x1)
+	/Users/whoever/gospace/src/mycode/code_suite_test.go:12 +0x44
+testing.tRunner(0x1, 0x2)
+	/usr/goroot/pkg/testing/testing.go:12 +0x37
+runtime.goexit()
+	/usr/goroot/pkg/runtime/asm_arm64.s:12 +0x1
+created by github.com/onsi/ginkgo/v2/internal.(*Suite).runNode in goroutine 7
+	/Users/whoever/renamed/internal/suite.go:910 +0x80
 `
 			prunedStack := types.PruneStack(input, 1)
-			Ω(prunedStack).Should(Equal(`Oops: BlowUp()
-/usr/goroot/pkg/strings/oops.go:10 (0x12341)
-MyCode: Func()
-/Users/whoever/gospace/src/mycode/code.go:10 (0x12341)
-MyCodeTest: Func()
-/Users/whoever/gospace/src/mycode/code_test.go:10 (0x12341)
-TestFoo: RunSpecs(t, "Foo Suite")
-/Users/whoever/gospace/src/mycode/code_suite_test.go:12 (0x37f08)`))
+			Ω(prunedStack).Should(Equal(`mycode.Oops(0x1)
+	/usr/goroot/src/strings/oops.go:10 +0x44
+mycode.MyCode(0x1)
+	/home/u/ginkgo/myapp/code.go:10 +0x44
+mycode_test.MyCodeTest(0x1)
+	/home/u/ginkgo/myapp/code_test.go:10 +0x44
+mycode_test.TestFoo(0x1)
+	/Users/whoever/gospace/src/mycode/code_suite_test.go:12 +0x44`))
+		})
+
+		It("prunes Ginkgo's frames whatever the directory holding Ginkgo's source is called", func() {
+			input := `goroutine 1 [running]:
+runtime/debug.Stack()
+	/usr/goroot/src/runtime/debug/stack.go:26 +0x5e
+github.com/onsi/ginkgo/v2/internal.(*Suite).runNode(0x14000123456, 0x2)
+	/Users/whoever/renamed/internal/suite.go:900 +0x1c4
+mycode.MyCode(0x1)
+	/Users/whoever/gospace/src/mycode/code.go:10 +0x44`
+			Ω(types.PruneStack(input, 0)).Should(Equal("mycode.MyCode(0x1)\n\t/Users/whoever/gospace/src/mycode/code.go:10 +0x44"))
+		})
+
+		It("keeps user frames whose files live under a directory named ginkgo", func() {
+			input := `goroutine 1 [running]:
+runtime/debug.Stack()
+	/usr/goroot/src/runtime/debug/stack.go:26 +0x5e
+mycode.MyCode(0x1)
+	/home/u/ginkgo/myapp/code.go:10 +0x44`
+			Ω(types.PruneStack(input, 0)).Should(Equal("mycode.MyCode(0x1)\n\t/home/u/ginkgo/myapp/code.go:10 +0x44"))
+		})
+
+		It("prunes root-package and goroutine-creation frames", func() {
+			input := `goroutine 1 [running]:
+runtime/debug.Stack()
+	/usr/goroot/src/runtime/debug/stack.go:26 +0x5e
+github.com/onsi/ginkgo/v2.It({0x1}, {0x2})
+	/Users/whoever/renamed/core_dsl.go:50 +0x30
+mycode.MyCode(0x1)
+	/Users/whoever/gospace/src/mycode/code.go:10 +0x44
+created by github.com/onsi/ginkgo/v2/internal.(*Suite).runNode in goroutine 7
+	/Users/whoever/renamed/internal/suite.go:910 +0x80`
+			Ω(types.PruneStack(input, 0)).Should(Equal("mycode.MyCode(0x1)\n\t/Users/whoever/gospace/src/mycode/code.go:10 +0x44"))
 		})
 	})
 })

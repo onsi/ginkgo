@@ -122,6 +122,9 @@ func NewCodeLocationWithStackTrace(skip int) CodeLocation {
 	return cl
 }
 
+var ginkgoFrameRE = regexp.MustCompile(`^(created by )?(.*/vendor/)?github\.com/onsi/ginkgo/v2[./]`)
+var stdlibPathRE = regexp.MustCompile(`\/pkg\/testing\/|\/pkg\/runtime\/`)
+
 // PruneStack removes references to functions that are internal to Ginkgo
 // and the Go runtime from a stack string and a certain number of stack entries
 // at the beginning of the stack. The stack string has the format
@@ -146,10 +149,9 @@ func PruneStack(fullStackTrace string, skip int) string {
 	if os.Getenv("GINKGO_PRUNE_STACK") == "FALSE" {
 		prunedStack = stack
 	} else {
-		re := regexp.MustCompile(`\/ginkgo\/|\/pkg\/testing\/|\/pkg\/runtime\/`)
 		for i := 0; i < len(stack)/2; i++ {
-			// We filter out based on the source code file name.
-			if !re.MatchString(stack[i*2+1]) {
+			// Ginkgo's frames are recognized by function name: the checkout directory can have any name and users' own paths can contain "ginkgo".
+			if !ginkgoFrameRE.MatchString(stack[i*2]) && !stdlibPathRE.MatchString(stack[i*2+1]) {
 				prunedStack = append(prunedStack, stack[i*2])
 				prunedStack = append(prunedStack, stack[i*2+1])
 			}

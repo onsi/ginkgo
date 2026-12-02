@@ -4,6 +4,7 @@
 
 ### Fixes
 - `ginkgo --cover` no longer fails to report composite coverage when `go tool cover -func` can't process the merged profile - for example when suites from several Go modules run without a workspace.  Ginkgo now falls back to computing coverage from the statement counts in the profile, which can differ slightly from Go's number because it also counts statements in package-level function literals.  Thanks @Boulea7! (#1323, #1697)
+- Ginkgo now recognizes its own stack frames by package rather than by a `/ginkgo/` directory in the file path.  Failure stack traces keep user code that lives under a directory named `ginkgo`, and Ginkgo's own specs pass from a checkout in a directory with any name.
 
 ### Maintenance
 
