@@ -22,9 +22,9 @@ func FromASTFile(fset *token.FileSet, src *ast.File) (*outline, error) {
 	if !importsGinkgoModule(src) {
 		return nil, errMissingGinkgoImport
 	}
-	// A file that imports Ginkgo only through other packages of the module has an
-	// empty outline rather than an error: editor integrations ask for the outline
-	// of every test file they open.
+	// A file that imports only other packages of the Ginkgo module (internal helpers,
+	// say) has an empty outline rather than an error: editor integrations ask for the
+	// outline of arbitrary test files, and such a file is a valid one with no specs.
 	dsl := newDSLReferences(src)
 	if !dsl.importsDSL() {
 		return &outline{[]*ginkgoNode{}}, nil

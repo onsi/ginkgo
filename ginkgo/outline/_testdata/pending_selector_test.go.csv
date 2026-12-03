@@ -3,8 +3,8 @@ Describe,PendingSelector,156,687,false,false,false,
 It,qualified Pending,201,258,true,false,true,
 It,qualified Pending called,260,326,true,false,true,
 It,aliased decorator package,328,388,true,false,true,
-It,not pending,390,444,true,false,false,
-Describe,pending container,446,565,false,false,true,
+It,not pending,390,444,true,false,false,a
+Describe,pending container,446,565,false,false,true,b
 It,inherits,529,561,true,false,true,
 DescribeTable,table,567,684,false,false,false,
 Entry,pending entry,609,648,true,false,true,

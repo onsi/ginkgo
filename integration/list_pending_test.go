@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -16,6 +17,10 @@ var _ = Describe("Listing pending specs", func() {
 			"pending_test.go:6: checkout pay later",
 			"pending_test.go:7: checkout pay €12",
 			"pending_test.go:11: checkout without a payment provider show a message",
+		}
+		nestSpecs = []string{
+			"nest/top_test.go:5: is directly in nest",
+			"nest/deeper/deeper_test.go:5: is below nest",
 		}
 		sharedSpecs = []string{
 			"shared/graceful.go:7: graceful shutdown drains connections",
@@ -58,7 +63,7 @@ var _ = Describe("Listing pending specs", func() {
 	It("lists source locations and descriptions without compiling the suite", func() {
 		session := startGinkgo(fm.PathTo("list_pending"), "list-pending", "./...")
 		Eventually(session).Should(gexec.Exit(0))
-		Expect(string(session.Out.Contents())).To(Equal(lines(rootSpecs, sharedSpecs, subSpecs, variantSpecs)))
+		Expect(string(session.Out.Contents())).To(Equal(lines(rootSpecs, nestSpecs, sharedSpecs, subSpecs, variantSpecs)))
 	})
 
 	It("lists specs declared in plain Go files of packages that are not test suites", func() {
@@ -84,16 +89,28 @@ var _ = Describe("Listing pending specs", func() {
 		Expect(string(session.Out.Contents())).To(Equal(lines(subSpecs, sharedSpecs)))
 	})
 
+	It("lists each file once however a directory is reached", func() {
+		for args, expected := range map[string]string{
+			"nest nest/...":  lines(nestSpecs),
+			"nest/... nest":  lines(nestSpecs),
+			"nest ./... sub": lines(nestSpecs[:1], rootSpecs, nestSpecs[1:], sharedSpecs, subSpecs, variantSpecs),
+		} {
+			session := startGinkgo(fm.PathTo("list_pending"), append([]string{"list-pending"}, strings.Fields(args)...)...)
+			Eventually(session).Should(gexec.Exit(0))
+			Expect(string(session.Out.Contents())).To(Equal(expected), args)
+		}
+	})
+
 	It("honors --skip-package when recursing", func() {
 		session := startGinkgo(fm.PathTo("list_pending"), "list-pending", "-r", "--skip-package=sub,variants")
 		Eventually(session).Should(gexec.Exit(0))
-		Expect(string(session.Out.Contents())).To(Equal(lines(rootSpecs, sharedSpecs)))
+		Expect(string(session.Out.Contents())).To(Equal(lines(rootSpecs, nestSpecs, sharedSpecs)))
 	})
 
 	It("skips vendor, testdata and directories the go tool ignores when recursing", func() {
 		session := startGinkgo(fm.PathTo("list_pending"), "list-pending", "-r")
 		Eventually(session).Should(gexec.Exit(0))
-		Expect(string(session.Out.Contents())).To(Equal(lines(rootSpecs, sharedSpecs, subSpecs, variantSpecs)))
+		Expect(string(session.Out.Contents())).To(Equal(lines(rootSpecs, nestSpecs, sharedSpecs, subSpecs, variantSpecs)))
 	})
 
 	It("honors --tags", func() {
@@ -106,6 +123,23 @@ var _ = Describe("Listing pending specs", func() {
 		Expect(string(session.Out.Contents())).To(Equal(lines(rootSpecs, []string{"tagged_test.go:8: end to end needs a cluster"})))
 	})
 
+	It("honors -tags in GOFLAGS unless --tags is given", func() {
+		command := func(args ...string) *gexec.Session {
+			cmd := ginkgoCommand(fm.PathTo("list_pending"), append([]string{"list-pending"}, args...)...)
+			cmd.Env = append(os.Environ(), "GOFLAGS=-tags=e2e")
+			session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
+			Expect(err).NotTo(HaveOccurred())
+			return session
+		}
+		session := command()
+		Eventually(session).Should(gexec.Exit(0))
+		Expect(string(session.Out.Contents())).To(Equal(lines(rootSpecs, []string{"tagged_test.go:8: end to end needs a cluster"})))
+
+		session = command("--tags=other")
+		Eventually(session).Should(gexec.Exit(0))
+		Expect(string(session.Out.Contents())).To(Equal(lines(rootSpecs)))
+	})
+
 	It("succeeds with no output for a package without pending specs", func() {
 		session := startGinkgo(fm.PathTo("list_pending"), "list-pending", "plain")
 		Eventually(session).Should(gexec.Exit(0))
@@ -116,6 +150,12 @@ var _ = Describe("Listing pending specs", func() {
 		session := startGinkgo(fm.PathTo("list_pending"), "list-pending", "nogo")
 		Eventually(session).Should(gexec.Exit(1))
 		Expect(session.Err).To(gbytes.Say("Found no Go files"))
+	})
+
+	It("says when --skip-package excluded everything", func() {
+		session := startGinkgo(fm.PathTo("list_pending"), "list-pending", "-r", "--skip-package=.")
+		Eventually(session).Should(gexec.Exit(1))
+		Expect(session.Err).To(gbytes.Say("excluded by --skip-package"))
 	})
 
 	It("fails when a directory cannot be read", func() {
@@ -131,6 +171,7 @@ var _ = Describe("Listing pending specs", func() {
 		Expect(session.Out).To(gbytes.Say(`Skip\(\)\s+made\s+at\s+runtime`))
 		Expect(session.Out).To(gbytes.Say(`not\s+a\s+string\s+literal\s+as\s+"undefined"`))
 		Expect(session.Out).To(gbytes.Say(`--tags`))
+		Expect(session.Out).To(gbytes.Say(`GOFLAGS`))
 	})
 
 	Context("when a file cannot be parsed", func() {

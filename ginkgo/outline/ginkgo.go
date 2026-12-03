@@ -190,35 +190,35 @@ func ginkgoNodeFromCallExpr(fset *token.FileSet, ce *ast.CallExpr, dsl *dslRefer
 	case "It", "Specify", "Entry":
 		n.Spec = true
 		n.Text = textOrAltFromCallExpr(ce, undefinedTextAlt)
-		n.Labels = labelFromCallExpr(ce)
+		n.Labels = labelFromCallExpr(ce, dsl)
 		n.Pending = pendingFromCallExpr(ce, dsl)
 		return &n, true
 	case "FIt", "FSpecify", "FEntry":
 		n.Spec = true
 		n.Focused = true
 		n.Text = textOrAltFromCallExpr(ce, undefinedTextAlt)
-		n.Labels = labelFromCallExpr(ce)
+		n.Labels = labelFromCallExpr(ce, dsl)
 		return &n, true
 	case "PIt", "PSpecify", "XIt", "XSpecify", "PEntry", "XEntry":
 		n.Spec = true
 		n.Pending = true
 		n.Text = textOrAltFromCallExpr(ce, undefinedTextAlt)
-		n.Labels = labelFromCallExpr(ce)
+		n.Labels = labelFromCallExpr(ce, dsl)
 		return &n, true
 	case "Context", "Describe", "When", "DescribeTable", "DescribeTableSubtree":
 		n.Text = textOrAltFromCallExpr(ce, undefinedTextAlt)
-		n.Labels = labelFromCallExpr(ce)
+		n.Labels = labelFromCallExpr(ce, dsl)
 		n.Pending = pendingFromCallExpr(ce, dsl)
 		return &n, true
 	case "FContext", "FDescribe", "FWhen", "FDescribeTable", "FDescribeTableSubtree":
 		n.Focused = true
 		n.Text = textOrAltFromCallExpr(ce, undefinedTextAlt)
-		n.Labels = labelFromCallExpr(ce)
+		n.Labels = labelFromCallExpr(ce, dsl)
 		return &n, true
 	case "PContext", "PDescribe", "PWhen", "XContext", "XDescribe", "XWhen", "PDescribeTable", "XDescribeTable", "PDescribeTableSubtree", "XDescribeTableSubtree":
 		n.Pending = true
 		n.Text = textOrAltFromCallExpr(ce, undefinedTextAlt)
-		n.Labels = labelFromCallExpr(ce)
+		n.Labels = labelFromCallExpr(ce, dsl)
 		return &n, true
 	case "By":
 		n.Text = textOrAltFromCallExpr(ce, undefinedTextAlt)
@@ -270,24 +270,15 @@ func textFromCallExpr(ce *ast.CallExpr) (string, bool) {
 	}
 }
 
-func labelFromCallExpr(ce *ast.CallExpr) []string {
-
+func labelFromCallExpr(ce *ast.CallExpr, dsl *dslReferences) []string {
 	labels := []string{}
 	if len(ce.Args) < 2 {
 		return labels
 	}
-
 	for _, arg := range ce.Args[1:] {
-		switch expr := arg.(type) {
-		case *ast.CallExpr:
-			id, ok := expr.Fun.(*ast.Ident)
-			if !ok {
-				// to skip over cases where the expr.Fun. is actually *ast.SelectorExpr
-				continue
-			}
-			if id.Name == "Label" {
-				ls := extractLabels(expr)
-				labels = append(labels, ls...)
+		if call, ok := ast.Unparen(arg).(*ast.CallExpr); ok {
+			if name, ok := dsl.resolve(call.Fun, dsl.decoratorPackages); ok && name == "Label" {
+				labels = append(labels, extractLabels(call)...)
 			}
 		}
 	}

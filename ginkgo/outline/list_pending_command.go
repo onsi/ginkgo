@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -38,7 +39,10 @@ func BuildListPendingCommand() command.Command {
 		ShortDoc: "List statically declared pending specs in the given packages.",
 		Documentation: "This command reads every Go file in the given directories that imports Ginkgo and satisfies the build constraints, " +
 			"whether or not its package is a test suite. It does not build or run anything, so it can miss dynamically generated specs, " +
-			"cannot see calls to Skip() made at runtime, and lists a spec or container whose description is not a string literal as \"undefined\".",
+			"cannot see calls to Skip() made at runtime, and lists a spec or container whose description is not a string literal as \"undefined\". " +
+			"A syntax error in a file that imports Ginkgo, or in the package clause or imports of any file, fails the run; " +
+			"a syntax error elsewhere in a file that does not import Ginkgo is ignored. " +
+			"Build tags come from --tags, or from -tags in GOFLAGS when --tags is not given.",
 		DocLink: "listing-pending-specs",
 		Flags:   flags,
 		Command: func(args []string, _ []string) {
@@ -50,9 +54,13 @@ func BuildListPendingCommand() command.Command {
 				errOut:      os.Stderr,
 				buildConfig: build.Default,
 				skipFilters: splitList(cliConfig.SkipPackage, ","),
-				scanned:     map[string]struct{}{},
+				scanned:     map[string]*scanState{},
 			}
-			lister.buildConfig.BuildTags = append(slices.Clone(build.Default.BuildTags), splitList(goFlagsConfig.Tags, ", \t")...)
+			tags := splitList(goFlagsConfig.Tags, ", \t")
+			if goFlagsConfig.Tags == "" {
+				tags = tagsFromGOFLAGS()
+			}
+			lister.buildConfig.BuildTags = append(slices.Clone(build.Default.BuildTags), tags...)
 
 			if len(args) == 0 {
 				args = []string{"."}
@@ -70,6 +78,9 @@ func BuildListPendingCommand() command.Command {
 				command.AbortWith("Failed to scan %d path(s), see the errors above", lister.failures)
 			}
 			if lister.goFiles == 0 {
+				if lister.skippedDirs > 0 {
+					command.AbortWith("Every directory with Go files was excluded by --skip-package")
+				}
 				command.AbortWith("Found no Go files")
 			}
 		},
@@ -86,9 +97,34 @@ type pendingLister struct {
 	buildConfig build.Context
 	skipFilters []string
 
-	scanned  map[string]struct{}
-	goFiles  int
-	failures int
+	scanned     map[string]*scanState
+	goFiles     int
+	skippedDirs int
+	failures    int
+}
+
+// scanState records what has been done for a directory so that each file is listed once
+// however the directory is reached: a directory scanned without recursion can be scanned
+// again with it to descend.
+type scanState struct {
+	listed, descended bool
+}
+
+// tagsFromGOFLAGS returns the build tags GOFLAGS sets, which go/build does not look at.
+func tagsFromGOFLAGS() []string {
+	goflags, err := exec.Command("go", "env", "GOFLAGS").Output()
+	if err != nil {
+		goflags = []byte(os.Getenv("GOFLAGS"))
+	}
+	var tags []string
+	for _, flag := range strings.Fields(string(goflags)) {
+		for _, prefix := range []string{"-tags=", "--tags="} {
+			if value, ok := strings.CutPrefix(flag, prefix); ok {
+				tags = splitList(value, ", \t")
+			}
+		}
+	}
+	return tags
 }
 
 // scanDir lists the pending specs in the Go files of dir and, when recursing, of the
@@ -99,10 +135,14 @@ func (l *pendingLister) scanDir(dir string, recurse bool) {
 		l.fail(dir, err)
 		return
 	}
-	if _, alreadyScanned := l.scanned[absolute]; alreadyScanned {
+	state := l.scanned[absolute]
+	if state == nil {
+		state = &scanState{}
+		l.scanned[absolute] = state
+	}
+	if state.listed && (!recurse || state.descended) {
 		return
 	}
-	l.scanned[absolute] = struct{}{}
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -110,19 +150,31 @@ func (l *pendingLister) scanDir(dir string, recurse bool) {
 		return
 	}
 
-	displayDir := displayPath(absolute)
-	if !l.isSkipped(displayDir) {
+	if !state.listed {
+		displayDir := displayPath(absolute)
+		var goFiles []string
 		for _, entry := range entries {
 			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".go") && !isIgnoredName(entry.Name()) {
-				l.goFiles++
-				l.listFile(dir, displayDir, entry.Name())
+				goFiles = append(goFiles, entry.Name())
+			}
+		}
+		switch {
+		case len(goFiles) == 0:
+		case l.isSkipped(displayDir):
+			l.skippedDirs++
+		default:
+			l.goFiles += len(goFiles)
+			for _, name := range goFiles {
+				l.listFile(dir, displayDir, name)
 			}
 		}
 	}
 
+	state.listed = true
 	if !recurse {
 		return
 	}
+	state.descended = true
 	for _, entry := range entries {
 		if entry.IsDir() && !isIgnoredName(entry.Name()) && entry.Name() != "vendor" && entry.Name() != "testdata" {
 			l.scanDir(filepath.Join(dir, entry.Name()), recurse)

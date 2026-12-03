@@ -66,9 +66,35 @@ func (w *scopeWalker) declareFields(lists ...*ast.FieldList) {
 	}
 }
 
+// declareReceiverTypeParams declares the type parameters of a generic receiver, as in `func (r G[T, U]) m()`.
+func (w *scopeWalker) declareReceiverTypeParams(recv *ast.FieldList) {
+	if recv == nil {
+		return
+	}
+	for _, field := range recv.List {
+		typ := field.Type
+		if star, ok := typ.(*ast.StarExpr); ok {
+			typ = star.X
+		}
+		var params []ast.Expr
+		switch t := ast.Unparen(typ).(type) {
+		case *ast.IndexExpr:
+			params = []ast.Expr{t.Index}
+		case *ast.IndexListExpr:
+			params = t.Indices
+		}
+		for _, param := range params {
+			if id, ok := param.(*ast.Ident); ok {
+				w.declare(id)
+			}
+		}
+	}
+}
+
 func (w *scopeWalker) walkFunction(recv *ast.FieldList, typ *ast.FuncType, body *ast.BlockStmt) {
 	fw := w.child()
 	fw.declareFields(recv, typ.TypeParams, typ.Params, typ.Results)
+	fw.declareReceiverTypeParams(recv)
 	if body != nil {
 		ast.Walk(fw, body)
 	}
