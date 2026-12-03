@@ -19,11 +19,15 @@ var errMissingGinkgoImport = fmt.Errorf("file does not import %q", ginkgoImportP
 
 // FromASTFile returns an outline for a Ginkgo test source file
 func FromASTFile(fset *token.FileSet, src *ast.File) (*outline, error) {
-	nodePackages := packageNamesForImports(src, ginkgoImportPath, ginkgoImportPath+"/dsl/core", ginkgoImportPath+"/dsl/table")
-	decoratorPackages := packageNamesForImports(src, ginkgoImportPath, ginkgoImportPath+"/dsl/decorators")
-	reportingPackages := packageNamesForImports(src, ginkgoImportPath+"/dsl/reporting")
-	if len(nodePackages) == 0 && len(decoratorPackages) == 0 && len(reportingPackages) == 0 {
+	if !importsGinkgoModule(src) {
 		return nil, errMissingGinkgoImport
+	}
+	// A file that imports Ginkgo only through other packages of the module has an
+	// empty outline rather than an error: editor integrations ask for the outline
+	// of every test file they open.
+	dsl := newDSLReferences(src)
+	if !dsl.importsDSL() {
+		return &outline{[]*ginkgoNode{}}, nil
 	}
 
 	root := ginkgoNode{}
@@ -38,7 +42,7 @@ func FromASTFile(fset *token.FileSet, src *ast.File) (*outline, error) {
 				// ast.CallExpr, this should never happen
 				panic(fmt.Errorf("node starting at %d, ending at %d is not an *ast.CallExpr", node.Pos(), node.End()))
 			}
-			gn, ok := ginkgoNodeFromCallExpr(fset, ce, nodePackages, decoratorPackages)
+			gn, ok := ginkgoNodeFromCallExpr(fset, ce, dsl)
 			if !ok {
 				// Node is not a Ginkgo spec or container, continue
 				return true

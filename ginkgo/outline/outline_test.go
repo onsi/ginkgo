@@ -19,7 +19,7 @@ import (
 var _ = DescribeTable("Validate outline from file with",
 	func(srcFilename, jsonOutlineFilename, csvOutlineFilename string) {
 		fset := token.NewFileSet()
-		astFile, err := parser.ParseFile(fset, filepath.Join("_testdata", srcFilename), nil, 0)
+		astFile, err := parser.ParseFile(fset, filepath.Join("_testdata", srcFilename), nil, parser.SkipObjectResolution)
 		Expect(err).To(BeNil(), "error parsing source: %s", err)
 
 		if err != nil {
@@ -67,12 +67,19 @@ var _ = DescribeTable("Validate outline from file with",
 	Entry("pending decorator on containers and specs", "pending_decorator_test.go", "pending_decorator_test.go.json", "pending_decorator_test.go.csv"),
 	Entry("proper csv escaping of all fields", "csv_proper_escaping_test.go", "csv_proper_escaping_test.go.json", "csv_proper_escaping_test.go.csv"),
 	Entry("DescribeTableSubtree containers and specs", "describe_table_subtree_test.go", "describe_table_subtree_test.go.json", "describe_table_subtree_test.go.csv"),
+	Entry("Ginkgo imported both with and without a dot", "two_imports_test.go", "two_imports_test.go.json", "two_imports_test.go.csv"),
+	Entry("import whose path only starts like Ginkgo's", "lookalike_import_test.go", "lookalike_import_test.go.json", "lookalike_import_test.go.csv"),
+	Entry("DescribeTableSubtree entries do not share their specs", "table_subtree_entries_test.go", "table_subtree_entries_test.go.json", "table_subtree_entries_test.go.csv"),
+	Entry("Pending decorator with a package qualifier", "pending_selector_test.go", "pending_selector_test.go.json", "pending_selector_test.go.csv"),
+	Entry("non-Ginkgo identifier named Pending", "pending_identifier_test.go", "pending_identifier_test.go.json", "pending_identifier_test.go.csv"),
+	Entry("local declarations shadowing dot-imported names", "shadowed_identifier_test.go", "shadowed_identifier_test.go.json", "shadowed_identifier_test.go.csv"),
+	Entry("no import of a package that provides the DSL", "no_root_import_test.go", "no_root_import_test.go.json", "no_root_import_test.go.csv"),
 )
 
 var _ = Describe("Validate position", func() {
 	It("should report the correct start and end byte offsets of the ginkgo container or spec", func() {
 		fset := token.NewFileSet()
-		astFile, err := parser.ParseFile(fset, filepath.Join("_testdata", "position_test.go"), nil, 0)
+		astFile, err := parser.ParseFile(fset, filepath.Join("_testdata", "position_test.go"), nil, parser.SkipObjectResolution)
 		Expect(err).To(BeNil(), "error parsing source: %s", err)
 
 		if err != nil {

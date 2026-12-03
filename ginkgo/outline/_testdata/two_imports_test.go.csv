@@ -1,0 +1,6 @@
+Name,Text,Start,End,Spec,Focused,Pending,Labels
+Describe,TwoImports,102,272,false,false,false,
+It,dot imported,135,164,true,false,false,
+It,qualified,166,199,true,false,false,
+PIt,qualified and pending,201,236,true,false,true,
+PIt,dot imported and pending,238,269,true,false,true,

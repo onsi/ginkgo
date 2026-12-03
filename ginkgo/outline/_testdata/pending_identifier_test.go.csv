@@ -1,0 +1,6 @@
+Name,Text,Start,End,Spec,Focused,Pending,Labels
+Describe,PendingIdentifier,104,366,false,false,false,
+DescribeTable,table,151,306,false,false,false,
+Entry,package-level variable,202,249,true,false,false,
+Entry,pending decorator,253,302,true,false,true,
+It,package-level variable,308,363,true,false,false,

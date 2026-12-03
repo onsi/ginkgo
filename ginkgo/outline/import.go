@@ -13,6 +13,7 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // packageNamesForImports returns the local names of the requested imported packages.
@@ -39,6 +40,17 @@ func packageNamesForImports(f *ast.File, paths ...string) []string {
 		names = append(names, name)
 	}
 	return names
+}
+
+// importsGinkgoModule returns whether f imports any package of the Ginkgo module.
+func importsGinkgoModule(f *ast.File) bool {
+	for _, spec := range f.Imports {
+		importedPath := importPath(spec)
+		if importedPath == ginkgoImportPath || strings.HasPrefix(importedPath, ginkgoImportPath+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // importPath returns the unquoted import path of s,
