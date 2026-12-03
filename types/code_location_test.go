@@ -111,6 +111,30 @@ var _ = Describe("CodeLocation", func() {
 		})
 	})
 
+	Describe("IsGinkgoFunction", func() {
+		It("recognizes Ginkgo's packages by name, whatever follows the name", func() {
+			for _, function := range []string{
+				"github.com/onsi/ginkgo/v2.invokeFunction({0x1, 0x2}, {0x3, 0x1, 0x0?})",
+				"github.com/onsi/ginkgo/v2/internal.(*Suite).runNode.func3()",
+				"created by github.com/onsi/ginkgo/v2/internal.(*Suite).runNode in goroutine 36",
+			} {
+				Ω(types.IsGinkgoFunction(function)).Should(BeTrue(), function)
+			}
+		})
+
+		It("does not recognize other packages, even ones named like Ginkgo's", func() {
+			for _, function := range []string{
+				"example.com/app.init.func1(0x1)",
+				"example.com/ginkgo/v2.Helper()",
+				"github.com/onsi/ginkgo-extras.Helper()",
+				"github.com/onsi/gomega.Expect(...)",
+				"reflect.Value.Call({0x1, 0x2, 0x3})",
+			} {
+				Ω(types.IsGinkgoFunction(function)).Should(BeFalse(), function)
+			}
+		})
+	})
+
 	Describe("PruneStack", func() {
 		It("removes Ginkgo's frames by function name and, for legacy-layout paths, the /pkg/testing/ and /pkg/runtime/ frames", func() {
 			// The /pkg/ paths are the legacy GOROOT layout; current Go has no /pkg/ in them.

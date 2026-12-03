@@ -85,6 +85,20 @@ var _ = Describe("Emitting progress", func() {
 			Eventually(session).Should(gexec.Exit(0))
 		})
 
+		It("highlights the user's frames, and not Ginkgo's, wherever Ginkgo's files are", func() {
+			// -trimpath shows Ginkgo's files at github.com/onsi/ginkgo/v2/..., as the module cache and
+			// vendoring show them at other paths than a checkout's
+			session := startGinkgo(fm.PathTo("progress_report"), "--no-color", "-label-filter=table", "-trimpath")
+			Eventually(session).Should(gexec.Exit(0))
+			output := string(session.Out.Contents())
+			Ω(output).Should(ContainSubstring("tracks an entry that takes too long (Spec Runtime:"))
+			Ω(output).Should(MatchRegexp(`>\s*\S*progress_report_test\.init\.func`))
+			Ω(output).ShouldNot(MatchRegexp(`>\s*github\.com/onsi/ginkgo/v2\.`))
+			Ω(output).ShouldNot(MatchRegexp(`>\s*github\.com/onsi/ginkgo/v2/internal`))
+			// the walk from runNode stops at the spec's own frame, not inside the standard library
+			Ω(output).ShouldNot(MatchRegexp(`>\s*time\.Sleep\(0x`))
+		})
+
 		It("emits progress immediately and includes process information when running in parallel", func() {
 			session := startGinkgo(fm.PathTo("progress_report"), "--poll-progress-after=1500ms", "--poll-progress-interval=200ms", "--no-color", "-procs=2", "-label-filter=parallel")
 			Eventually(session).Should(gexec.Exit(0))

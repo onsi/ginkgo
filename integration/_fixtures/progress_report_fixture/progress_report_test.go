@@ -32,3 +32,7 @@ var _ = Describe("ProgressReport", func() {
 		time.Sleep(1 * time.Second)
 	}, PollProgressAfter(500*time.Millisecond))
 })
+
+var _ = DescribeTable("a table", Label("table"), func(d time.Duration) {
+	time.Sleep(d)
+}, Entry("tracks an entry that takes too long", time.Second, PollProgressAfter(300*time.Millisecond)))

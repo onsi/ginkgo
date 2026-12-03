@@ -123,6 +123,15 @@ func NewCodeLocationWithStackTrace(skip int) CodeLocation {
 }
 
 var ginkgoFrameRE = regexp.MustCompile(`^(created by )?(.*/vendor/)?github\.com/onsi/ginkgo/v2[./_]`)
+
+// IsGinkgoFunction reports whether function, a function line of a stack trace (with or without a
+// leading "created by " and its arguments), belongs to one of Ginkgo's own packages.  It goes by the
+// function's package, so it holds wherever Ginkgo's files are: a checkout, the module cache, a vendor
+// directory, or a build with -trimpath.
+func IsGinkgoFunction(function string) bool {
+	return ginkgoFrameRE.MatchString(function)
+}
+
 var stdlibPathRE = regexp.MustCompile(`\/pkg\/testing\/|\/pkg\/runtime\/`)
 
 // PruneStack removes references to functions that are internal to Ginkgo
@@ -158,7 +167,7 @@ func PruneStack(fullStackTrace string, skip int) string {
 				continue
 			}
 			// Ginkgo's frames are recognized by function name: the checkout directory can have any name and users' own paths can contain "ginkgo".
-			if !ginkgoFrameRE.MatchString(stack[i]) && !stdlibPathRE.MatchString(stack[i+1]) {
+			if !IsGinkgoFunction(stack[i]) && !stdlibPathRE.MatchString(stack[i+1]) {
 				prunedStack = append(prunedStack, stack[i], stack[i+1])
 			}
 			i++
