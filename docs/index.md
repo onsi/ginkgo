@@ -6056,9 +6056,11 @@ You can set a different output format with the `-format` flag. Accepted formats 
 
 ### Listing Pending Specs
 
-Run `ginkgo list-pending ./...` to print the file, line, and description of pending specs in the current directory and its subdirectories. Run `ginkgo list-pending` to scan the current package.
+Run `ginkgo list-pending ./...` to print the file, line, and description of every pending spec in the current directory and its subdirectories, in the form `path/to/file.go:42: Describe text Context text spec text`.  Run `ginkgo list-pending` to scan just the current directory, or pass one or more directories (`ginkgo list-pending ./test/e2e ./pkg/...`).  `-r` is equivalent to a trailing `/...`, and `--skip-package=a,b` skips directories whose path contains any of the comma-separated names.  Like the Go tool, a recursive scan skips `vendor`, `testdata` and directories whose names start with `.` or `_`.
 
-The command reads Go test files using the default build constraints for the current platform. It recognizes the `P` and `X` prefixes and the `Pending` decorator, including specs inside pending containers. Because it uses static analysis, it can miss dynamically generated specs and cannot predict calls to `Skip` during a test run.
+The command does not need a test suite: it reads every `.go` file - test file or not - in the directories you give it that imports Ginkgo, so specs declared in helper functions of ordinary packages that a suite calls from elsewhere are listed too.  It does not compile anything.  Files are subject to the build constraints of the current platform; pass `--tags=e2e,integration` to also read files guarded by those build tags.  A file that cannot be parsed is reported on stderr and the scan carries on without it, but the command exits with a non-zero status when it finishes.  The command also fails if the directories contain no Go files at all; directories with Go files but no pending specs simply list nothing.
+
+The command recognizes the `P` and `X` prefixes and the `Pending` decorator, including specs inside pending containers.  Because it uses static analysis, it can miss dynamically generated specs and cannot predict calls to `Skip` during a test run.  It also cannot evaluate descriptions that are not string literals: such a spec is still listed, but its description is shown as `undefined`.
 
 ### Other Subcommands
 
