@@ -3,7 +3,9 @@ package outline
 import (
 	"go/ast"
 	"go/token"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/onsi/ginkgo/v2/types"
 )
@@ -37,6 +39,10 @@ type ginkgoMetadata struct {
 type ginkgoNode struct {
 	ginkgoMetadata
 	Nodes []*ginkgoNode `json:"nodes"`
+}
+
+func (n *ginkgoNode) isTableSubtree() bool {
+	return strings.Contains(n.Name, "DescribeTableSubtree")
 }
 
 type walkFunc func(n *ginkgoNode)
@@ -104,10 +110,10 @@ func (n *ginkgoNode) BackpropagateUnfocus() {
 
 }
 
-func packageAndIdentNamesFromCallExpr(ce *ast.CallExpr) (string, string, bool) {
-	switch ex := ce.Fun.(type) {
+func packageAndIdentNames(expr ast.Expr) (string, string, bool) {
+	switch ex := ast.Unparen(expr).(type) {
 	case *ast.Ident:
-		return "", ex.Name, true
+		return "", ex.Name, ex.Obj == nil
 	case *ast.SelectorExpr:
 		pkgID, ok := ex.X.(*ast.Ident)
 		if !ok {
@@ -134,9 +140,9 @@ func absoluteOffsetsForNode(fset *token.FileSet, n ast.Node) (start, end int) {
 
 // ginkgoNodeFromCallExpr derives an outline entry from a go AST subtree
 // corresponding to a Ginkgo container or spec.
-func ginkgoNodeFromCallExpr(fset *token.FileSet, ce *ast.CallExpr, ginkgoPackageName *string) (*ginkgoNode, bool) {
-	packageName, identName, ok := packageAndIdentNamesFromCallExpr(ce)
-	if !ok {
+func ginkgoNodeFromCallExpr(fset *token.FileSet, ce *ast.CallExpr, nodePackages, decoratorPackages []string) (*ginkgoNode, bool) {
+	packageName, identName, ok := packageAndIdentNames(ce.Fun)
+	if !ok || !slices.Contains(nodePackages, packageName) {
 		return nil, false
 	}
 
@@ -149,46 +155,46 @@ func ginkgoNodeFromCallExpr(fset *token.FileSet, ce *ast.CallExpr, ginkgoPackage
 		n.Spec = true
 		n.Text = textOrAltFromCallExpr(ce, undefinedTextAlt)
 		n.Labels = labelFromCallExpr(ce)
-		n.Pending = pendingFromCallExpr(ce)
-		return &n, ginkgoPackageName != nil && *ginkgoPackageName == packageName
+		n.Pending = pendingFromCallExpr(ce, decoratorPackages)
+		return &n, true
 	case "FIt", "FSpecify", "FEntry":
 		n.Spec = true
 		n.Focused = true
 		n.Text = textOrAltFromCallExpr(ce, undefinedTextAlt)
 		n.Labels = labelFromCallExpr(ce)
-		return &n, ginkgoPackageName != nil && *ginkgoPackageName == packageName
+		return &n, true
 	case "PIt", "PSpecify", "XIt", "XSpecify", "PEntry", "XEntry":
 		n.Spec = true
 		n.Pending = true
 		n.Text = textOrAltFromCallExpr(ce, undefinedTextAlt)
 		n.Labels = labelFromCallExpr(ce)
-		return &n, ginkgoPackageName != nil && *ginkgoPackageName == packageName
+		return &n, true
 	case "Context", "Describe", "When", "DescribeTable", "DescribeTableSubtree":
 		n.Text = textOrAltFromCallExpr(ce, undefinedTextAlt)
 		n.Labels = labelFromCallExpr(ce)
-		n.Pending = pendingFromCallExpr(ce)
-		return &n, ginkgoPackageName != nil && *ginkgoPackageName == packageName
+		n.Pending = pendingFromCallExpr(ce, decoratorPackages)
+		return &n, true
 	case "FContext", "FDescribe", "FWhen", "FDescribeTable", "FDescribeTableSubtree":
 		n.Focused = true
 		n.Text = textOrAltFromCallExpr(ce, undefinedTextAlt)
 		n.Labels = labelFromCallExpr(ce)
-		return &n, ginkgoPackageName != nil && *ginkgoPackageName == packageName
+		return &n, true
 	case "PContext", "PDescribe", "PWhen", "XContext", "XDescribe", "XWhen", "PDescribeTable", "XDescribeTable", "PDescribeTableSubtree", "XDescribeTableSubtree":
 		n.Pending = true
 		n.Text = textOrAltFromCallExpr(ce, undefinedTextAlt)
 		n.Labels = labelFromCallExpr(ce)
-		return &n, ginkgoPackageName != nil && *ginkgoPackageName == packageName
+		return &n, true
 	case "By":
 		n.Text = textOrAltFromCallExpr(ce, undefinedTextAlt)
-		return &n, ginkgoPackageName != nil && *ginkgoPackageName == packageName
+		return &n, true
 	case "AfterEach", "BeforeEach":
-		return &n, ginkgoPackageName != nil && *ginkgoPackageName == packageName
+		return &n, true
 	case "JustAfterEach", "JustBeforeEach":
-		return &n, ginkgoPackageName != nil && *ginkgoPackageName == packageName
+		return &n, true
 	case "AfterSuite", "BeforeSuite":
-		return &n, ginkgoPackageName != nil && *ginkgoPackageName == packageName
+		return &n, true
 	case "SynchronizedAfterSuite", "SynchronizedBeforeSuite":
-		return &n, ginkgoPackageName != nil && *ginkgoPackageName == packageName
+		return &n, true
 	default:
 		return nil, false
 	}
@@ -273,29 +279,18 @@ func extractLabels(expr *ast.CallExpr) []string {
 	return out
 }
 
-func pendingFromCallExpr(ce *ast.CallExpr) bool {
-
-	pending := false
+func pendingFromCallExpr(ce *ast.CallExpr, packages []string) bool {
 	if len(ce.Args) < 2 {
-		return pending
+		return false
 	}
-
 	for _, arg := range ce.Args[1:] {
-		switch expr := arg.(type) {
-		case *ast.CallExpr:
-			id, ok := expr.Fun.(*ast.Ident)
-			if !ok {
-				// to skip over cases where the expr.Fun. is actually *ast.SelectorExpr
-				continue
-			}
-			if id.Name == "Pending" {
-				pending = true
-			}
-		case *ast.Ident:
-			if expr.Name == "Pending" {
-				pending = true
-			}
+		if call, ok := ast.Unparen(arg).(*ast.CallExpr); ok {
+			arg = call.Fun
+		}
+		packageName, name, ok := packageAndIdentNames(arg)
+		if ok && name == "Pending" && slices.Contains(packages, packageName) {
+			return true
 		}
 	}
-	return pending
+	return false
 }

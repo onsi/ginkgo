@@ -2824,6 +2824,8 @@ XEntry("this one isn't working yet")
 
 Ginkgo will never run a pending spec.  If all other specs in the suite pass, the suite will be considered successful.  You can, however, run `ginkgo --fail-on-pending` to have Ginkgo fail the suite if it detects any pending specs.  This can be useful on CI if you want to enforce a policy that pending specs should not be committed to source control.
 
+Use [`ginkgo list-pending`](#listing-pending-specs) to locate pending specs in your test files without building the suite.
+
 Note that pending specs are declared at compile time.  You cannot mark a spec as pending dynamically at runtime.  For that, keep reading...
 
 #### Skipping Specs
@@ -6051,6 +6053,12 @@ The columns are:
 You can set a different output format with the `-format` flag. Accepted formats are `csv`, `indent`, and `json`. The `indent` format is like `csv`, but uses indentation to show the nesting of containers and specs. Both the `csv` and `json` formats can be read by another program, e.g., an editor plugin that displays a tree view of Ginkgo tests in a file, or presents a menu for the user to quickly navigate to a container or spec.
 
 `ginkgo outline` is intended for integration with third-party libraries and applications - however it has an important limitation.  Since parses the go syntax tree it cannot identify specs that are dynamically generated.  Nor does it capture run-time concerns such as which specs will be skipped by a given set of filters or the order in which specs will run.  If you want a quick overview of such things you can use `ginkgo -v --dry-run` instead.  If you want finer-grained control over the suite preview, you should use [`PreviewSpecs`](#previewing-specs).
+
+### Listing Pending Specs
+
+Run `ginkgo list-pending ./...` to print the file, line, and description of pending specs in the current directory and its subdirectories. Run `ginkgo list-pending` to scan the current package.
+
+The command reads Go test files using the default build constraints for the current platform. It recognizes the `P` and `X` prefixes and the `Pending` decorator, including specs inside pending containers. Because it uses static analysis, it can miss dynamically generated specs and cannot predict calls to `Skip` during a test run.
 
 ### Other Subcommands
 
