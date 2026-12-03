@@ -8,6 +8,7 @@
 - Progress reports for a `DescribeTable` entry no longer highlight every Ginkgo frame, each with its source, when Ginkgo's files come from the module cache, a vendor directory or a `-trimpath` build.  Progress reports, like stack traces, now recognize Ginkgo's frames by package, through the new `types.IsGinkgoFunction`.
 
 ### Maintenance
+- `types.PruneStack` no longer checks for the `/pkg/testing/` and `/pkg/runtime/` paths of Go's pre-1.4 GOROOT layout.  Current Go never produces them, so stack traces are unchanged.
 
 ## 2.35.0
 

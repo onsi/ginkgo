@@ -136,8 +136,7 @@ var _ = Describe("CodeLocation", func() {
 	})
 
 	Describe("PruneStack", func() {
-		It("removes Ginkgo's frames by function name and, for legacy-layout paths, the /pkg/testing/ and /pkg/runtime/ frames", func() {
-			// The /pkg/ paths are the legacy GOROOT layout; current Go has no /pkg/ in them.
+		It("removes Ginkgo's frames by function name", func() {
 			input := `goroutine 29 [running]:
 runtime/debug.Stack()
 	/usr/goroot/src/runtime/debug/stack.go:26 +0x5e
@@ -159,10 +158,6 @@ github.com/example/vendored/vendor/github.com/onsi/ginkgo/v2/internal.(*Suite).R
 	/Users/whoever/gospace/src/github.com/example/vendored/vendor/github.com/onsi/ginkgo/v2/internal/suite.go:20 +0x44
 mycode_test.TestFoo(0x1)
 	/Users/whoever/gospace/src/mycode/code_suite_test.go:12 +0x44
-testing.tRunner(0x1, 0x2)
-	/usr/goroot/pkg/testing/testing.go:12 +0x37
-runtime.goexit()
-	/usr/goroot/pkg/runtime/asm_arm64.s:12 +0x1
 created by github.com/onsi/ginkgo/v2/internal.(*Suite).runNode in goroutine 7
 	/Users/whoever/renamed/internal/suite.go:910 +0x80
 `

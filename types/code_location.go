@@ -132,10 +132,8 @@ func IsGinkgoFunction(function string) bool {
 	return ginkgoFrameRE.MatchString(function)
 }
 
-var stdlibPathRE = regexp.MustCompile(`\/pkg\/testing\/|\/pkg\/runtime\/`)
-
 // PruneStack removes references to functions that are internal to Ginkgo
-// and the Go runtime from a stack string and a certain number of stack entries
+// from a stack string and a certain number of stack entries
 // at the beginning of the stack. The stack string has the format
 // as returned by runtime/debug.Stack. The leading goroutine information is
 // optional and always removed if present. Beware that runtime/debug.Stack
@@ -167,7 +165,7 @@ func PruneStack(fullStackTrace string, skip int) string {
 				continue
 			}
 			// Ginkgo's frames are recognized by function name: the checkout directory can have any name and users' own paths can contain "ginkgo".
-			if !IsGinkgoFunction(stack[i]) && !stdlibPathRE.MatchString(stack[i+1]) {
+			if !IsGinkgoFunction(stack[i]) {
 				prunedStack = append(prunedStack, stack[i], stack[i+1])
 			}
 			i++
