@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"syscall"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -89,7 +90,9 @@ var _ = Describe("Emitting progress", func() {
 			// -trimpath shows Ginkgo's files at github.com/onsi/ginkgo/v2/..., as the module cache and
 			// vendoring show them at other paths than a checkout's
 			session := startGinkgo(fm.PathTo("progress_report"), "--no-color", "-label-filter=table", "-trimpath")
-			Eventually(session).Should(gexec.Exit(0))
+			// -trimpath shares no build cache with the other specs, so this run compiles the standard
+			// library, Ginkgo and Gomega from scratch: about 36 CPU-seconds, more than 30s on a 2-core runner
+			Eventually(session).WithTimeout(3 * time.Minute).Should(gexec.Exit(0))
 			output := string(session.Out.Contents())
 			Ω(output).Should(ContainSubstring("tracks an entry that takes too long (Spec Runtime:"))
 			Ω(output).Should(MatchRegexp(`>\s*\S*progress_report_test\.init\.func`))
