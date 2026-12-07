@@ -513,7 +513,7 @@ var _ = Describe("Constructing nodes", func() {
 		It("validates SemVerConstraints", func() {
 			node, errors := internal.NewNode(dt, ntIt, "", body, cl, SemVerConstraint("&| 1.0.0", ""))
 			Ω(node).Should(BeZero())
-			Ω(errors).Should(ConsistOf(types.GinkgoErrors.InvalidSemVerConstraint("&| 1.0.0", "improper constraint: &| 1.0.0", cl), types.GinkgoErrors.InvalidEmptySemVerConstraint(cl)))
+			Ω(errors).Should(ConsistOf(types.GinkgoErrors.InvalidSemVerConstraint("&| 1.0.0", `improper constraint: "&| 1.0.0"`, cl), types.GinkgoErrors.InvalidEmptySemVerConstraint(cl)))
 			Ω(dt.DidTrackDeprecations()).Should(BeFalse())
 		})
 	})
@@ -574,7 +574,7 @@ var _ = Describe("Constructing nodes", func() {
 			Ω(node).Should(BeZero())
 			Ω(errors).Should(ConsistOf(
 				types.GinkgoErrors.InvalidEmptyComponentForSemVerConstraint(cl),
-				types.GinkgoErrors.InvalidSemVerConstraint("&| 1.0.0", "improper constraint: &| 1.0.0", cl),
+				types.GinkgoErrors.InvalidSemVerConstraint("&| 1.0.0", `improper constraint: "&| 1.0.0"`, cl),
 				types.GinkgoErrors.InvalidEmptySemVerConstraint(cl),
 			))
 			Ω(dt.DidTrackDeprecations()).Should(BeFalse())
