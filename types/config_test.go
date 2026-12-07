@@ -3,6 +3,7 @@ package types_test
 import (
 	"flag"
 	"net/http"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	"github.com/onsi/ginkgo/v2/types"
@@ -26,6 +27,60 @@ var _ = Describe("Config", func() {
 				Ω(anchors.DocAnchors["MIGRATING_TO_V2.md"]).Should(ContainElement(flag.DeprecatedDocLink))
 			}
 		}
+	})
+
+	Describe("the -test.failfast alias on the ginkgo CLI", func() {
+		for name, build := range map[string]func(*types.SuiteConfig) (types.GinkgoFlagSet, error){
+			"run": func(s *types.SuiteConfig) (types.GinkgoFlagSet, error) {
+				r, c, g := types.NewDefaultReporterConfig(), types.NewDefaultCLIConfig(), types.NewDefaultGoFlagsConfig()
+				return types.BuildRunCommandFlagSet(s, &r, &c, &g)
+			},
+			"watch": func(s *types.SuiteConfig) (types.GinkgoFlagSet, error) {
+				r, c, g := types.NewDefaultReporterConfig(), types.NewDefaultCLIConfig(), types.NewDefaultGoFlagsConfig()
+				return types.BuildWatchCommandFlagSet(s, &r, &c, &g)
+			},
+		} {
+			name, build := name, build
+			DescribeTable("for ginkgo "+name, func(args []string, expected bool) {
+				suiteConfig := types.NewDefaultSuiteConfig()
+				flagSet, err := build(&suiteConfig)
+				Ω(err).ShouldNot(HaveOccurred())
+				_, err = flagSet.Parse(args)
+				Ω(err).ShouldNot(HaveOccurred())
+				Ω(suiteConfig.FailFast).Should(Equal(expected))
+			},
+				Entry("--fail-fast", []string{"--fail-fast"}, true),
+				Entry("-test.failfast", []string{"-test.failfast"}, true),
+				Entry("--test.failfast", []string{"--test.failfast"}, true),
+				Entry("-test.failfast=true", []string{"-test.failfast=true"}, true),
+				Entry("-test.failfast=false", []string{"-test.failfast=false"}, false),
+				Entry("nothing", []string{}, false),
+			)
+		}
+
+		It("is not offered by shell completion", func() {
+			suiteConfig := types.NewDefaultSuiteConfig()
+			r, c, g := types.NewDefaultReporterConfig(), types.NewDefaultCLIConfig(), types.NewDefaultGoFlagsConfig()
+			flagSet, err := types.BuildRunCommandFlagSet(&suiteConfig, &r, &c, &g)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(flagSet.Completion("--te")).ShouldNot(HaveKey("--test.failfast"))
+			Ω(flagSet.Completion("--fail-f")).Should(HaveKey("--fail-fast"))
+		})
+
+		It("is not advertised in usage as its own flag, nor deprecated, nor passed along to the suite", func() {
+			suiteConfig := types.NewDefaultSuiteConfig()
+			r, c, g := types.NewDefaultReporterConfig(), types.NewDefaultCLIConfig(), types.NewDefaultGoFlagsConfig()
+			flagSet, err := types.BuildRunCommandFlagSet(&suiteConfig, &r, &c, &g)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(flagSet.Usage()).Should(ContainSubstring("-test.failfast"))
+			Ω(strings.Count(flagSet.Usage(), "test.failfast")).Should(Equal(1))
+
+			suiteConfig.FailFast = true
+			args, err := types.GenerateGinkgoTestRunArgs(suiteConfig, r, g)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(args).Should(ContainElement("--ginkgo.fail-fast"))
+			Ω(strings.Join(args, " ")).ShouldNot(ContainSubstring("failfast"))
+		})
 	})
 
 	Describe("ReporterConfig", func() {

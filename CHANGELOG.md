@@ -1,6 +1,7 @@
 ## Unreleased
 
 ### Features
+- Ginkgo now honors `go test -failfast`, and `ginkgo` accepts `-test.failfast` as a synonym for `--fail-fast`.  Thanks @knightpp! (#1699)
 - `ginkgo list-pending` prints the file, line and description of the pending specs declared in the packages you give it, without compiling or running anything.  It reads every Go file that imports Ginkgo - including plain, non-test files in packages that are not test suites - honors `-r`, `--skip-package` and `--tags` (or `-tags` in `GOFLAGS`), and reports files it cannot parse without abandoning the rest.  See https://onsi.github.io/ginkgo/#listing-pending-specs  Thanks @Boulea7! (#1537, #1698)
 
 ### Fixes

@@ -137,7 +137,16 @@ to pass in your mutated copies into RunSpecs().
 You can learn more at https://onsi.github.io/ginkgo/#overriding-ginkgos-command-line-configuration-in-the-suite
 */
 func GinkgoConfiguration() (types.SuiteConfig, types.ReporterConfig) {
-	return suiteConfig, reporterConfig
+	sc := suiteConfig
+	applyGoTestFailFast(&sc)
+	return sc, reporterConfig
+}
+
+// applyGoTestFailFast honors go test's -failfast; it can only turn fail-fast on
+func applyGoTestFailFast(sc *types.SuiteConfig) {
+	if f := flagSet.Lookup("test.failfast"); f != nil && f.Value.String() == "true" {
+		sc.FailFast = true
+	}
 }
 
 /*
@@ -365,6 +374,9 @@ func extractSuiteConfiguration(args []any) (Labels, SemVerConstraints, Component
 		}
 	}
 	exitIfErrors(configErrors)
+
+	// honor go test's -failfast; applied last so it also overrides a programmatic SuiteConfig
+	applyGoTestFailFast(&suiteConfig)
 
 	// formatter.F (used for deprecation and configuration messages) is process-global and independent of the reporters' own formatters
 	formatter.ApplyNoColor(reporterConfig.NoColor)

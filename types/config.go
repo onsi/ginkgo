@@ -290,7 +290,7 @@ var SuiteConfigFlags = GinkgoFlags{
 	{KeyPath: "S.FailOnPending", Name: "fail-on-pending", SectionKey: "failure", DeprecatedName: "failOnPending", DeprecatedDocLink: "changed-command-line-flags",
 		Usage: "If set, ginkgo will mark the test suite as failed if any specs are pending."},
 	{KeyPath: "S.FailFast", Name: "fail-fast", SectionKey: "failure", DeprecatedName: "failFast", DeprecatedDocLink: "changed-command-line-flags",
-		Usage: "If set, ginkgo will stop running a test suite after a failure occurs."},
+		Usage: "If set, ginkgo will stop running a test suite after a failure occurs.  Also enabled by go test's -failfast / -test.failfast."},
 	{KeyPath: "S.FlakeAttempts", Name: "flake-attempts", SectionKey: "failure", UsageDefaultValue: "0 - failed tests are not retried", DeprecatedName: "flakeAttempts", DeprecatedDocLink: "changed-command-line-flags",
 		Usage: "Make up to this many attempts to run each spec. If any of the attempts succeed, the suite will not be failed."},
 	{KeyPath: "S.FailOnEmpty", Name: "fail-on-empty", SectionKey: "failure",
@@ -380,6 +380,10 @@ var ReporterConfigFlags = GinkgoFlags{
 	{KeyPath: "D.SlowSpecThreshold", DeprecatedName: "slow-spec-threshold", SectionKey: "output", Usage: "--slow-spec-threshold has been deprecated and will be removed in a future version of Ginkgo.  This feature has proved to be more noisy than useful.  You can use --poll-progress-after, instead, to get more actionable feedback about potentially slow specs and understand where they might be getting stuck.", DeprecatedVersion: "2.5.0"},
 	{KeyPath: "D.AlwaysEmitGinkgoWriter", DeprecatedName: "always-emit-ginkgo-writer", SectionKey: "output", Usage: " - use -v instead, or one of Ginkgo's machine-readable report formats to get GinkgoWriter output for passing specs."},
 }
+
+// testFailFastAlias lets the ginkgo CLI accept go test's -test.failfast as a synonym for --fail-fast.
+// It is only used by the CLI: the test binary already has a test.failfast flag, which it honors directly.
+var testFailFastAlias = GinkgoFlag{KeyPath: "S.FailFast", Name: "test.failfast", hidden: true}
 
 // BuildTestSuiteFlagSet attaches to the CommandLine flagset and provides flags for the Ginkgo test process
 func BuildTestSuiteFlagSet(suiteConfig *SuiteConfig, reporterConfig *ReporterConfig) (GinkgoFlagSet, error) {
@@ -782,6 +786,7 @@ func BuildRunCommandFlagSet(suiteConfig *SuiteConfig, reporterConfig *ReporterCo
 	flags = flags.CopyAppend(GinkgoCLIRunFlags...)
 	flags = flags.CopyAppend(GoBuildFlags...)
 	flags = flags.CopyAppend(GoRunFlags...)
+	flags = flags.CopyAppend(testFailFastAlias)
 
 	bindings := map[string]any{
 		"S":  suiteConfig,
@@ -803,6 +808,7 @@ func BuildWatchCommandFlagSet(suiteConfig *SuiteConfig, reporterConfig *Reporter
 	flags = flags.CopyAppend(GinkgoCLIWatchFlags...)
 	flags = flags.CopyAppend(GoBuildFlags...)
 	flags = flags.CopyAppend(GoRunFlags...)
+	flags = flags.CopyAppend(testFailFastAlias)
 
 	bindings := map[string]any{
 		"S":  suiteConfig,

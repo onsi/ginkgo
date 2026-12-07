@@ -1,6 +1,8 @@
 package integration_test
 
 import (
+	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -114,6 +116,92 @@ var _ = Describe("Flags Specs", func() {
 				Ω(output).Should(ContainSubstring("2 Failed")) //one fails, the other is interrupted
 				Ω(output).Should(ContainSubstring("1 Skipped"))
 			})
+		})
+	})
+
+	Describe("honoring go test's -failfast", func() {
+		BeforeEach(func() {
+			fm.MountFixture("fail_fast")
+		})
+
+		ran := func(session *gexec.Session, n int) {
+			Eventually(session).Should(gexec.Exit(1))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring("Ran %d of 3 Specs", n))
+		}
+
+		It("stops after the first failure when the test binary is run with -test.failfast", func() {
+			session := startGinkgo(fm.PathTo("fail_fast"), "--no-color", "--", "-test.failfast")
+			ran(session, 1)
+			Ω(string(session.Out.Contents())).Should(ContainSubstring("2 Skipped"))
+		})
+
+		It("stops after the first failure when running in parallel", func() {
+			session := startGinkgo(fm.PathTo("fail_fast"), "--no-color", "--procs=2", "--", "-test.failfast")
+			ran(session, 1)
+		})
+
+		It("stops after the first failure under go test -failfast", func() {
+			cmd := exec.Command("go", "test", "-failfast", "-v", ".")
+			cmd.Dir = fm.PathTo("fail_fast")
+			cmd.Env = append(os.Environ(), "GINKGO_NO_COLOR=1")
+			session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
+			Ω(err).ShouldNot(HaveOccurred())
+			ran(session, 1)
+		})
+
+		It("reports FailFast from GinkgoConfiguration before RunSpecs, and in the run despite a programmatic SuiteConfig", func() {
+			session := startGinkgo(fm.PathTo("fail_fast"), "--no-color", "--", "-test.failfast")
+			Eventually(session).Should(gexec.Exit(1))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring("FAILFAST-BEFORE-RUNSPECS: true"))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring("FAILFAST-CONFIG: true"))
+		})
+
+		It("reports FailFast=false from GinkgoConfiguration with -test.failfast=false", func() {
+			session := startGinkgo(fm.PathTo("fail_fast"), "--no-color", "--", "-test.failfast=false")
+			Eventually(session).Should(gexec.Exit(1))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring("FAILFAST-BEFORE-RUNSPECS: false"))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring("FAILFAST-IN-SPEC: false"))
+		})
+
+		It("does not fail fast with -test.failfast=false", func() {
+			session := startGinkgo(fm.PathTo("fail_fast"), "--no-color", "--", "-test.failfast=false")
+			ran(session, 3)
+			Ω(string(session.Out.Contents())).Should(ContainSubstring("FAILFAST-CONFIG: false"))
+		})
+
+		for _, flag := range []string{"-test.failfast", "--test.failfast", "-test.failfast=true"} {
+			flag := flag
+			It("accepts "+flag+" on the ginkgo CLI as a synonym for --fail-fast", func() {
+				session := startGinkgo(fm.PathTo("fail_fast"), "--no-color", flag)
+				ran(session, 1)
+				Ω(string(session.Err.Contents())).ShouldNot(ContainSubstring("deprecated"))
+				Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("deprecated"))
+			})
+		}
+
+		It("passes -test.failfast on the ginkgo CLI through to parallel processes", func() {
+			session := startGinkgo(fm.PathTo("fail_fast"), "--no-color", "--procs=2", "-test.failfast")
+			ran(session, 1)
+		})
+
+		It("leaves fail-fast off with -test.failfast=false on the ginkgo CLI", func() {
+			session := startGinkgo(fm.PathTo("fail_fast"), "--no-color", "-test.failfast=false")
+			ran(session, 3)
+		})
+
+		It("does not list -test.failfast separately in the help, but mentions it under --fail-fast", func() {
+			session := startGinkgo(fm.PathTo("fail_fast"), "help", "run")
+			Eventually(session).Should(gexec.Exit(0))
+			out := string(session.Out.Contents())
+			Ω(out).Should(ContainSubstring("-test.failfast"))
+			Ω(strings.Count(out, "test.failfast")).Should(Equal(1))
+		})
+
+		It("still rejects other go test flags on the ginkgo CLI", func() {
+			session := startGinkgo(fm.PathTo("fail_fast"), "--no-color", "-test.count=2")
+			Eventually(session).Should(gexec.Exit())
+			Ω(session.ExitCode()).ShouldNot(Equal(0))
+			Ω(string(session.Err.Contents())).Should(ContainSubstring("flag provided but not defined"))
 		})
 	})
 
