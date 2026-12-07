@@ -10,7 +10,16 @@ test:
 vet:
 	go vet ./...
 
-.PHONY: update-deps
-update-deps:
-	go get -u ./...
-	go mod tidy
+.PHONY: deps-check
+deps-check:
+	scripts/deps.sh check
+
+.PHONY: deps-update
+deps-update:
+	scripts/deps.sh update
+
+# The weekly refresh: update, report, then the gates.  Does not commit or push.
+.PHONY: deps
+deps: deps-update
+	scripts/deps.sh check
+	scripts/deps.sh gates
