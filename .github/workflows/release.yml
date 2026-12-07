@@ -38,10 +38,10 @@ jobs:
     permissions:
       contents: write # push the release commit and tag, create the GitHub release
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@v7
       with:
         fetch-depth: 0
-    - uses: actions/setup-go@v6
+    - uses: actions/setup-go@v7
       with:
         go-version-file: 'go.mod'
     - run: scripts/release.sh "$BUMP"
