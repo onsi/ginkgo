@@ -107,6 +107,12 @@ var _ = Describe("Listing pending specs", func() {
 		Expect(string(session.Out.Contents())).To(Equal(lines(rootSpecs, nestSpecs, sharedSpecs)))
 	})
 
+	It("trims --skip-package entries and ignores empty ones", func() {
+		session := startGinkgo(fm.PathTo("list_pending"), "list-pending", "-r", "--skip-package= sub, variants,")
+		Eventually(session).Should(gexec.Exit(0))
+		Expect(string(session.Out.Contents())).To(Equal(lines(rootSpecs, nestSpecs, sharedSpecs)))
+	})
+
 	It("skips vendor, testdata and directories the go tool ignores when recursing", func() {
 		session := startGinkgo(fm.PathTo("list_pending"), "list-pending", "-r")
 		Eventually(session).Should(gexec.Exit(0))

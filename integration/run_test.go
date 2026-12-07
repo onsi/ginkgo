@@ -128,6 +128,17 @@ var _ = Describe("Running Specs", func() {
 			Ω(output).Should(ContainSubstring("Test Suite Passed"))
 		})
 
+		It("ignores empty entries, so a trailing comma does not skip every package", func() {
+			fm.MountFixture("failing_ginkgo_tests")
+			session := startGinkgo(fm.TmpDir, "--no-color", "--skip-package=more_ginkgo_tests,passing_ginkgo_tests,focused,", "-r")
+			Eventually(session).Should(gexec.Exit(1))
+			output := string(session.Out.Contents())
+
+			Ω(output).Should(ContainSubstring("Failing_ginkgo_tests Suite"))
+			Ω(output).ShouldNot(ContainSubstring("More_ginkgo_tests Suite"))
+			Ω(string(session.Err.Contents())).ShouldNot(ContainSubstring("All tests skipped!"))
+		})
+
 		Context("when all packages are skipped", func() {
 			It("should not run anything, but still exit 0", func() {
 				session := startGinkgo(fm.TmpDir, "--no-color", "--skip-package=passing_ginkgo_tests,more_ginkgo_tests,focused", "-r")

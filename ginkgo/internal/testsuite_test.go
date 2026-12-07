@@ -415,3 +415,15 @@ var _ = Describe("TestSuite", func() {
 		})
 	})
 })
+
+var _ = DescribeTable("SplitSkipPackage",
+	func(value string, expected []string) {
+		Ω(SplitSkipPackage(value)).Should(Equal(expected))
+	},
+	Entry("trims entries", "a, b", []string{"a", "b"}),
+	Entry("ignores a trailing comma", "a,", []string{"a"}),
+	Entry("ignores a leading comma", ",a", []string{"a"}),
+	Entry("ignores consecutive commas", "a,,b", []string{"a", "b"}),
+	Entry("ignores whitespace-only input", " ", []string(nil)),
+	Entry("ignores empty input", "", []string(nil)),
+)

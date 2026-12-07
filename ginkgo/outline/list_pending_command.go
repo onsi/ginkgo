@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
+	"github.com/onsi/ginkgo/v2/ginkgo/internal"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
@@ -53,7 +54,7 @@ func BuildListPendingCommand() command.Command {
 				out:         out,
 				errOut:      os.Stderr,
 				buildConfig: build.Default,
-				skipFilters: splitList(cliConfig.SkipPackage, ","),
+				skipFilters: internal.SplitSkipPackage(cliConfig.SkipPackage),
 				scanned:     map[string]*scanState{},
 			}
 			tags := splitList(goFlagsConfig.Tags, ", \t")

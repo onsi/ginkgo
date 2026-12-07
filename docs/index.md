@@ -3891,7 +3891,7 @@ You can ask Ginkgo to skip certain packages via:
 ginkgo -r --skip-package=list,of,packages
 ```
 
-`--skip-package` takes a comma-separated list of package names.  If any part of the package's **path** matches one of the entries in this list, that package is skipped: it is not compiled and it is not run.
+`--skip-package` takes a comma-separated list of package names.  Each entry is trimmed of surrounding whitespace and empty entries are ignored, so a trailing comma is harmless.  If any part of the package's **path** matches one of the entries in this list, that package is skipped: it is not compiled and it is not run.
 
 By default, Ginkgo runs suites in the order it finds them.  You can have Ginkgo randomize the order in which suites run with
 
@@ -6058,7 +6058,7 @@ You can set a different output format with the `-format` flag. Accepted formats 
 
 ### Listing Pending Specs
 
-Run `ginkgo list-pending ./...` to print the file, line, and description of every pending spec in the current directory and its subdirectories, in the form `path/to/file.go:42: Describe text Context text spec text`.  Run `ginkgo list-pending` to scan just the current directory, or pass one or more directories (`ginkgo list-pending ./test/e2e ./pkg/...`).  `-r` is equivalent to a trailing `/...`, and `--skip-package=a,b` skips directories whose path contains any of the comma-separated names.  Like the Go tool, a recursive scan skips `vendor`, `testdata` and directories whose names start with `.` or `_`.
+Run `ginkgo list-pending ./...` to print the file, line, and description of every pending spec in the current directory and its subdirectories, in the form `path/to/file.go:42: Describe text Context text spec text`.  Run `ginkgo list-pending` to scan just the current directory, or pass one or more directories (`ginkgo list-pending ./test/e2e ./pkg/...`).  `-r` is equivalent to a trailing `/...`, and `--skip-package=a,b` skips directories whose path contains any of the comma-separated names (entries are trimmed and empty ones ignored, as for `ginkgo`'s own `--skip-package`).  Like the Go tool, a recursive scan skips `vendor`, `testdata` and directories whose names start with `.` or `_`.
 
 The command does not need a test suite: it reads every `.go` file - test file or not - in the directories you give it that imports Ginkgo, so specs declared in helper functions of ordinary packages that a suite calls from elsewhere are listed too.  It does not compile anything.  Files are subject to the build constraints of the current platform; pass `--tags=e2e,integration` to also read files guarded by those build tags.  If you don't pass `--tags`, `-tags` from your `GOFLAGS` is used.  A file that cannot be parsed is reported on stderr and the scan carries on without it, but the command exits with a non-zero status when it finishes.  This applies to a syntax error anywhere in a file that imports Ginkgo, and to a package clause or import declaration that doesn't parse in any file; a syntax error in the body of a file that doesn't import Ginkgo is ignored.  The command also fails if the directories contain no Go files at all (or `--skip-package` excluded all of them); directories with Go files but no pending specs simply list nothing.
 
