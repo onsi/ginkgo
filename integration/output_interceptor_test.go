@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"os/exec"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -64,5 +65,35 @@ var _ = Describe("OutputInterceptor", MarkSlow, func() {
 			Ω(sess).Should(gbytes.Say("Some STDERR output"))
 			Ω(sess).Should(gbytes.Say("<< Captured StdOut/StdErr Output"))
 		})
+	})
+})
+
+var _ = Describe("OutputInterceptorMode in serial runs", func() {
+	const note = "--output-interceptor-mode has no effect in this serial run"
+
+	allOutput := func(sess *gexec.Session) string {
+		return string(sess.Out.Contents()) + string(sess.Err.Contents())
+	}
+
+	BeforeEach(func() {
+		fm.MountFixture("pause_resume_interception")
+	})
+
+	It("warns once when the flag is set in a serial run", func() {
+		sess := startGinkgo(fm.PathTo("pause_resume_interception"), "--no-color", "--output-interceptor-mode=dup")
+		Eventually(sess).Should(gexec.Exit(0))
+		Ω(strings.Count(allOutput(sess), note)).Should(Equal(1))
+	})
+
+	It("does not warn when the flag is not set", func() {
+		sess := startGinkgo(fm.PathTo("pause_resume_interception"), "--no-color")
+		Eventually(sess).Should(gexec.Exit(0))
+		Ω(allOutput(sess)).ShouldNot(ContainSubstring(note))
+	})
+
+	It("does not warn in a parallel run", func() {
+		sess := startGinkgo(fm.PathTo("pause_resume_interception"), "--no-color", "--procs=2", "--output-interceptor-mode=dup")
+		Eventually(sess).Should(gexec.Exit(0))
+		Ω(allOutput(sess)).ShouldNot(ContainSubstring(note))
 	})
 })

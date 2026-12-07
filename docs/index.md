@@ -1445,6 +1445,8 @@ You can also attach additional `io.Writer`s for `GinkgoWriter` to tee to via `Gi
 
 Finally - when running in verbose mode via `ginkgo -v` anything written to `GinkgoWriter` will be immediately streamed to stdout.  This can help shorten the feedback loop when debugging a complex spec.
 
+Ginkgo intercepts output written directly to `os.Stdout`/`os.Stderr` (and attaches it to the spec's report) only when running in parallel, controlled by `--output-interceptor-mode=dup|swap|none`.  In a serial run that output goes straight to the terminal, nothing is captured, and the JUnit report's `<system-out>` is empty; Ginkgo prints a note to stderr if you set `--output-interceptor-mode` in a serial run.  To get output into the reports, write to `GinkgoWriter` (captured in both serial and parallel runs) or run in parallel with `-p` or `--procs=N`.
+
 If [logr](https://github.com/go-logr/logr) is used for logging in a project the globally available `GinkgoLogr` provides a logger implementation. Any logging on `GinkgoLogr` is forwarded to `GinkgoWriter`.
 
 ### Documenting Complex Specs: By

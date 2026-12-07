@@ -5,6 +5,7 @@
 - `ginkgo list-pending` prints the file, line and description of the pending specs declared in the packages you give it, without compiling or running anything.  It reads every Go file that imports Ginkgo - including plain, non-test files in packages that are not test suites - honors `-r`, `--skip-package` and `--tags` (or `-tags` in `GOFLAGS`), and reports files it cannot parse without abandoning the rest.  See https://onsi.github.io/ginkgo/#listing-pending-specs  Thanks @Boulea7! (#1537, #1698)
 
 ### Fixes
+- Ginkgo now warns when `--output-interceptor-mode` is set in a serial run, where it has no effect: stdout/stderr is only intercepted in parallel runs.  The flag's usage text and the docs now say so too. (#1636, #1387)
 - `ginkgo outline` now recognizes Ginkgo's package by its exact import path.  Files that import both Ginkgo and a package whose path merely starts with Ginkgo's, or Ginkgo both with and without a dot, are no longer left mostly or entirely out of the outline.  Thanks @Boulea7! (#1698)
 - `ginkgo outline` now sees the `Pending` decorator when it is written with a package qualifier (`ginkgo.Pending`) and no longer mistakes other identifiers named `Pending` for it.  Thanks @Boulea7! (#1698)
 - `ginkgo outline` no longer marks every entry of a `DescribeTableSubtree` pending when one of its siblings is a `PEntry`: each entry now gets its own copy of the subtree's specs.  Thanks @Boulea7! (#1698)

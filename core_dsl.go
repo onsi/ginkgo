@@ -284,6 +284,9 @@ func RunSpecs(t GinkgoTestingT, description string, args ...any) bool {
 		reporter = reporters.NewDefaultReporter(reporterConfig, formatter.ColorableStdOut)
 		outputInterceptor = internal.NoopOutputInterceptor{}
 		client = nil
+		if flagSet.WasSet("output-interceptor-mode") || suiteConfig.OutputInterceptorMode != "" {
+			fmt.Fprintln(formatter.ColorableStdErr, formatter.F("{{yellow}}Ginkgo only intercepts stdout/stderr when running in parallel, so --output-interceptor-mode has no effect in this serial run.  Run with -p (or --procs=N) to capture output, or write to GinkgoWriter, which is captured in serial too.{{/}}"))
+		}
 	} else {
 		reporter = reporters.NoopReporter{}
 		switch strings.ToLower(suiteConfig.OutputInterceptorMode) {
