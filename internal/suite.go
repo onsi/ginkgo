@@ -277,7 +277,8 @@ func (suite *Suite) pushSuiteNode(node Node) error {
 
 func (suite *Suite) pushCleanupNode(node Node) error {
 	if suite.phase != PhaseRun || suite.currentNode.IsZero() {
-		return types.GinkgoErrors.PushingCleanupNodeDuringTreeConstruction(node.CodeLocation)
+		// A library that calls GinkgoT().Cleanup for the user (gomock.NewController does) would otherwise be blamed for the call.
+		return types.GinkgoErrors.PushingCleanupNodeDuringTreeConstruction(types.CodeLocationOfUserCode(node.CodeLocation))
 	}
 
 	switch suite.currentNode.NodeType {
