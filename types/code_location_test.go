@@ -135,67 +135,6 @@ var _ = Describe("CodeLocation", func() {
 		})
 	})
 
-	Describe("CodeLocationOfUserCode", func() {
-		frame := func(function string, file string, line int) runtime.Frame {
-			return runtime.Frame{Function: function, File: file, Line: line}
-		}
-
-		It("skips the library that called into Ginkgo and lands on the container that Ginkgo invoked", func() {
-			cl, ok := types.CodeLocationOfUserCodeInStack([]runtime.Frame{
-				frame("github.com/onsi/ginkgo/v2.DeferCleanup", "core_dsl.go", 1),
-				frame("github.com/onsi/ginkgo/v2/internal/testingtproxy.(*ginkgoTestingTProxy).Cleanup", "testing_t_proxy.go", 2),
-				frame("go.uber.org/mock/gomock.NewController", "controller.go", 97),
-				frame("example.com/app_test.init.func1", "app_test.go", 13),
-				frame("github.com/onsi/ginkgo/v2/internal.(*Suite).PushNode", "suite.go", 3),
-			})
-			Ω(ok).Should(BeTrue())
-			Ω(cl).Should(Equal(types.CodeLocation{FileName: "app_test.go", LineNumber: 13}))
-		})
-
-		It("lands on a package initializer when the runtime ran the user's code", func() {
-			cl, ok := types.CodeLocationOfUserCodeInStack([]runtime.Frame{
-				frame("github.com/onsi/ginkgo/v2.DeferCleanup", "core_dsl.go", 1),
-				frame("go.uber.org/mock/gomock.NewController", "controller.go", 97),
-				frame("example.com/app_test.init", "app_test.go", 8),
-				frame("runtime.doInit1", "proc.go", 4),
-			})
-			Ω(ok).Should(BeTrue())
-			Ω(cl).Should(Equal(types.CodeLocation{FileName: "app_test.go", LineNumber: 8}))
-		})
-
-		It("lands on a Test function when testing ran the user's code", func() {
-			cl, ok := types.CodeLocationOfUserCodeInStack([]runtime.Frame{
-				frame("github.com/onsi/ginkgo/v2.DeferCleanup", "core_dsl.go", 1),
-				frame("example.com/app_test.TestApp", "app_test.go", 5),
-				frame("testing.tRunner", "testing.go", 6),
-			})
-			Ω(ok).Should(BeTrue())
-			Ω(cl).Should(Equal(types.CodeLocation{FileName: "app_test.go", LineNumber: 5}))
-		})
-
-		It("finds nothing when every frame is Ginkgo's", func() {
-			_, ok := types.CodeLocationOfUserCodeInStack([]runtime.Frame{
-				frame("github.com/onsi/ginkgo/v2.DeferCleanup", "core_dsl.go", 1),
-				frame("github.com/onsi/ginkgo/v2/internal_test.init.func1", "suite_test.go", 2),
-				frame("runtime.goexit", "asm.s", 3),
-			})
-			Ω(ok).Should(BeFalse())
-		})
-
-		It("finds nothing when the stack is cut off inside the user's code", func() {
-			_, ok := types.CodeLocationOfUserCodeInStack([]runtime.Frame{
-				frame("github.com/onsi/ginkgo/v2.DeferCleanup", "core_dsl.go", 1),
-				frame("example.com/app_test.deep", "app_test.go", 7),
-			})
-			Ω(ok).Should(BeFalse())
-		})
-
-		It("returns the fallback when called from Ginkgo's own packages", func() {
-			fallback := types.CodeLocation{FileName: "fallback.go", LineNumber: 42}
-			Ω(types.CodeLocationOfUserCode(fallback)).Should(Equal(fallback))
-		})
-	})
-
 	Describe("PruneStack", func() {
 		It("removes Ginkgo's frames by function name", func() {
 			input := `goroutine 29 [running]:

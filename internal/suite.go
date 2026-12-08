@@ -3,6 +3,8 @@ package internal
 import (
 	"context"
 	"fmt"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -278,7 +280,11 @@ func (suite *Suite) pushSuiteNode(node Node) error {
 func (suite *Suite) pushCleanupNode(node Node) error {
 	if suite.phase != PhaseRun || suite.currentNode.IsZero() {
 		// A library that calls GinkgoT().Cleanup for the user (gomock.NewController does) would otherwise be blamed for the call.
-		return types.GinkgoErrors.PushingCleanupNodeDuringTreeConstruction(types.CodeLocationOfUserCode(node.CodeLocation))
+		cl, ok := findCodeLocationOfUsersCode()
+		if !ok {
+			cl = node.CodeLocation
+		}
+		return types.GinkgoErrors.PushingCleanupNodeDuringTreeConstruction(cl)
 	}
 
 	switch suite.currentNode.NodeType {
@@ -1347,4 +1353,48 @@ func max(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// findCodeLocationOfUsersCode finds the line in the user's code that led to the current call.  Walking outward it
+// passes over Ginkgo's frames, then any library frames, and stops at the last frame before the stack returns to
+// Ginkgo, testing, or the runtime: the closure Ginkgo invoked or the package initializer that ran.  So when a library
+// such as gomock calls GinkgoT().Cleanup, the location is the user's call into the library, not the library itself.
+func findCodeLocationOfUsersCode() (types.CodeLocation, bool) {
+	pc := make([]uintptr, 100)
+	n := runtime.Callers(2, pc)
+	frames := runtime.CallersFrames(pc[:n])
+	stack := []runtime.Frame{}
+	for {
+		frame, more := frames.Next()
+		stack = append(stack, frame)
+		if !more {
+			break
+		}
+	}
+	return findCodeLocationOfUsersCodeInStack(stack)
+}
+
+// findCodeLocationOfUsersCodeInStack makes two passes, innermost frame first.  The first moves start past Ginkgo's own
+// frames.  The second moves end past the library and user frames until the stack returns to Ginkgo, testing, or the
+// runtime.  The frame just before end is the user's.  Each pass is O(n), so the walk is O(n) + O(n).
+func findCodeLocationOfUsersCodeInStack(stack []runtime.Frame) (types.CodeLocation, bool) {
+	start := 0
+	for start < len(stack) && types.IsGinkgoFunction(stack[start].Function) {
+		start++
+	}
+
+	end := start
+	for end < len(stack) && !isOutsideUsersCode(stack[end].Function) {
+		end++
+	}
+
+	// end == start: no frame outside Ginkgo.  end == len(stack): the stack was cut off, so the outermost user frame is unknown.
+	if end == start || end == len(stack) {
+		return types.CodeLocation{}, false
+	}
+	return types.CodeLocation{FileName: stack[end-1].File, LineNumber: stack[end-1].Line}, true
+}
+
+func isOutsideUsersCode(function string) bool {
+	return types.IsGinkgoFunction(function) || strings.HasPrefix(function, "runtime.") || strings.HasPrefix(function, "testing.")
 }

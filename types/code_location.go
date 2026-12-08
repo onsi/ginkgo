@@ -122,52 +122,6 @@ func NewCodeLocationWithStackTrace(skip int) CodeLocation {
 	return cl
 }
 
-// CodeLocationOfUserCode returns the line in the user's code that led to the current call.  Walking outward it
-// passes over Ginkgo's frames, then any library frames, and stops at the last frame before the stack returns to
-// Ginkgo, testing, or the runtime: the closure Ginkgo invoked or the package initializer that ran.  So when a library
-// such as gomock calls GinkgoT().Cleanup, the location is the user's call into the library, not the library itself.
-// It returns fallback when the stack holds no such frame, as when the calling code lives in Ginkgo's own packages.
-func CodeLocationOfUserCode(fallback CodeLocation) CodeLocation {
-	pc := make([]uintptr, 100)
-	n := runtime.Callers(2, pc)
-	frames := runtime.CallersFrames(pc[:n])
-	stack := []runtime.Frame{}
-	for {
-		frame, more := frames.Next()
-		stack = append(stack, frame)
-		if !more {
-			break
-		}
-	}
-	cl, ok := codeLocationOfUserCode(stack)
-	if !ok {
-		return fallback
-	}
-	return cl
-}
-
-func codeLocationOfUserCode(stack []runtime.Frame) (CodeLocation, bool) {
-	i := 0
-	for i < len(stack) && IsGinkgoFunction(stack[i].Function) {
-		i++
-	}
-	for j := i; j < len(stack); j++ {
-		if !isOutsideUserCode(stack[j].Function) {
-			continue
-		}
-		if j == i {
-			return CodeLocation{}, false
-		}
-		return CodeLocation{FileName: stack[j-1].File, LineNumber: stack[j-1].Line}, true
-	}
-	// The stack ran out before reaching Ginkgo, testing, or the runtime, so it was truncated and the outermost user frame is unknown.
-	return CodeLocation{}, false
-}
-
-func isOutsideUserCode(function string) bool {
-	return IsGinkgoFunction(function) || strings.HasPrefix(function, "runtime.") || strings.HasPrefix(function, "testing.")
-}
-
 var ginkgoFrameRE = regexp.MustCompile(`^(created by )?(.*/vendor/)?github\.com/onsi/ginkgo/v2[./_]`)
 
 // IsGinkgoFunction reports whether function, a function line of a stack trace (with or without a
