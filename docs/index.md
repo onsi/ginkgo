@@ -1119,6 +1119,8 @@ Describe("Reporting book weight", func() {
 
 here `DeferCleanup` is capturing the original value of `WEIGHT_UNITS` as returned by `os.Getenv("WEIGHT_UNITS")` then passing both it into `os.Setenv` when cleanup is triggered after each spec and asserting that the error returned by `os.Setenv` is `nil`.  We've reduced our cleanup code to a single line!
 
+`DeferCleanup` also honors `GinkgoHelper()`: if a helper function calls `GinkgoHelper()` before it calls `DeferCleanup`, Ginkgo reports the cleanup at the line that called the helper, just as it does for failures in the helper.  This applies, for example, to the "DeferCleanup must be called inside a setup or subject node" error.  A library that imports Ginkgo can use this so that misuse points at its user's code, not at the library.
+
 #### Separating Diagnostics Collection and Teardown: JustAfterEach
 
 We haven't discussed it but Ginkgo also provides a `JustAfterEach` setup node.  `JustAfterEach` closures runs _just after_ the subject node and before any `AfterEach` closures.  This can be useful if you need to collect diagnostic information about your spec _before_ invoking the clean up code in `AfterEach`.  Here's a quick example:
@@ -6144,7 +6146,7 @@ var _ = Describe("Consumer", func() {
 })
 ```
 
-Since `GinkgoT()` implements `Cleanup()` (using `DeferCleanup()` under the hood) Gomock will automatically register a call to `mockCtrl.Finish()` when the controller is created.  This is also why you must create the controller in a setup node like `BeforeEach` and not directly in the container: `DeferCleanup()` can only be called inside a setup or subject node.  If you get this wrong Ginkgo points you at the line that created the controller.
+Since `GinkgoT()` implements `Cleanup()` (using `DeferCleanup()` under the hood) Gomock will automatically register a call to `mockCtrl.Finish()` when the controller is created.  This is why you create the controller in a setup node like `BeforeEach` and not in a container: `DeferCleanup()` can only be called inside a setup or subject node.  If you get this wrong, Ginkgo's error points at the line in your code that created the controller (or at the call that led to it).
 
 When using Gomock you may want to run `ginkgo` with the `-trace` flag to print out stack traces for failures which will help you trace down where, in your code, invalid calls occurred.
 

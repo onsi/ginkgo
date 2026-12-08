@@ -278,13 +278,16 @@ func (suite *Suite) pushSuiteNode(node Node) error {
 }
 
 func (suite *Suite) pushCleanupNode(node Node) error {
-	if suite.phase != PhaseRun || suite.currentNode.IsZero() {
-		// A library that calls GinkgoT().Cleanup for the user (gomock.NewController does) would otherwise be blamed for the call.
-		cl, ok := findCodeLocationOfUsersCode()
-		if !ok {
-			cl = node.CodeLocation
+	// walking the stack is only worth it when the cleanup is rejected
+	errorLocation := func() types.CodeLocation {
+		if usersCodeLocation, ok := findCodeLocationOfUsersCode(); ok {
+			return usersCodeLocation
 		}
-		return types.GinkgoErrors.PushingCleanupNodeDuringTreeConstruction(cl)
+		return node.CodeLocation
+	}
+
+	if suite.phase != PhaseRun || suite.currentNode.IsZero() {
+		return types.GinkgoErrors.PushingCleanupNodeDuringTreeConstruction(errorLocation())
 	}
 
 	switch suite.currentNode.NodeType {
@@ -293,11 +296,11 @@ func (suite *Suite) pushCleanupNode(node Node) error {
 	case types.NodeTypeBeforeAll, types.NodeTypeAfterAll:
 		node.NodeType = types.NodeTypeCleanupAfterAll
 	case types.NodeTypeReportBeforeEach, types.NodeTypeReportAfterEach, types.NodeTypeReportBeforeSuite, types.NodeTypeReportAfterSuite:
-		return types.GinkgoErrors.PushingCleanupInReportingNode(node.CodeLocation, suite.currentNode.NodeType)
+		return types.GinkgoErrors.PushingCleanupInReportingNode(errorLocation(), suite.currentNode.NodeType)
 	case types.NodeTypeCleanupInvalid, types.NodeTypeCleanupAfterEach, types.NodeTypeCleanupAfterAll, types.NodeTypeCleanupAfterSuite:
-		return types.GinkgoErrors.PushingCleanupInCleanupNode(node.CodeLocation)
+		return types.GinkgoErrors.PushingCleanupInCleanupNode(errorLocation())
 	case types.NodeTypeOnFailureInvalid, types.NodeTypeOnFailureEach, types.NodeTypeOnFailureAll, types.NodeTypeOnFailureSuite:
-		return types.GinkgoErrors.PushingCleanupInOnFailureNode(node.CodeLocation)
+		return types.GinkgoErrors.PushingCleanupInOnFailureNode(errorLocation())
 	default:
 		node.NodeType = types.NodeTypeCleanupAfterEach
 	}
@@ -1355,10 +1358,10 @@ func max(a, b int) int {
 	return b
 }
 
-// findCodeLocationOfUsersCode finds the line in the user's code that led to the current call.  Walking outward it
-// passes over Ginkgo's frames, then any library frames, and stops at the last frame before the stack returns to
-// Ginkgo, testing, or the runtime: the closure Ginkgo invoked or the package initializer that ran.  So when a library
-// such as gomock calls GinkgoT().Cleanup, the location is the user's call into the library, not the library itself.
+// findCodeLocationOfUsersCode returns the user's call into a library that registered a cleanup through GinkgoT(), when
+// the stack shows that one did.
+// A direct DeferCleanup is the user's own call, so it keeps its code location.  The walk ends at reflect because
+// DescribeTableSubtree calls the user's body through reflect.Value.Call.
 func findCodeLocationOfUsersCode() (types.CodeLocation, bool) {
 	pc := make([]uintptr, 100)
 	n := runtime.Callers(2, pc)
@@ -1371,30 +1374,37 @@ func findCodeLocationOfUsersCode() (types.CodeLocation, bool) {
 			break
 		}
 	}
-	return findCodeLocationOfUsersCodeInStack(stack)
-}
 
-// findCodeLocationOfUsersCodeInStack makes two passes, innermost frame first.  The first moves start past Ginkgo's own
-// frames.  The second moves end past the library and user frames until the stack returns to Ginkgo, testing, or the
-// runtime.  The frame just before end is the user's.  Each pass is O(n), so the walk is O(n) + O(n).
-func findCodeLocationOfUsersCodeInStack(stack []runtime.Frame) (types.CodeLocation, bool) {
-	start := 0
-	for start < len(stack) && types.IsGinkgoFunction(stack[start].Function) {
+	isGinkgoCode := func(frame runtime.Frame) bool {
+		return types.IsGinkgoFunction(frame.Function) && !isGinkgoTestCode(frame.Function)
+	}
+
+	start, viaGinkgoT := 0, false
+	for start < len(stack) && isGinkgoCode(stack[start]) {
+		viaGinkgoT = viaGinkgoT || strings.Contains(stack[start].Function, "ginkgo/v2/internal/testingtproxy.")
 		start++
+	}
+	if !viaGinkgoT {
+		return types.CodeLocation{}, false
 	}
 
 	end := start
-	for end < len(stack) && !isOutsideUsersCode(stack[end].Function) {
+	for end < len(stack) && !isGinkgoCode(stack[end]) && !hasAnyPrefix(stack[end].Function, "runtime.", "testing.", "reflect.") {
 		end++
 	}
 
-	// end == start: no frame outside Ginkgo.  end == len(stack): the stack was cut off, so the outermost user frame is unknown.
+	// end == start: the user's code never ran.  end == len(stack): the stack was cut off before it left the user's code.
 	if end == start || end == len(stack) {
 		return types.CodeLocation{}, false
 	}
 	return types.CodeLocation{FileName: stack[end-1].File, LineNumber: stack[end-1].Line}, true
 }
 
-func isOutsideUsersCode(function string) bool {
-	return types.IsGinkgoFunction(function) || strings.HasPrefix(function, "runtime.") || strings.HasPrefix(function, "testing.")
+func hasAnyPrefix(s string, prefixes ...string) bool {
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(s, prefix) {
+			return true
+		}
+	}
+	return false
 }

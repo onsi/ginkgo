@@ -320,7 +320,7 @@ func (g ginkgoErrors) DeferCleanupInvalidFunction(cl CodeLocation) error {
 func (g ginkgoErrors) PushingCleanupNodeDuringTreeConstruction(cl CodeLocation) error {
 	return GinkgoError{
 		Heading:      "DeferCleanup must be called inside a setup or subject node",
-		Message:      "You must call DeferCleanup inside a setup node (e.g. BeforeEach, BeforeSuite, AfterAll...) or a subject node (i.e. It).  You can't call DeferCleanup at the top-level or in a container node - use the After* family of setup nodes instead.  GinkgoT().Cleanup, TempDir, Setenv, Chdir, and Context use DeferCleanup too, and so do libraries that take GinkgoT() - create your gomock.NewController(GinkgoT()) in a BeforeEach, not in the container.",
+		Message:      "You must call DeferCleanup inside a setup node (e.g. BeforeEach, BeforeSuite, AfterAll...) or a subject node (i.e. It).  You can't call DeferCleanup at the top-level or in a container node - use the After* family of setup nodes instead.  GinkgoT().Cleanup, TempDir, Setenv, Chdir and Context call DeferCleanup too, and so do libraries you pass GinkgoT() to, such as mock controllers - create those in a setup node like BeforeEach, not in a container.",
 		CodeLocation: cl,
 		DocLink:      "cleaning-up-our-cleanup-code-defercleanup",
 	}

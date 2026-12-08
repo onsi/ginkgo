@@ -174,7 +174,7 @@ OUTER_GINKGO_ENTRY_POINT:
 }
 
 // Ginkgo's own specs and integration fixtures (mounted under integration/) live under Ginkgo's module
-// path.  To the walk from runNode they are the user's code, not Ginkgo's.
+// path.  When classifying stack frames they count as the user's code, not Ginkgo's.
 var ginkgoTestCodeRE = regexp.MustCompile(`^(created by )?[^(]*?(_test\.|github\.com/onsi/ginkgo/v2/integration/)`)
 
 func isGinkgoTestCode(function string) bool {
