@@ -13,6 +13,8 @@
 - Ginkgo now recognizes its own stack frames by package rather than by a `/ginkgo/` directory in the file path.  Failure stack traces keep user code that lives under a directory named `ginkgo`, and Ginkgo's own specs pass from a checkout in a directory with any name.  Conversely, frames from packages under a directory named `ginkgo` (for example a project's own `ginkgo` helper package) now appear in stack traces too.
 - Progress reports for a `DescribeTable` entry no longer highlight every Ginkgo frame, each with its source, when Ginkgo's files come from the module cache, a vendor directory or a `-trimpath` build.  Progress reports, like stack traces, now recognize Ginkgo's frames by package, through the new `types.IsGinkgoFunction`.
 
+- Stop interrupt handler goroutines after `RunSpecs` and `PreviewSpecs` return [d55a87d]
+
 ### Maintenance
 - `types.PruneStack` no longer checks for the `/pkg/testing/` and `/pkg/runtime/` paths of Go's pre-1.4 GOROOT layout.  Current Go never produces them, so stack traces are unchanged.
 
