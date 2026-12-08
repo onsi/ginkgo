@@ -21,6 +21,7 @@
 - `types.PruneStack` no longer checks for the `/pkg/testing/` and `/pkg/runtime/` paths of Go's pre-1.4 GOROOT layout.  Current Go never produces them, so stack traces are unchanged.
 - Ginkgo's minimum Go version is now 1.26, the oldest Go release Go itself still supports (`go 1.26.0` in `go.mod`).
 - Updated dependencies, including semver v3.5.0, gomega v1.44.0, golang.org/x/tools v0.53.0, golang.org/x/sys v0.50.0 and golang.org/x/net v0.63.0 (which fixes several reported vulnerabilities, among them CVE-2026-39821), go-snaps, go-logr, pprof, and the GitHub Actions used by CI and releases.
+- semver v3.5.0 now quotes the constraint in `InvalidSemVerConstraint` messages.
 - Removed the Dependabot and CodeQL configuration.
 - `make deps-check`, `make deps-update` and `make deps` (`scripts/deps.sh`) report on and perform the dependency refresh; see CONTRIBUTING.md.
 

@@ -18,8 +18,7 @@ deps-check:
 deps-update:
 	scripts/deps.sh update
 
-# The weekly refresh: update, report, then the gates.  Does not commit or push.
+# The weekly refresh: update, then check, then the gates; exits non-zero if any of them failed.  Does not commit or push.
 .PHONY: deps
-deps: deps-update
-	scripts/deps.sh check
-	scripts/deps.sh gates
+deps:
+	scripts/deps.sh all
