@@ -232,12 +232,40 @@ var _ = Describe("Testingtproxy", func() {
 			Ω(tempDirA).ShouldNot(BeADirectory())
 			Ω(tempDirB).ShouldNot(BeADirectory())
 		})
-
-		It("adjusts the offset so the cleanup points at the caller", func() {
-			t.TempDir()
-			Ω(cleanupArgs).Should(ContainElement(internal.Offset(1)))
-		})
 	})
+
+	DescribeTable("the methods that register a cleanup pass the proxy's offset, so the cleanup points at the caller",
+		func(register func()) {
+			register()
+			Ω(cleanupArgs).Should(ContainElement(internal.Offset(offset)))
+		},
+		Entry("Cleanup", func() { t.Cleanup(func() {}) }),
+		Entry("TempDir", func() { t.TempDir() }),
+		Entry("Setenv, for a new variable", func() { t.Setenv("TESTINGTPROXY_OFFSET_TEST_NEW_VAR", "yes") }),
+		Entry("Setenv, for an existing variable", func() { t.Setenv("PATH", os.Getenv("PATH")) }),
+		Entry("Chdir", func() { t.Chdir(".") }),
+		Entry("Context", func() { t.Context() }),
+	)
+
+	DescribeTable("the methods that fail internally pass the proxy's offset, so the failure points at the caller",
+		func(trigger func()) {
+			trigger()
+			Ω(failFuncCall.message).Should(ContainSubstring("Failed to"))
+			Ω(failFuncCall.callerSkip).Should(Equal([]int{offset}))
+		},
+		Entry("Setenv", func() { t.Setenv("INVALID=KEY", "yes") }),
+		Entry("Chdir", func() { t.Chdir("/this/directory/does/not/exist") }),
+		Entry("TempDir", func() {
+			DeferCleanup(os.Setenv, "TMPDIR", os.Getenv("TMPDIR"))
+			os.Setenv("TMPDIR", "/this/directory/does/not/exist")
+			t.TempDir()
+		}),
+		Entry("ArtifactDir", func() {
+			DeferCleanup(os.Setenv, "TMPDIR", os.Getenv("TMPDIR"))
+			os.Setenv("TMPDIR", "/this/directory/does/not/exist")
+			t.ArtifactDir()
+		}),
+	)
 
 	It("supports Error", func() {
 		t.Error("a", 17)

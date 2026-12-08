@@ -312,4 +312,23 @@ var _ = Describe("Cleanup", func() {
 			})
 		})
 	})
+
+	Context("when a cleanup registered through GinkgoTB() fails", func() {
+		var cl types.CodeLocation
+
+		BeforeEach(func() {
+			success, _ := RunFixture("GinkgoTB cleanup", func() {
+				It("A", func() {
+					cl = types.NewCodeLocation(0)
+					GinkgoTB().Cleanup(func() { F("fail") })
+				})
+			})
+			Ω(success).Should(BeFalse())
+		})
+
+		It("attributes the cleanup to the line that registered it", func() {
+			cl.LineNumber += 1
+			Ω(reporter.Did.Find("A").Failure.FailureNodeLocation).Should(Equal(cl))
+		})
+	})
 })
