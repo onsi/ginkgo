@@ -7,7 +7,6 @@ package types
 
 import (
 	"flag"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -447,14 +446,14 @@ func VetConfig(flagSet GinkgoFlagSet, suiteConfig SuiteConfig, reporterConfig Re
 	if len(suiteConfig.FocusStrings) > 0 {
 		_, err := regexp.Compile(strings.Join(suiteConfig.FocusStrings, "|"))
 		if err != nil {
-			errors = append(errors, fmt.Errorf("Invalid --focus regular expression: %w\n", err))
+			errors = append(errors, GinkgoErrors.InvalidTextFilterRegularExpression("--focus", err))
 		}
 	}
 
 	if len(suiteConfig.SkipStrings) > 0 {
 		_, err := regexp.Compile(strings.Join(suiteConfig.SkipStrings, "|"))
 		if err != nil {
-			errors = append(errors, fmt.Errorf("Invalid --skip regular expression: %w\n", err))
+			errors = append(errors, GinkgoErrors.InvalidTextFilterRegularExpression("--skip", err))
 		}
 	}
 

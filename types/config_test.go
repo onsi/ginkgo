@@ -3,6 +3,7 @@ package types_test
 import (
 	"flag"
 	"net/http"
+	"regexp"
 
 	. "github.com/onsi/ginkgo/v2"
 	"github.com/onsi/ginkgo/v2/types"
@@ -200,19 +201,39 @@ var _ = Describe("Config", func() {
 		})
 
 		Describe("text filter errors", func() {
-			DescribeTable("should reject invalid text filter regexps", func(focus, skip []string, messages []string) {
+			compileError := func(pattern string) error {
+				_, err := regexp.Compile(pattern)
+				return err
+			}
+
+			DescribeTable("should reject invalid text filter regexps", func(focus, skip []string, expected ...error) {
 				suiteConf.FocusStrings = focus
 				suiteConf.SkipStrings = skip
 				errors := types.VetConfig(flagSet, suiteConf, repConf)
-				Ω(errors).Should(HaveLen(len(messages)))
-				for i, message := range messages {
-					Ω(errors[i]).Should(MatchError(ContainSubstring(message)))
-				}
+				Ω(errors).Should(Equal(expected))
 			},
-				Entry("with an invalid focus regexp", []string{"["}, []string{}, []string{"missing closing ]"}),
-				Entry("with an invalid skip regexp", []string{}, []string{"("}, []string{"missing closing )"}),
-				Entry("with invalid focus and skip regexps", []string{"["}, []string{"("}, []string{"missing closing ]", "missing closing )"}),
+				Entry("with an invalid focus regexp", []string{"["}, []string{}, types.GinkgoErrors.InvalidTextFilterRegularExpression("--focus", compileError("["))),
+				Entry("with a Perl lookahead focus regexp", []string{"(?=foo)"}, []string{}, types.GinkgoErrors.InvalidTextFilterRegularExpression("--focus", compileError("(?=foo)"))),
+				Entry("with an invalid skip regexp", []string{}, []string{"(a"}, types.GinkgoErrors.InvalidTextFilterRegularExpression("--skip", compileError("(a"))),
+				Entry("with invalid focus and skip regexps", []string{"["}, []string{"("},
+					types.GinkgoErrors.InvalidTextFilterRegularExpression("--focus", compileError("[")),
+					types.GinkgoErrors.InvalidTextFilterRegularExpression("--skip", compileError("(")),
+				),
 			)
+
+			It("explains the error, mentions RE2 and links to the docs", func() {
+				suiteConf.FocusStrings = []string{"(?=foo)"}
+				errors := types.VetConfig(flagSet, suiteConf, repConf)
+				Ω(errors).Should(HaveLen(1))
+				Ω(errors[0].Error()).Should(And(
+					ContainSubstring("Invalid Focus/Skip Regular Expression"),
+					ContainSubstring("--focus"),
+					ContainSubstring("invalid or unsupported Perl syntax"),
+					ContainSubstring("RE2"),
+					ContainSubstring("lookaheads"),
+					ContainSubstring("#description-based-filtering"),
+				))
+			})
 
 			It("should accept text filters that form valid regexps when ORed together", func() {
 				suiteConf.FocusStrings = []string{"(dog", "fish)"}
@@ -231,6 +252,24 @@ var _ = Describe("Config", func() {
 				It("errors", func() {
 					errors := types.VetConfig(flagSet, suiteConf, repConf)
 					Ω(errors).Should(ConsistOf(types.GinkgoErrors.InvalidFileFilter("bloop:123a"), types.GinkgoErrors.InvalidFileFilter("bloop:123b")))
+				})
+			})
+
+			Context("with an invalid regular expression in --focus-file and/or --skip-file", func() {
+				BeforeEach(func() {
+					suiteConf.FocusFiles = append(suiteConf.FocusFiles, "[")
+					suiteConf.SkipFiles = append(suiteConf.SkipFiles, "(?=foo):12")
+				})
+
+				It("errors", func() {
+					_, focusErr := regexp.Compile("[")
+					_, skipErr := regexp.Compile("(?=foo)")
+					errors := types.VetConfig(flagSet, suiteConf, repConf)
+					Ω(errors).Should(Equal([]error{
+						types.GinkgoErrors.InvalidFileFilterRegularExpression("[", focusErr),
+						types.GinkgoErrors.InvalidFileFilterRegularExpression("(?=foo):12", skipErr),
+					}))
+					Ω(errors[0].Error()).Should(And(ContainSubstring("RE2"), ContainSubstring("#location-based-filtering")))
 				})
 			})
 		})

@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -95,7 +96,7 @@ RunSpecs(t, "FilterFixture Suite", Label("TopLevelLabel"), suiteConfig)`, 1,
 		}
 	})
 
-	DescribeTable("should reject invalid text filters before running the suite", func(args []string, config string) {
+	DescribeTable("should reject invalid text filters before running the suite", func(args []string, config string, heading string, flags ...string) {
 		if config != "" {
 			overrideTextFilters(config)
 		}
@@ -107,18 +108,47 @@ var _ = BeforeSuite(func() { println("FILTER_SUITE_BODY_RAN") })
 		output := string(session.Out.Contents()) + string(session.Err.Contents())
 		Ω(output).ShouldNot(ContainSubstring("panic:"))
 		Ω(output).Should(ContainSubstring("Ginkgo detected configuration issues:"))
-		Ω(output).Should(ContainSubstring("error parsing regexp"))
+		Ω(output).Should(ContainSubstring("RE2"))
 		Ω(output).ShouldNot(ContainSubstring("FILTER_SUITE_BODY_RAN"))
-		if len(args) > 1 {
-			Ω(output).Should(ContainSubstring("Invalid --focus regular expression:"))
-			Ω(output).Should(ContainSubstring("\nInvalid --skip regular expression:"))
+		Ω(strings.Count(output, heading)).Should(Equal(len(flags)))
+		for _, flag := range flags {
+			Ω(output).Should(ContainSubstring("The regular expression provided to " + flag + " is invalid."))
 		}
 	},
-		Entry("with an invalid focus regexp", []string{"--focus=["}, ""),
-		Entry("with an invalid skip regexp", []string{"--skip=["}, ""),
-		Entry("with invalid focus and skip regexps", []string{"--focus=[", "--skip=["}, ""),
-		Entry("with an invalid programmatic focus regexp", []string{}, `suiteConfig.FocusStrings = []string{"["}`),
-		Entry("with an invalid programmatic skip regexp", []string{}, `suiteConfig.SkipStrings = []string{"["}`),
+		Entry("with an invalid focus regexp", []string{"--focus=["}, "", "Invalid Focus/Skip Regular Expression", "--focus"),
+		Entry("with a Perl lookahead focus regexp", []string{"--focus=(?=foo)"}, "", "Invalid Focus/Skip Regular Expression", "--focus"),
+		Entry("with an invalid skip regexp", []string{"--skip=(a"}, "", "Invalid Focus/Skip Regular Expression", "--skip"),
+		Entry("with invalid focus and skip regexps", []string{"--focus=[", "--skip=["}, "", "Invalid Focus/Skip Regular Expression", "--focus", "--skip"),
+		Entry("with an invalid programmatic focus regexp", []string{}, `suiteConfig.FocusStrings = []string{"["}`, "Invalid Focus/Skip Regular Expression", "--focus"),
+		Entry("with an invalid programmatic skip regexp", []string{}, `suiteConfig.SkipStrings = []string{"["}`, "Invalid Focus/Skip Regular Expression", "--skip"),
+	)
+
+	It("should reject an invalid regexp passed to go test -ginkgo.skip", func() {
+		cmd := exec.Command("go", "test", "-ginkgo.skip=(a", "-ginkgo.no-color")
+		cmd.Dir = fm.PathTo("filter")
+		session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
+		Ω(err).ShouldNot(HaveOccurred())
+		Eventually(session).Should(gexec.Exit(1))
+		output := string(session.Out.Contents()) + string(session.Err.Contents())
+		Ω(output).ShouldNot(ContainSubstring("panic:"))
+		Ω(output).Should(ContainSubstring("Invalid Focus/Skip Regular Expression"))
+		Ω(output).Should(ContainSubstring("The regular expression provided to --skip is invalid."))
+		Ω(output).Should(ContainSubstring("RE2"))
+	})
+
+	DescribeTable("should reject invalid file filter regexps", func(flag string) {
+		session := startGinkgo(fm.PathTo("filter"), flag+"=[", "--no-color")
+		Eventually(session).Should(gexec.Exit(1))
+		output := string(session.Out.Contents()) + string(session.Err.Contents())
+		Ω(output).ShouldNot(ContainSubstring("panic:"))
+		Ω(output).Should(MatchRegexp(`(?m)^Invalid File Filter Regular Expression$`))
+		Ω(output).Should(ContainSubstring(`The provided file filter: "[" included an invalid regular expression.`))
+		Ω(output).Should(ContainSubstring("RE2"))
+		Ω(output).Should(ContainSubstring("#location-based-filtering"))
+		Ω(output).ShouldNot(MatchRegexp(`(?m)^error parsing regexp`))
+	},
+		Entry("--focus-file", "--focus-file"),
+		Entry("--skip-file", "--skip-file"),
 	)
 
 	It("should preserve regexp semantics across repeated text filters", func() {

@@ -1,6 +1,7 @@
 package types_test
 
 import (
+	"regexp"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -24,6 +25,13 @@ var _ = Describe("FileFilters", func() {
 			Entry(nil, "floop:1-3asd"),
 			Entry(nil, "floop:1-2-3"),
 		)
+
+		It("reports an invalid file regular expression", func() {
+			_, regexpErr := regexp.Compile("[")
+			ffs, err := types.ParseFileFilters([]string{"foo", "[:3"})
+			Ω(ffs).Should(BeZero())
+			Ω(err).Should(Equal(types.GinkgoErrors.InvalidFileFilterRegularExpression("[:3", regexpErr)))
+		})
 
 		DescribeTable("Successful cases",
 			func(matches bool, filters []string, clsArgs ...any) {
