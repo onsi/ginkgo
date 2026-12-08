@@ -6144,7 +6144,7 @@ var _ = Describe("Consumer", func() {
 })
 ```
 
-Since `GinkgoT()` implements `Cleanup()` (using `DeferCleanup()` under the hood) Gomock will automatically register a call to `mockCtrl.Finish()` when the controller is created.
+Since `GinkgoT()` implements `Cleanup()` (using `DeferCleanup()` under the hood) Gomock will automatically register a call to `mockCtrl.Finish()` when the controller is created.  This is also why you must create the controller in a setup node like `BeforeEach` and not directly in the container: `DeferCleanup()` can only be called inside a setup or subject node.  If you get this wrong Ginkgo points you at the line that created the controller.
 
 When using Gomock you may want to run `ginkgo` with the `-trace` flag to print out stack traces for failures which will help you trace down where, in your code, invalid calls occurred.
 
