@@ -41,6 +41,7 @@ var _ = Describe("Testingtproxy", func() {
 	var attachProgressReporterCancelCalled bool
 
 	var onFailureArgs []any
+	var cleanupArgs []any
 
 	BeforeEach(func() {
 		recoverCall = false
@@ -79,13 +80,19 @@ var _ = Describe("Testingtproxy", func() {
 			onFailureArgs = args
 		}
 
+		cleanupArgs = nil
+		cleanupFunc := func(args ...any) {
+			cleanupArgs = args
+			DeferCleanup(args...)
+		}
+
 		buf = gbytes.NewBuffer()
 
 		t = testingtproxy.New(
 			internal.NewWriter(buf),
 			failFunc,
 			skipFunc,
-			DeferCleanup,
+			cleanupFunc,
 			onFailureFunc,
 			reportFunc,
 			AddReportEntry,
@@ -224,6 +231,11 @@ var _ = Describe("Testingtproxy", func() {
 		It("cleans up after itself", func() {
 			Ω(tempDirA).ShouldNot(BeADirectory())
 			Ω(tempDirB).ShouldNot(BeADirectory())
+		})
+
+		It("adjusts the offset so the cleanup points at the caller", func() {
+			t.TempDir()
+			Ω(cleanupArgs).Should(ContainElement(internal.Offset(1)))
 		})
 	})
 

@@ -179,7 +179,7 @@ func (t *ginkgoTestingTProxy) TempDir() string {
 		t.fail(fmt.Sprintf("Failed to create temporary directory: %v", err), 1)
 		return ""
 	}
-	t.cleanup(os.RemoveAll, tmpDir)
+	t.cleanup(os.RemoveAll, tmpDir, internal.Offset(1))
 
 	return tmpDir
 }

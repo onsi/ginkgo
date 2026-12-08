@@ -18,6 +18,7 @@
 - Progress reports for a `DescribeTable` entry no longer highlight every Ginkgo frame, each with its source, when Ginkgo's files come from the module cache, a vendor directory or a `-trimpath` build.  Progress reports, like stack traces, now recognize Ginkgo's frames by package, through the new `types.IsGinkgoFunction`.
 - An invalid `--focus`, `--skip`, `--focus-file` or `--skip-file` regular expression is now reported as a configuration error with a heading and a link to the docs, instead of panicking (`--focus`/`--skip`) or printing a bare error with no newline (`--focus-file`/`--skip-file`).  The error reminds you that Go uses RE2 syntax - no lookaheads, lookbehinds or backreferences.  Thanks @Boulea7! (#1257, #1686)
 - `RunSpecs` and `PreviewSpecs` now stop Ginkgo's interrupt handler when they return, so its goroutines no longer outlive the suite (goleak and gleak stay clean), and a SIGTERM that arrives afterwards - during a later plain `Test*` or `TestMain` teardown - gets Go's default behaviour instead of being silently ignored.  Thanks @Boulea7! (#1364, #1685)
+- A cleanup registered by `GinkgoT().TempDir()` now reports the line that called `TempDir`, not a line inside Ginkgo, for example in the error you get when you call it in a container.
 
 ### Maintenance
 - `types.PruneStack` no longer checks for the `/pkg/testing/` and `/pkg/runtime/` paths of Go's pre-1.4 GOROOT layout.  Current Go never produces them, so stack traces are unchanged.
