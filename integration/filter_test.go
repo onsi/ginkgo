@@ -1,7 +1,9 @@
 package integration_test
 
 import (
+	"os/exec"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -15,6 +17,16 @@ var _ = Describe("Filter", func() {
 	BeforeEach(func() {
 		fm.MountFixture("filter")
 	})
+
+	overrideTextFilters := func(config string) {
+		fm.WriteFile("filter", "filter_suite_test.go", strings.Replace(
+			fm.ContentOf("filter", "filter_suite_test.go"),
+			`RunSpecs(t, "FilterFixture Suite", Label("TopLevelLabel"))`,
+			`suiteConfig, _ := GinkgoConfiguration()
+`+config+`
+RunSpecs(t, "FilterFixture Suite", Label("TopLevelLabel"), suiteConfig)`, 1,
+		))
+	}
 
 	It("honors the focus, skip, focus-file and skip-file flags", func() {
 		session := startGinkgo(fm.PathTo("filter"),
@@ -81,6 +93,96 @@ var _ = Describe("Filter", func() {
 		specs := Reports(fm.LoadJSONReports("filter", "report.json")[0].SpecReports)
 		for _, spec := range specs {
 			Ω(spec).Should(SatisfyAny(HavePassed(), BePending()))
+		}
+	})
+
+	DescribeTable("should reject invalid text filters before running the suite", func(args []string, config string, heading string, flags ...string) {
+		if config != "" {
+			overrideTextFilters(config)
+		}
+		fm.AppendToFile("filter", "filter_suite_test.go", `
+var _ = BeforeSuite(func() { println("FILTER_SUITE_BODY_RAN") })
+`)
+		session := startGinkgo(fm.PathTo("filter"), append(args, "--no-color")...)
+		Eventually(session).Should(gexec.Exit(1))
+		output := string(session.Out.Contents()) + string(session.Err.Contents())
+		Ω(output).ShouldNot(ContainSubstring("panic:"))
+		Ω(output).Should(ContainSubstring("Ginkgo detected configuration issues:"))
+		Ω(output).Should(ContainSubstring("RE2"))
+		Ω(output).ShouldNot(ContainSubstring("FILTER_SUITE_BODY_RAN"))
+		Ω(strings.Count(output, heading)).Should(Equal(len(flags)))
+		for _, flag := range flags {
+			Ω(output).Should(ContainSubstring("The regular expression provided to " + flag + " is invalid."))
+		}
+	},
+		Entry("with an invalid focus regexp", []string{"--focus=["}, "", "Invalid Focus/Skip Regular Expression", "--focus"),
+		Entry("with a Perl lookahead focus regexp", []string{"--focus=(?=foo)"}, "", "Invalid Focus/Skip Regular Expression", "--focus"),
+		Entry("with an invalid skip regexp", []string{"--skip=(a"}, "", "Invalid Focus/Skip Regular Expression", "--skip"),
+		Entry("with invalid focus and skip regexps", []string{"--focus=[", "--skip=["}, "", "Invalid Focus/Skip Regular Expression", "--focus", "--skip"),
+		Entry("with an invalid programmatic focus regexp", []string{}, `suiteConfig.FocusStrings = []string{"["}`, "Invalid Focus/Skip Regular Expression", "--focus"),
+		Entry("with an invalid programmatic skip regexp", []string{}, `suiteConfig.SkipStrings = []string{"["}`, "Invalid Focus/Skip Regular Expression", "--skip"),
+	)
+
+	It("should reject an invalid regexp passed to go test -ginkgo.skip", func() {
+		cmd := exec.Command("go", "test", "-ginkgo.skip=(a", "-ginkgo.no-color")
+		cmd.Dir = fm.PathTo("filter")
+		session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
+		Ω(err).ShouldNot(HaveOccurred())
+		Eventually(session).Should(gexec.Exit(1))
+		output := string(session.Out.Contents()) + string(session.Err.Contents())
+		Ω(output).ShouldNot(ContainSubstring("panic:"))
+		Ω(output).Should(ContainSubstring("Invalid Focus/Skip Regular Expression"))
+		Ω(output).Should(ContainSubstring("The regular expression provided to --skip is invalid."))
+		Ω(output).Should(ContainSubstring("RE2"))
+	})
+
+	DescribeTable("should reject invalid file filter regexps", func(flag string) {
+		session := startGinkgo(fm.PathTo("filter"), flag+"=[", "--no-color")
+		Eventually(session).Should(gexec.Exit(1))
+		output := string(session.Out.Contents()) + string(session.Err.Contents())
+		Ω(output).ShouldNot(ContainSubstring("panic:"))
+		Ω(output).Should(MatchRegexp(`(?m)^Invalid File Filter Regular Expression$`))
+		Ω(output).Should(ContainSubstring(`The provided file filter: "[" included an invalid regular expression.`))
+		Ω(output).Should(ContainSubstring("RE2"))
+		Ω(output).Should(ContainSubstring("#location-based-filtering"))
+		Ω(output).ShouldNot(MatchRegexp(`(?m)^error parsing regexp`))
+	},
+		Entry("--focus-file", "--focus-file"),
+		Entry("--skip-file", "--skip-file"),
+	)
+
+	It("should preserve regexp semantics across repeated text filters", func() {
+		session := startGinkgo(fm.PathTo("filter"),
+			"--focus=(dog", "--focus=fish)",
+			"--skip=(cat", "--skip=fish)",
+			"--json-report=report.json",
+		)
+		Eventually(session).Should(gexec.Exit(0))
+		specs := Reports(fm.LoadJSONReports("filter", "report.json")[0].SpecReports)
+		for _, spec := range specs {
+			if spec.LeafNodeText == "dog" {
+				Ω(spec).Should(HavePassed())
+			} else {
+				Ω(spec).Should(SatisfyAny(HaveBeenSkipped(), BePending()))
+			}
+		}
+	})
+
+	It("should allow suites to override invalid text filters", func() {
+		overrideTextFilters(`suiteConfig.FocusStrings = []string{"dog"}
+suiteConfig.SkipStrings = []string{"cat"}`)
+		session := startGinkgo(fm.PathTo("filter"),
+			"--focus=[", "--skip=[",
+			"--json-report=report.json",
+		)
+		Eventually(session).Should(gexec.Exit(0))
+		specs := Reports(fm.LoadJSONReports("filter", "report.json")[0].SpecReports)
+		for _, spec := range specs {
+			if strings.Contains(spec.LeafNodeText, "dog") && spec.LeafNodeText != "pending dog" {
+				Ω(spec).Should(HavePassed())
+			} else {
+				Ω(spec).Should(SatisfyAny(HaveBeenSkipped(), BePending()))
+			}
 		}
 	})
 

@@ -440,8 +440,21 @@ func (g ginkgoErrors) InvalidFileFilter(filter string) error {
 func (g ginkgoErrors) InvalidFileFilterRegularExpression(filter string, err error) error {
 	return GinkgoError{
 		Heading: "Invalid File Filter Regular Expression",
-		Message: fmt.Sprintf(`The provided file filter: "%s" included an invalid regular expression.  regexp.Compile error: %s`, filter, err),
-		DocLink: "filtering-specs",
+		Message: fmt.Sprintf(`The provided file filter: "%s" included an invalid regular expression.  regexp.Compile error: %s
+
+Go regular expressions use RE2 syntax, which does not support lookaheads, lookbehinds or backreferences.`, filter, err),
+		DocLink: "location-based-filtering",
+	}
+}
+
+/* Text Filter errors */
+func (g ginkgoErrors) InvalidTextFilterRegularExpression(flag string, err error) error {
+	return GinkgoError{
+		Heading: "Invalid Focus/Skip Regular Expression",
+		Message: fmt.Sprintf(`The regular expression provided to %s is invalid.  regexp.Compile error: %s
+
+Go regular expressions use RE2 syntax, which does not support lookaheads (e.g. "(?=foo)"), lookbehinds or backreferences.  When %s is passed more than once the expressions are ORed together with "|" before they are compiled.`, flag, err, flag),
+		DocLink: "description-based-filtering",
 	}
 }
 
