@@ -6112,12 +6112,12 @@ var _ = Describe(func("foo") {
 })
 ```
 
-Similarly if you're using [Gomock](https://github.com/uber-go/mock) you can simply pass `GinkgoT()` to your controller:
+Similarly if you're using [Gomock](https://code.google.com/p/gomock/) you can simply pass `GinkgoT()` to your controller:
 
 
 ```go
 import (
-  "go.uber.org/mock/gomock"
+  "code.google.com/p/gomock/gomock"
 
   . "github.com/onsi/ginkgo/v2"
   . "github.com/onsi/gomega"
