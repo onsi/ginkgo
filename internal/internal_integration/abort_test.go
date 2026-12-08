@@ -180,7 +180,7 @@ var _ = Describe("handling test aborts", func() {
 					select {
 					case <-ctx.Done():
 						rt.Run("dc-done")
-					case <-time.After(interrupt_handler.ABORT_POLLING_INTERVAL * 2):
+					case <-time.After(10 * time.Second): // far longer than the interrupt handler's polling takes
 						rt.Run("dc-after")
 					}
 				})
@@ -206,6 +206,11 @@ var _ = Describe("handling test aborts", func() {
 
 					AfterEach(func(ctx SpecContext) {
 						close(c)
+						// only start the clock once the abort is on the server, so the window below is a full two polling intervals
+						// even if the aborting proc was slow to get there
+						for deadline := time.Now().Add(10 * time.Second); !client.ShouldAbort() && time.Now().Before(deadline); {
+							time.Sleep(5 * time.Millisecond)
+						}
 						select {
 						case <-ctx.Done():
 							rt.Run("dc-done")

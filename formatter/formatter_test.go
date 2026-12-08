@@ -15,6 +15,10 @@ var _ = Describe("Formatter", func() {
 
 	BeforeEach(func() {
 		colorMode = formatter.ColorModeTerminal
+		if value, ok := os.LookupEnv("GINKGO_NO_COLOR"); ok {
+			DeferCleanup(os.Setenv, "GINKGO_NO_COLOR", value)
+			Ω(os.Unsetenv("GINKGO_NO_COLOR")).Should(Succeed())
+		}
 		os.Unsetenv("GINKGO_CLI_COLOR_RED")
 		os.Unsetenv("GINKGO_CLI_COLOR_ORANGE")
 		os.Unsetenv("GINKGO_CLI_COLOR_CORAL")
@@ -65,14 +69,15 @@ var _ = Describe("Formatter", func() {
 	DescribeTable("with environment overrides",
 		func(envVars map[string]string, input, expected string) {
 			for envVar, value := range envVars {
-				os.Setenv(envVar, value)
+				GinkgoT().Setenv(envVar, value)
 			}
 			f := formatter.New(colorMode)
 			Ω(f.F(input)).Should(Equal(expected))
-			for envVar := range envVars {
-				os.Unsetenv(envVar)
-			}
 		},
+
+		Entry("disables color even when GINKGO_NO_COLOR is empty", map[string]string{
+			"GINKGO_NO_COLOR": "",
+		}, "{{red}}hi there{{/}}", "hi there"),
 
 		Entry("uses default for too low codes", map[string]string{
 			"GINKGO_CLI_COLOR_RED": "-1",
@@ -183,5 +188,31 @@ var _ = Describe("Formatter", func() {
 				"\x1b[38;5;9ma|\x1b[38;5;10mb|\x1b[38;5;9mc\x1b[0m",
 			))
 		})
+	})
+})
+
+var _ = Describe("ApplyNoColor", func() {
+	BeforeEach(func() {
+		original := formatter.SingletonFormatter
+		DeferCleanup(func() { formatter.SingletonFormatter = original })
+		formatter.SingletonFormatter.ColorMode = formatter.ColorModeTerminal
+	})
+
+	It("strips the color from the package-level F, Fi, and Fiw when noColor is true", func() {
+		formatter.ApplyNoColor(true)
+		Ω(formatter.F("{{red}}hi{{/}}")).Should(Equal("hi"))
+		Ω(formatter.Fi(1, "{{red}}hi{{/}}")).Should(Equal("  hi"))
+		Ω(formatter.Fiw(0, 10, "{{red}}hi{{/}}")).Should(Equal("hi"))
+	})
+
+	It("leaves the singleton alone when noColor is false", func() {
+		formatter.ApplyNoColor(false)
+		Ω(formatter.F("{{bold}}hi{{/}}")).Should(Equal("\x1b[1mhi\x1b[0m"))
+	})
+
+	It("does not re-enable color once it has been disabled", func() {
+		formatter.ApplyNoColor(true)
+		formatter.ApplyNoColor(false)
+		Ω(formatter.F("{{bold}}hi{{/}}")).Should(Equal("hi"))
 	})
 })

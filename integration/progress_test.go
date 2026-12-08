@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"syscall"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -83,6 +84,22 @@ var _ = Describe("Emitting progress", func() {
 			session = startGinkgo(fm.PathTo("progress_report", "suite"), "--poll-progress-after=1500ms", "--poll-progress-interval=200ms", "--no-color", "-label-filter=one-second", "--source-root=/tmp", "--source-root="+path, "./progress_report.test")
 			Eventually(session).Should(gbytes.Say(`>\s*time\.Sleep\(1 \* time\.Second\)`))
 			Eventually(session).Should(gexec.Exit(0))
+		})
+
+		It("highlights the user's frames, and not Ginkgo's, wherever Ginkgo's files are", func() {
+			// -trimpath shows Ginkgo's files at github.com/onsi/ginkgo/v2/..., as the module cache and
+			// vendoring show them at other paths than a checkout's
+			session := startGinkgo(fm.PathTo("progress_report"), "--no-color", "-label-filter=table", "-trimpath")
+			// -trimpath shares no build cache with the other specs, so this run compiles the standard
+			// library, Ginkgo and Gomega from scratch: about 36 CPU-seconds, more than 30s on a 2-core runner
+			Eventually(session).WithTimeout(3 * time.Minute).Should(gexec.Exit(0))
+			output := string(session.Out.Contents())
+			Ω(output).Should(ContainSubstring("tracks an entry that takes too long (Spec Runtime:"))
+			Ω(output).Should(MatchRegexp(`>\s*\S*progress_report_test\.init\.func`))
+			Ω(output).ShouldNot(MatchRegexp(`>\s*github\.com/onsi/ginkgo/v2\.`))
+			Ω(output).ShouldNot(MatchRegexp(`>\s*github\.com/onsi/ginkgo/v2/internal`))
+			// the walk from runNode stops at the spec's own frame, not inside the standard library
+			Ω(output).ShouldNot(MatchRegexp(`>\s*time\.Sleep\(0x`))
 		})
 
 		It("emits progress immediately and includes process information when running in parallel", func() {

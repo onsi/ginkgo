@@ -1,0 +1,8 @@
+Name,Text,Start,End,Spec,Focused,Pending,Labels
+Describe,LabelSelector,205,649,false,false,false,container
+It,qualified Label,275,338,true,false,false,"a, b"
+It,aliased decorator package,340,403,true,false,false,c
+It,another package's Label,405,473,true,false,false,
+It,separate decorators,475,556,true,false,false,"d, e"
+DescribeTable,table,558,646,false,false,false,
+Entry,labeled entry,600,642,true,false,false,f

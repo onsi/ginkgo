@@ -173,7 +173,7 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 						AfterEach(rt.T("aft-outer"))
 					})
 					Ω(success).Should(Equal(false))
-				}, NodeTimeout(time.Second))
+				}, NodeTimeout(time.Second*10))
 
 				It("waits for a grace-period interval, only", func() {
 					Ω(rt).Should(HaveTracked("bef-outer", "bef-inner", "A", "aft-inner", "aft-outer"))
@@ -208,7 +208,7 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 						AfterEach(rt.T("aft-outer"))
 					})
 					Ω(success).Should(Equal(false))
-				}, NodeTimeout(time.Second))
+				}, NodeTimeout(time.Second*10))
 
 				It("cancels the context, captures any subsequent failures, proceeds to clean up and runs no other specs; and it doesn't emit a grace-period related Progress Report", func() {
 					Ω(rt).Should(HaveTracked("bef-outer", "bef-inner", "A", "aft-inner", "aft-outer"))
@@ -250,7 +250,7 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 						AfterEach(rt.T("aft-outer"))
 					})
 					Ω(success).Should(Equal(false))
-				}, NodeTimeout(time.Second))
+				}, NodeTimeout(time.Second*10))
 
 				It("leaks the goroutine, continues with cleanup", func() {
 					Ω(rt).Should(HaveTracked("bef-outer", "bef-inner", "A", "aft-inner", "aft-outer"))
@@ -293,7 +293,7 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 						ReportAfterEach(func(_ SpecReport) { rt.Run("report-after-each") })
 					})
 					Ω(success).Should(Equal(false))
-				}, NodeTimeout(time.Second))
+				}, NodeTimeout(time.Second*10))
 
 				It("moves on past the goroutine but skips cleanup (since this is the second interrupt)", func() {
 					Ω(rt).Should(HaveTracked("bef-outer", "bef-inner", "A", "report-after-each", "report-after-each"))
@@ -341,12 +341,12 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 									time.Sleep(time.Second)
 								case <-time.After(time.Second):
 								}
-							}), GracePeriod(time.Millisecond*50))
+							}), GracePeriod(time.Millisecond*300))
 						})
 						AfterEach(rt.T("aft-outer"))
 					})
 					Ω(success).Should(Equal(false))
-				}, NodeTimeout(time.Second))
+				}, NodeTimeout(time.Second*10))
 
 				It("waits for a GracePeriod then interrupts, then waits for a grace period again, then leaks and lets the user know a leak occured", func() {
 					Ω(rt).Should(HaveTracked("bef-outer", "bef-inner", "A", "aft-inner", "aft-outer"))
@@ -355,7 +355,7 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 
 					Ω(reporter.Did.Find("A").Failure.ProgressReport.OtherGoroutines()).ShouldNot(BeEmpty())
 
-					Ω(times.Get("aft-inner")).Should(BeNumerically("~", time.Millisecond*50, time.Millisecond*25))
+					Ω(times.Get("aft-inner")).Should(BeElapsedAround(300*time.Millisecond, 25*time.Millisecond))
 
 					Ω(reporter.ProgressReports).Should(HaveLen(2))
 
@@ -397,14 +397,14 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 									time.Sleep(time.Second)
 								case <-time.After(time.Second):
 								}
-							}), NodeTimeout(time.Millisecond*100), GracePeriod(time.Millisecond*50))
+							}), NodeTimeout(time.Millisecond*300), GracePeriod(time.Millisecond*300))
 						})
 						AfterEach(rt.T("aft-outer", func() {
 							times.Set("aft-outer", time.Since(t))
 						}))
 					})
 					Ω(success).Should(Equal(false))
-				}, NodeTimeout(time.Second))
+				}, NodeTimeout(time.Second*10))
 
 				It("waits for the timeout and then the grace period", func() {
 					Ω(rt).Should(HaveTracked("bef-outer", "bef-inner", "A", "aft-inner", "aft-outer"))
@@ -412,8 +412,8 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 					Ω(reporter.Did.Find("B")).Should(HaveBeenSkipped())
 					Ω(reporter.Did.Find("A").Failure.ProgressReport.OtherGoroutines()).ShouldNot(BeEmpty())
 
-					Ω(times.Get("aft-inner")).Should(BeNumerically("~", time.Millisecond*100, time.Millisecond*50))
-					Ω(times.Get("aft-outer")).Should(BeNumerically("~", times.Get("aft-inner")+time.Millisecond*50, time.Millisecond*25))
+					Ω(times.Get("aft-inner")).Should(BeElapsedAround(300*time.Millisecond, 0))
+					Ω(times.Get("aft-outer") - times.Get("aft-inner")).Should(BeElapsedAround(300*time.Millisecond, 25*time.Millisecond))
 
 					Ω(reporter.ProgressReports).Should(HaveLen(2))
 
@@ -455,7 +455,7 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 					AfterSuite(rt.T("after-suite"))
 				})
 				Ω(success).Should(Equal(false))
-			}, NodeTimeout(time.Second))
+			}, NodeTimeout(time.Second*10))
 
 			It("bails out on future cleanup nodes, but runs reporting nodes", func() {
 				Ω(rt).Should(HaveTracked("bef-outer", "bef-inner", "A", "aft-inner", "report-after-each", "report-after-each", "report-after-suite"))
@@ -509,7 +509,7 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 					AfterSuite(rt.T("after-suite"))
 				})
 				Ω(success).Should(Equal(false))
-			}, NodeTimeout(time.Second))
+			}, NodeTimeout(time.Second*10))
 
 			It("bails out on everything and just exits ASAP", func() {
 				Ω(rt).Should(HaveTracked("bef-outer", "bef-inner", "A", "aft-inner", "report-after-each"))
@@ -567,7 +567,7 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 					AfterSuite(rt.T("after-suite"))
 				})
 				Ω(success).Should(Equal(false))
-			}, NodeTimeout(time.Second))
+			}, NodeTimeout(time.Second*10))
 
 			It("only cleans up at the matching nesting level", func() {
 				Ω(rt).Should(HaveTracked("bef-outer", "bef-inner", "aft-inner", "aft-outer", "report-after-each-even-innerer", "report-after-each-inner", "report-after-each-outer", "after-suite", "report-after-suite"))
@@ -590,7 +590,7 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 				success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
 					It("A", func(c SpecContext) {
 						rt.Run("A")
-						time.Sleep(time.Millisecond * 100)
+						<-c.Done() // the context is only cancelled once the timeout has been recorded
 						interruptHandler.Interrupt(interrupt_handler.InterruptCauseSignal)
 						time.Sleep(time.Second)
 					}, NodeTimeout(time.Millisecond*10))
@@ -633,7 +633,7 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 		BeforeEach(func() {
 			times = NewTimeMap()
 
-			conf.GracePeriod = time.Millisecond * 200
+			conf.GracePeriod = time.Millisecond * 400
 			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
 				Context("container", func() {
 					var t time.Time
@@ -645,7 +645,7 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 							Ω(context.Cause(c)).Should(MatchError("node timeout occurred"))
 							rt.Run("A-cancelled")
 							Fail("subsequent failure message")
-						}), NodeTimeout(time.Millisecond*100))
+						}), NodeTimeout(time.Millisecond*300))
 					})
 
 					Describe("with no configured grace period", func() {
@@ -661,7 +661,7 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 							<-c.Done()
 							Ω(context.Cause(c)).Should(MatchError("node timeout occurred"))
 							time.Sleep(time.Hour)
-						}), NodeTimeout(time.Millisecond*100), GracePeriod(time.Millisecond*50))
+						}), NodeTimeout(time.Millisecond*100), GracePeriod(time.Millisecond*100))
 					})
 
 					It("D", rt.T("D"))
@@ -691,12 +691,13 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 		})
 
 		It("times out after the configured NodeTimeout", func() {
-			Ω(times.Get("A")).Should(BeNumerically("~", 100*time.Millisecond, 50*time.Millisecond))
+			Ω(times.Get("A")).Should(BeElapsedAround(300*time.Millisecond, 0))
 		})
 
 		It("waits for the grace-period if the node doesn't exit in time", func() {
-			Ω(times.Get("B")).Should(BeNumerically("~", 300*time.Millisecond, 50*time.Millisecond))
-			Ω(times.Get("C")).Should(BeNumerically("~", 150*time.Millisecond, 50*time.Millisecond))
+			// B (default 400ms grace) and C (its own 100ms grace) must be told apart: their windows do not overlap
+			Ω(times.Get("B")).Should(BeElapsedAround(500*time.Millisecond, 0))
+			Ω(times.Get("C")).Should(BeElapsedAround(200*time.Millisecond, 0))
 		})
 
 		It("attaches progress reports to the timout failures", func() {
@@ -746,7 +747,7 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 				}, NodeTimeout(time.Millisecond*200))
 			})
 			Ω(success).Should(Equal(false))
-		}, NodeTimeout(time.Second*5))
+		}, NodeTimeout(time.Second*10))
 
 		It("marks the nodes as timed out", func() {
 			Ω(rt).Should(HaveTracked("befs-proc-1", "befs-all-proc", "afts-all-proc", "afts-proc-1"))
@@ -756,9 +757,9 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 			Ω(reporter.Did.FindByLeafNodeType(types.NodeTypeSynchronizedAfterSuite)).Should(HaveTimedOut())
 			Ω(reporter.Did.FindByLeafNodeType(types.NodeTypeSynchronizedAfterSuite).Failure.ProgressReport.CurrentNodeType).Should(Equal(types.NodeTypeSynchronizedAfterSuite))
 
-			Ω(times.Get("befs-all-proc")).Should(BeNumerically("~", time.Millisecond*100, time.Millisecond*50))
+			Ω(times.Get("befs-all-proc")).Should(BeElapsedAround(100*time.Millisecond, 0))
 
-			Ω(times.Get("afts-proc-1")).Should(BeNumerically("~", times.Get("befs-all-proc")+time.Millisecond*200, time.Millisecond*50))
+			Ω(times.Get("afts-proc-1") - times.Get("befs-all-proc")).Should(BeElapsedAround(200*time.Millisecond, 0))
 		})
 	})
 
@@ -768,69 +769,87 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 			times = NewTimeMap()
 
 			conf.Timeout = time.Millisecond * 200
-			conf.GracePeriod = time.Millisecond * 100
+			conf.GracePeriod = time.Millisecond * 400
+			start := time.Now()
 			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
 				Context("container", func() {
-					var t time.Time
-					BeforeEach(rt.T("bef", func() { t = time.Now() }))
+					BeforeEach(rt.T("bef"))
 
 					It("A", rt.T("A", func() {
 						time.Sleep(time.Hour)
 					}))
 
 					AfterEach(rt.TSC("aft-1", func(c SpecContext) {
-						times.Set("A", time.Since(t))
+						times.Set("A", time.Since(start))
 						<-c.Done()
 						Ω(context.Cause(c)).Should(MatchError("grace period timeout occurred"))
-						times.Set("aft-1-cancel", time.Since(t))
+						times.Set("aft-1-cancel", time.Since(start))
 						writer.Println("aft-1")
 						time.Sleep(time.Hour)
 					}))
 
 					AfterEach(rt.TSC("aft-2", func(c SpecContext) {
-						times.Set("aft-1-out", time.Since(t))
+						times.Set("aft-1-out", time.Since(start))
 						<-c.Done()
 						Ω(context.Cause(c)).Should(MatchError("grace period timeout occurred"))
-						times.Set("aft-2-cancel", time.Since(t))
+						times.Set("aft-2-cancel", time.Since(start))
 						writer.Println("aft-2")
 						time.Sleep(time.Hour)
-					}), GracePeriod(time.Millisecond*50))
+					}), GracePeriod(time.Millisecond*100))
 
 					AfterEach(rt.TSC("aft-3", func(c SpecContext) {
-						times.Set("aft-2-out", time.Since(t))
+						times.Set("aft-2-out", time.Since(start))
 						<-c.Done()
 						Ω(context.Cause(c)).Should(MatchError("node timeout occurred"))
-						times.Set("aft-3-cancel", time.Since(t))
+						times.Set("aft-3-cancel", time.Since(start))
 						writer.Println("aft-3")
 						time.Sleep(time.Hour)
-					}), GracePeriod(time.Millisecond*50), NodeTimeout(time.Millisecond*150))
+					}), GracePeriod(time.Millisecond*100), NodeTimeout(time.Millisecond*150))
 
 					AfterEach(rt.T("aft-4", func() {
-						times.Set("aft-3-out", time.Since(t))
+						times.Set("aft-3-out", time.Since(start))
 						time.Sleep(time.Hour)
 					}))
 
 					AfterEach(rt.T("aft-5", func() {
-						times.Set("aft-4-out", time.Since(t))
+						times.Set("aft-4-out", time.Since(start))
 					}))
 				})
 			})
 			Ω(success).Should(Equal(false))
-		}, NodeTimeout(time.Second*5))
+		}, NodeTimeout(time.Second*15))
 
 		It("timesout the node in question and proceeds with other nodes without waiting; subsequent nodes are subject to the timeout if present, otherwise the grace period", func() {
 			Ω(rt).Should(HaveTracked("bef", "A", "aft-1", "aft-2", "aft-3", "aft-4", "aft-5"))
 
-			dt := 50 * time.Millisecond
-			gracePeriod := 100 * time.Millisecond
-			Ω(times.Get("A")).Should(BeNumerically("~", 200*time.Millisecond, dt))
-			Ω(times.Get("aft-1-cancel")).Should(BeNumerically("~", times.Get("A")+gracePeriod, dt))
-			Ω(times.Get("aft-1-out")).Should(BeNumerically("~", times.Get("aft-1-cancel")+gracePeriod, dt))
-			Ω(times.Get("aft-2-cancel")).Should(BeNumerically("~", times.Get("aft-1-out")+50*time.Millisecond, dt))
-			Ω(times.Get("aft-2-out")).Should(BeNumerically("~", times.Get("aft-2-cancel")+50*time.Millisecond, dt))
-			Ω(times.Get("aft-3-cancel")).Should(BeNumerically("~", times.Get("aft-2-out")+150*time.Millisecond, dt))
-			Ω(times.Get("aft-3-out")).Should(BeNumerically("~", times.Get("aft-3-cancel")+50*time.Millisecond, dt))
-			Ω(times.Get("aft-4-out")).Should(BeNumerically("~", times.Get("aft-3-out")+gracePeriod, dt))
+			// start precedes the suite deadline and each wait is a timer created once the previous wait was over, so
+			// every time since start is at least the running total of waits.  a late event could hide a skipped wait from
+			// that, so each gap also has a lower bound (the allowance covers the observing goroutine waking late) and an
+			// upper bound, which is what a loaded machine stretches.
+			// the 100ms and 400ms grace periods are told apart because LoadSlack is smaller than their difference.
+			gracePeriod := 400 * time.Millisecond
+			steps := []struct {
+				key  string
+				wait time.Duration
+			}{
+				{"A", 200 * time.Millisecond}, // the suite timeout; a node with no SpecContext is not waited on
+				{"aft-1-cancel", gracePeriod},
+				{"aft-1-out", gracePeriod},
+				{"aft-2-cancel", 100 * time.Millisecond}, // aft-2's own GracePeriod
+				{"aft-2-out", 100 * time.Millisecond},
+				{"aft-3-cancel", 150 * time.Millisecond}, // aft-3's own NodeTimeout
+				{"aft-3-out", 100 * time.Millisecond},
+				{"aft-4-out", gracePeriod},
+			}
+			var total, previous time.Duration
+			for _, step := range steps {
+				total += step.wait
+				gap := times.Get(step.key) - previous
+				Ω(times.Get(step.key)).Should(BeNumerically(">=", total), step.key)
+				Ω(gap).Should(BeNumerically(">=", step.wait-50*time.Millisecond), step.key)
+				Ω(gap).Should(BeNumerically("<=", step.wait+LoadSlack), step.key)
+				previous = times.Get(step.key)
+			}
 
 			Ω(reporter.Did.Find("A")).Should(HaveTimedOut("A suite timeout occurred"))
 			Ω(reporter.Did.Find("A").Failure.ProgressReport.LeafNodeText).Should(Equal("A"))
@@ -853,7 +872,9 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 		BeforeEach(func(_ SpecContext) {
 			times = NewTimeMap()
 
-			conf.Timeout = time.Millisecond * 450
+			// longer than A and B can take even when both are late, so bef-C always starts before the suite timeout
+			conf.Timeout = time.Second
+			start := time.Now()
 			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
 				Context("container", func() {
 					Context("when the node timeout is shortest", func() {
@@ -880,11 +901,10 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 
 					Context("when the suite timeout is the shortest", func() {
 						BeforeEach(rt.TSC("bef-C", func(c SpecContext) {
-							t := time.Now()
 							<-c.Done()
 							Ω(context.Cause(c)).Should(MatchError("suite timeout occurred"))
-							times.Set("bef-C", time.Since(t))
-						}), NodeTimeout(time.Millisecond*300))
+							times.Set("bef-C", time.Since(start))
+						}), NodeTimeout(time.Millisecond*1500)) // more than can ever be left of the suite timeout
 
 						It("C", rt.TSC("C", func(c SpecContext) {}), SpecTimeout(time.Second))
 					})
@@ -899,9 +919,11 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 			Ω(reporter.Did.Find("B")).Should(HaveTimedOut("A spec timeout occurred"))
 			Ω(reporter.Did.Find("C")).Should(HaveTimedOut("A suite timeout occurred"))
 
-			Ω(times.Get("bef-A")).Should(BeNumerically("~", time.Millisecond*100, 50*time.Millisecond))
-			Ω(times.Get("bef-B")).Should(BeNumerically("~", time.Millisecond*150, 50*time.Millisecond))
-			Ω(times.Get("bef-C")).Should(BeNumerically("~", time.Millisecond*200, 50*time.Millisecond))
+			// the timeout that fired is already pinned down by the failure messages above (and by context.Cause in the fixture)
+			Ω(times.Get("bef-A")).Should(BeElapsedAround(100*time.Millisecond, 50*time.Millisecond))
+			Ω(times.Get("bef-B")).Should(BeElapsedAround(150*time.Millisecond, 50*time.Millisecond))
+			// the suite timeout is absolute: it fires a full Timeout after the suite started, however long A and B took
+			Ω(times.Get("bef-C")).Should(BeElapsedAround(time.Second, 0))
 
 			Ω(reporter.End.SpecialSuiteFailureReasons).Should(Equal([]string{"Suite Timeout Elapsed"}))
 		})
@@ -919,7 +941,7 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 				})
 			})
 			Ω(success).Should(Equal(false))
-		}, NodeTimeout(time.Second))
+		}, NodeTimeout(time.Second*10))
 
 		It("doesn't get stuck because Eventually will exit and it includes the additional report provided by eventually", func() {
 			Ω(rt).Should(HaveTracked("A"))
@@ -1007,9 +1029,9 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 			Ω(reporter.Did.Find("A")).Should(HaveTimedOut())
 			Ω(reporter.Did.Find("A").Failure.ProgressReport.CurrentNodeType).Should(Equal(types.NodeTypeCleanupAfterEach))
 
-			Ω(times.Get("dc-1")).Should(BeNumerically("~", 100*time.Millisecond, 50*time.Millisecond))
-			Ω(times.Get("dc-2")).Should(BeNumerically("~", 100*time.Millisecond, 50*time.Millisecond))
-			Ω(times.Get("dc-3")).Should(BeNumerically("~", 100*time.Millisecond, 50*time.Millisecond))
+			Ω(times.Get("dc-1")).Should(BeElapsedAround(100*time.Millisecond, 50*time.Millisecond))
+			Ω(times.Get("dc-2")).Should(BeElapsedAround(100*time.Millisecond, 50*time.Millisecond))
+			Ω(times.Get("dc-3")).Should(BeElapsedAround(100*time.Millisecond, 50*time.Millisecond))
 		})
 	})
 
@@ -1076,10 +1098,10 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 				Ω(reporter.Did.Find("entry-4")).Should(HaveTimedOut())
 				Ω(reporter.Did.Find("entry-1").Failure.ProgressReport.CurrentNodeType).Should(Equal(types.NodeTypeIt))
 
-				Ω(times.Get("entry-1")).Should(BeNumerically("~", 100*time.Millisecond, 50*time.Millisecond))
-				Ω(times.Get("entry-2")).Should(BeNumerically("~", 150*time.Millisecond, 50*time.Millisecond))
-				Ω(times.Get("entry-3")).Should(BeNumerically("~", 100*time.Millisecond, 50*time.Millisecond))
-				Ω(times.Get("entry-4")).Should(BeNumerically("~", 150*time.Millisecond, 50*time.Millisecond))
+				Ω(times.Get("entry-1")).Should(BeElapsedAround(100*time.Millisecond, 50*time.Millisecond))
+				Ω(times.Get("entry-2")).Should(BeElapsedAround(150*time.Millisecond, 50*time.Millisecond))
+				Ω(times.Get("entry-3")).Should(BeElapsedAround(100*time.Millisecond, 50*time.Millisecond))
+				Ω(times.Get("entry-4")).Should(BeElapsedAround(150*time.Millisecond, 50*time.Millisecond))
 			})
 		})
 

@@ -78,6 +78,8 @@ var _ = Describe("ReportEntries", func() {
 						AddReportEntry(fmt.Sprintf("waiting... %d", i))
 						Ω(len(CurrentSpecReport().ReportEntries)).Should(BeNumerically("<", (i+1)*10))
 					}
+					// the ticker goroutine is not guaranteed to have been scheduled three times in the 100ms above
+					Eventually(func() []types.ReportEntry { return CurrentSpecReport().ReportEntries }).WithTimeout(10 * time.Second).Should(ContainElement(HaveField("Name", "report-2")))
 				})
 
 				ReportAfterEach(func(report SpecReport) {

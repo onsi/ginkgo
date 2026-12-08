@@ -64,6 +64,14 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 				DeferCleanup(client.Close)
 			})
 
+			Describe("SuiteDidBegin", func() {
+				It("is false until any process has reported SuiteWillBegin, then true", func() {
+					Ω(server.SuiteDidBegin()).Should(BeFalse())
+					Ω(client.PostSuiteWillBegin(types.Report{})).Should(Succeed())
+					Ω(server.SuiteDidBegin()).Should(BeTrue())
+				})
+			})
+
 			Describe("Reporting endpoints", func() {
 				var beginReport, thirdBeginReport types.Report
 				var endReport1, endReport2, endReport3 types.Report

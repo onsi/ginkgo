@@ -1,0 +1,11 @@
+Name,Text,Start,End,Spec,Focused,Pending,Labels
+Describe,ShadowedIdentifier,140,873,false,false,false,
+It,before the shadowing declaration,181,230,true,false,false,
+DescribeTable,table,342,471,false,false,false,
+Entry,local variable,386,418,true,false,false,
+Entry,also not pending,422,467,true,false,false,
+Context,scopes end with their block,555,719,false,false,false,
+It,is still a spec,683,715,true,false,false,
+Context,the right-hand side sees the outer name,722,835,false,false,false,
+It,a spec,799,822,true,false,false,
+It,after the block,838,870,true,false,false,

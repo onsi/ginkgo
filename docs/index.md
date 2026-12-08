@@ -1147,6 +1147,53 @@ We're, admittedly, jumping ahead a bit here by introducing a few new concepts th
 
 As with `JustBeforeEach`, `JustAfterEach` can be nested in multiple containers.  Doing so can have powerful results but might lead to confusing test suites -- so use nested `JustAfterEach`es judiciously.
 
+If you only want to collect diagnostics when a spec fails, or need to register them from inside a setup node, reach for [`DeferOnFailure`](#capturing-failure-state-deferonfailure) instead.
+
+#### Capturing Failure State: DeferOnFailure
+
+The `JustAfterEach` pattern works well when the spec and its diagnostics live in the same place.  But it has a few limitations:
+
+- `JustAfterEach` is a node, so it must be declared in a container when the spec tree is constructed.  A helper or library that sets up resources inside a `BeforeEach` (a database client, a browser, a cluster namespace) can't add one.
+- It runs whether or not the spec failed, so it has to check `CurrentSpecReport().Failed()` - and it can't see failures that happen _after_ it runs, such as a failing `AfterEach`.
+- `DeferCleanup` callbacks run last, so diagnostics registered with `DeferCleanup` run after every `AfterEach` and after every cleanup registered later - by which point the evidence may be gone.
+
+`DeferOnFailure` solves for this.  It registers a callback that Ginkgo runs only if the spec fails.  The callback runs as soon as the failing node returns - _before_ any of the spec's teardown nodes:
+
+```go
+Describe("Saving books to a database", func() {
+  BeforeEach(func(ctx SpecContext) {
+    dbClient = db.NewClient(ctx)
+    DeferOnFailure(func(ctx SpecContext) {
+      AddReportEntry("db-dump", dbClient.Dump(ctx), ReportEntryVisibilityFailureOrVerbose)
+    }, NodeTimeout(10*time.Second))
+    DeferCleanup(dbClient.Clear)
+  })
+
+  It("saves the book", func() {
+    err := dbClient.Save(book)
+    Expect(err).NotTo(HaveOccurred())
+  })
+})
+```
+
+If "saves the book" fails, Ginkgo runs the `DeferOnFailure` callback first and only then runs `dbClient.Clear`.  If the spec passes, the callback never runs.
+
+`DeferOnFailure` accepts exactly what `DeferCleanup` accepts: you can pass it any function along with arguments to pass to that function, and if the function's last return value is a non-nil error the callback fails.  As with `DeferCleanup`, a function whose first parameter is a `SpecContext` (or a `context.Context` that you don't provide yourself) is [interruptible](#spec-timeouts-and-interruptible-nodes).
+
+Here are the details:
+
+- **When it runs.** On the spec's first failure: a failed assertion, a panic, a timeout (`SpecTimeout`, `NodeTimeout`, or the suite's `--timeout`), an `AbortSuite`, or the first time you interrupt the suite with `^C`.  It does not run on `Skip`.  If the first failure happens _during_ teardown (an `AfterEach`, `AfterAll`, or `DeferCleanup` that fails), the callbacks run right after that node and before the rest of the teardown.  Failures in reporting nodes (e.g. `ReportAfterEach`) don't trigger it - those run after teardown.  Note that the callbacks run after the failing node has returned, so any Go `defer`s in that node have already run; if the node timed out, they run once it exits or its grace period elapses.
+- **Once per attempt.** The callbacks run at most once per spec, even if several nodes fail.  With `FlakeAttempts` they run once for each failing attempt.
+- **Order.** Callbacks run in the reverse order in which they were registered, just like `DeferCleanup`.
+- **Scope.** `DeferOnFailure` has the same lifetime as `DeferCleanup`.  Called in a `BeforeEach`, `JustBeforeEach`, or `It` it covers the current spec.  Called in a `BeforeAll` (or a `BeforeEach` marked `OncePerOrdered`) it covers every spec in the ordered container.  Called in a `BeforeSuite` it covers every spec in the suite, as well as failures in the suite-level setup and teardown nodes - a convenient way to add suite-wide failure diagnostics in one place.
+- **Timeouts.** By default a callback's `NodeTimeout` is the suite's `--grace-period` (30 seconds unless configured); pass `NodeTimeout` to change that.  As with any interruptible node, once the timeout fires the callback's context is cancelled and Ginkgo waits up to a further `GracePeriod` for it to return.  The spec's own `SpecTimeout` does not apply - a spec that times out still gets its diagnostics - but the suite's `--timeout` does.  A callback that deliberately waits on a human (say, pausing until `^C`) should pass a generous `NodeTimeout` - though for interactive debugging, [`--sleep-on-failure`](#pausing-a-failed-spec-for-debugging-the---sleep-on-failure-flag) already pauses after all `DeferOnFailure` callbacks have run.
+- **When a callback fails.** A failing (or timed out) callback is recorded as an additional failure on the spec.  It never replaces the original failure, and the remaining callbacks and teardown still run.  If a callback calls `AbortSuite` the suite is aborted; the failure that triggered the callback is kept as an additional failure.
+- **What you can do in a callback.** Inside the callback `CurrentSpecReport()` already reflects the failure, and `AddReportEntry`, `GinkgoWriter`, and `By` work just as they do anywhere else - their output lands in the failing spec's report and timeline, where the callbacks appear as `DeferOnFailure` nodes.  You can't call `DeferCleanup` or `DeferOnFailure` from within a callback.
+
+`DeferOnFailure` is also available on `GinkgoT()` so that libraries that accept a `GinkgoT()` can register failure diagnostics on behalf of their users.  Note that decorators such as `NodeTimeout` live in the `github.com/onsi/ginkgo/v2` package, so a library that passes them will need to import it.
+
+> If you are running in parallel, register suite-wide callbacks in a `BeforeSuite` or in the _second_ function passed to `SynchronizedBeforeSuite` - the one that runs on every process.  Calling `DeferOnFailure` in the first function, which only runs on process #1, is an error.
+
 ### Suite Setup and Cleanup: BeforeSuite and AfterSuite
 
 The setup nodes we've explored so far have all applied at the spec level.  They run Before**Each** or After**Each** spec in their associated container node.
@@ -1215,6 +1262,8 @@ var _ = BeforeSuite(func() {
 
 `DeferCleanup` is context-aware and knows that it's being called in a `BeforeSuite`.  The registered cleanup code will only run after all the specs have completed, just like `AfterSuite`.
 
+Similarly, [`DeferOnFailure`](#capturing-failure-state-deferonfailure) called in a `BeforeSuite` registers diagnostics that run whenever any spec in the suite fails.
+
 One quick note before we move on.  We've introduced Gomega's [`Succeed()`](https://onsi.github.io/gomega/#handling-errors) matcher here.  `Succeed()` simply asserts that a passed-in error is `nil`.  The following two assertions are equivalent:
 
 ```go
@@ -1250,7 +1299,7 @@ whether in a setup or subject node, whenever `Fail` is called Ginkgo will mark t
 
 But there's more.  The `Fail` function **panics** when it is called.  This allows Ginkgo to stop the current closure in its tracks - no subsequent assertions or code in the closure will run.  Ginkgo is quite opinionated about this behavior - if an assertion has failed then the current spec is not in an expected state and subsequent assertions will likely fail.  This fast-fail approach is especially useful when running slow complex integration tests.  It cannot be disabled.
 
-When a failure occurs in a `BeforeEach`, `JustBeforeEach`, or `It` closure Ginkgo halts execution of the current spec and cleans up by invoking any registered `AfterEach` or `JustAfterEach` closures (and any registered `DeferCleanup` closures if applicable).  This is important to ensure the spec state is cleaned up.
+When a failure occurs in a `BeforeEach`, `JustBeforeEach`, or `It` closure Ginkgo halts execution of the current spec and cleans up by invoking any registered `AfterEach` or `JustAfterEach` closures (and any registered `DeferCleanup` closures if applicable).  This is important to ensure the spec state is cleaned up.  Before any of that cleanup runs, Ginkgo runs any callbacks registered with [`DeferOnFailure`](#capturing-failure-state-deferonfailure) so you can capture the state of the failed spec.
 
 Ginkgo orchestrates this behavior by rescuing the panic thrown by `Fail` and unwinding the spec.  However, if your spec launches a **goroutine** that calls `Fail` (or, equivalently, invokes a failing Gomega assertion), there's no way for Ginkgo to rescue the panic that `Fail` throws.  This will cause the suite to panic and no subsequent specs will run.  To get around this you must rescue the panic using `defer GinkgoRecover()`.  Here's an example:
 
@@ -2246,6 +2295,12 @@ First, the Ginkgo CLI compiles a single test binary (via `go test -c`).  It then
 
 Each of these processes then enters the Tree Construction Phase and all processes generate an identical spec tree and, therefore, an identical list of specs to run.  The processes then enter the Run Phase and start running their specs.  They coordinate via the Ginkgo CLI (which acts a server) to figure out the next spec to run, and report to the CLI as specs finish running.  The CLI then takes care of generating a single coherent output stream of the running specs.  In essence, this is a simple map-reduce system with the CLI playing the role of a centralized server.
 
+Ginkgo only distributes _specs_.  If your package also contains plain Go `testing` tests, examples, or fuzz seeds alongside your Ginkgo suite, Ginkgo does not want them running `N` times.  When the CLI can identify your suite's entrypoint - the one `Test` function that calls `RunSpecs` - it tells processes `2` through `N` to run only that function (via `--test.run=^TestEntry$`), so plain Go tests, examples, and fuzz seeds run just once, on process `1`.  The CLI works out the entrypoint when it compiles your suite and embeds it in the test binary, so this works for precompiled binaries built with `ginkgo build` too.
+
+When the CLI cannot identify the entrypoint with confidence, it does not filter and these tests run on every process, as they would under any other runner.  That is the case when `RunSpecs` is called from a helper and the package has more than one `Test` function (or has a `TestMain`), when you run a precompiled binary built with plain `go test -c`, or built by `ginkgo build` while `GOFLAGS` sets `-ldflags` or with the `pattern=args` form of `--ldflags`, and when you pass your own `-test.run`, `-test.skip`, `-test.bench`, or `-test.fuzz` after `--`.  You can also turn the filtering off by setting `GINKGO_RUN_GO_TESTS_ON_ALL_PROCS` to any non-empty value in the environment of the `ginkgo` command.
+
+If the CLI filtered processes `2` through `N` and they then run no tests or never report back - because the entrypoint it identified is not the one that is compiled - the suite fails with an error that names the entrypoint and `GINKGO_RUN_GO_TESTS_ON_ALL_PROCS`.
+
 With few exceptions, the different test processes do not communicate with one another and for most spec suites you, the developer, do not need to worry about which spec is running on which process.  This makes it easy to parallelize your suites and get some major performance gains.
 
 There are, however, contexts where you _do_ need to be aware of which process a given spec is running on.  In particular, there are several patterns for building effective parallelizable integration suites that need this information. We will explore such patterns in much more detail in the [Patterns chapter](#patterns-for-parallel-integration-specs) - feel free to jump straight there if you're interested!  For now we'll simply introduce some of the building blocks that Ginkgo provides for implementing these patterns.
@@ -2410,6 +2465,10 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 
 #### The ginkgo CLI vs go test
 One last word before we close out the topic of Spec Parallelization.  Ginkgo's process-based server-client parallelization model should make clear why you need to use the `ginkgo` CLI to run parallel specs instead of `go test`.  While Ginkgo suites are fully compatible with `go test` there _are_ some features, most notably parallelization, that require the use of the` ginkgo` CLI.
+
+Any plain Go tests, examples, or fuzz seeds in your package run once under `go test`.  `ginkgo -p` keeps that true by running them only on process `1` - provided it can [identify your suite's entrypoint](#mental-model-how-ginkgo-runs-parallel-specs).
+
+If Ginkgo reports a successful suite but a parallel process exits unsuccessfully (for example, because a plain Go test or example failed), the CLI prints that process's output to help identify the failure.
 
 We recommend embracing the `ginkgo` CLI as part of your toolchain and workflow.  It's designed to make the process of writing and iterating on complex spec suites as painless as possible.  Consider, for example, the `watch` subcommand:
 
@@ -2646,6 +2705,8 @@ BeforeAll(func() {
 })
 ```
 
+[`DeferOnFailure`](#capturing-failure-state-deferonfailure) is context aware in the same way: called in a `BeforeAll` it covers every spec in the ordered container.
+
 #### Setup around Ordered Containers: the OncePerOrdered Decorator
 
 It's a common pattern to have setup and cleanup code at the outer-most level of a suite that is intended to ensure that every spec runs from a clean slate.  For example, we may be testing our library service and want to ensure that each spec begins with the same library setup.  We might write something like this at the top level of our suite file:
@@ -2763,6 +2824,8 @@ XEntry("this one isn't working yet")
 
 Ginkgo will never run a pending spec.  If all other specs in the suite pass, the suite will be considered successful.  You can, however, run `ginkgo --fail-on-pending` to have Ginkgo fail the suite if it detects any pending specs.  This can be useful on CI if you want to enforce a policy that pending specs should not be committed to source control.
 
+Use [`ginkgo list-pending`](#listing-pending-specs) to locate pending specs in your test files without building the suite.
+
 Note that pending specs are declared at compile time.  You cannot mark a spec as pending dynamically at runtime.  For that, keep reading...
 
 #### Skipping Specs
@@ -2782,6 +2845,46 @@ This will cause the current spec to skip.  Ginkgo will immediately end execution
 You can call `Skip` in any subject or setup nodes.  If called in a `BeforeEach`, `Skip` will skip the current spec.  If called in a `BeforeAll`, `Skip` will skip all specs in the `Ordered` container (however, skipping an individual spec in an `Ordered` container does not skip subsequent specs).  If called in a `BeforeSuite`, `Skip` will skip the entire suite.
 
 You cannot call `Skip` in a container node - `Skip` only applies during the Run Phase, not the Tree Construction Phase.
+
+#### Testing helpers that call Skip or Fail
+Suites often grow helpers that wrap `Skip`, `Fail`, or assertions - and these helpers deserve tests of their own.  Testing them is awkward, however.  `Skip` and `Fail` record their outcome on the current spec and then panic.  Catching the panic (e.g. with Gomega's `Panic()` matcher) is not enough: the outcome has already been recorded, and the spec that is testing the helper is skipped or failed along with it.
+
+`InterceptSpecState` solves this.  It runs a function and returns the outcome that `Skip`, `Fail`, or `AbortSuite` recorded while it ran - without applying that outcome to the current spec:
+
+```go
+import "github.com/onsi/ginkgo/v2/types"
+
+func SkipIfEnvSet(env string) {
+  if os.Getenv(env) != "" {
+    Skip(env + " is set")
+  }
+}
+
+It("skips when the variable is set", func() {
+  GinkgoT().Setenv("FOO", "bar")
+  state, failure := InterceptSpecState(func() { SkipIfEnvSet("FOO") })
+  Expect(state).To(Equal(types.SpecStateSkipped))
+  Expect(failure.Message).To(Equal("FOO is set"))
+})
+
+It("does nothing when the variable is not set", func() {
+  state, failure := InterceptSpecState(func() { SkipIfEnvSet("FOO") })
+  Expect(state).To(Equal(types.SpecStatePassed))
+  Expect(failure).To(BeZero())
+})
+```
+
+`InterceptSpecState` returns a `types.SpecState` and a `types.Failure`.  Both `Skip` and `Fail` are intercepted, as are failed Gomega assertions and calls to `GinkgoT().Fatal()`.  `AbortSuite` is intercepted too: the suite is **not** aborted and it is up to you to decide what to do with the returned `types.SpecStateAborted`.  If nothing was recorded, `InterceptSpecState` returns `types.SpecStatePassed` and a zero `Failure`.  A failure that was recorded _before_ the call is left alone and still fails the spec.  Any panic that is _not_ the result of `Skip`, `Fail`, or `AbortSuite` is not intercepted - it propagates and the spec is reported as panicked as usual.
+
+Because an intercepted outcome could otherwise vanish without a trace, every intercepted outcome other than a pass is recorded on the spec as a [Report Entry](#attaching-data-to-reports) named `InterceptSpecState`.  The entry includes the intercepted state, message, and location.  It is emitted with `ReportEntryVisibilityFailureOrVerbose` - so you will see it in the console output if the spec fails or if you run with `-v` - and it is always included in machine-readable reports.
+
+A few things to keep in mind:
+
+- `InterceptSpecState` is for testing code that calls `Skip` and `Fail`.  Reach for the existing tools first when you want to do something else with failures: use `Eventually(func(g Gomega) {...})` to retry assertions until they pass, use [`FlakeAttempts` or `MustPassRepeatedly`](#repeating-spec-runs-and-managing-flaky-specs) to retry a whole spec, and use Gomega's `InterceptGomegaFailures` to collect assertion failures.  Intercepting Ginkgo's failure state in the middle of a spec makes the spec harder to reason about, so use it sparingly.
+- Ginkgo's failure state is global.  If a goroutine that uses `GinkgoRecover` records a failure while the function passed to `InterceptSpecState` is running, that failure is intercepted too.  For the same reason, do not call `InterceptSpecState` from several goroutines at once - they would steal each other's outcomes.
+- Timeouts and interrupts are **not** intercepted.  If the spec times out, or the suite is interrupted, while the function is running Ginkgo reports it as usual.
+- Failures intercepted by `InterceptSpecState` do not trigger [`DeferOnFailure`](#capturing-failure-state-deferonfailure) callbacks.
+- Like `Skip`, you can call `InterceptSpecState` in any subject or setup node but not in a container node.
 
 #### Focused Specs
 Ginkgo allows you to `Focus` individual specs, or containers of specs.  When Ginkgo detects focused specs in a suite, it skips all other specs and _only_ runs the focused specs.
@@ -3316,7 +3419,7 @@ Describe("interacting with the library", func() {
 
 here the total runtime of `BeforeEach`, `It`, and `AfterEach` must be less than the `SpecTimeout` of 2 seconds.  In addition, the `BeforeEach` callback must exit within 500ms and the `AfterEach` after 1 second.
 
-When a `SpecTimeout` expires, the current node is interrupted (i.e. its context is cancelled) and Ginkgo proceeds to run any associated clean up nodes (i.e. any `AfterEach`, `AfterAll`, and `DeferCleanup` nodes) subject to their own `NodeTimeout`s.  This is because cleanup is considered an essential part of the spec lifecycle and must not be skipped if possible.  Thus, the `SpecTimeout` is not a strict guarantee on the runtime of a spec but rather a threshold at which the spec will be considered failed.
+When a `SpecTimeout` expires, the current node is interrupted (i.e. its context is cancelled) and Ginkgo proceeds to run any associated clean up nodes (i.e. any `AfterEach`, `AfterAll`, and `DeferCleanup` nodes) subject to their own `NodeTimeout`s.  This is because cleanup is considered an essential part of the spec lifecycle and must not be skipped if possible.  Thus, the `SpecTimeout` is not a strict guarantee on the runtime of a spec but rather a threshold at which the spec will be considered failed.  Before any of this cleanup, Ginkgo runs any [`DeferOnFailure`](#capturing-failure-state-deferonfailure) callbacks.  These are not bound by the expired `SpecTimeout` - each gets its own `NodeTimeout` (the suite's `--grace-period`, by default) so that a spec that times out still gets its diagnostics.
 
 Currently, `SpecTimeout` and `NodeTimeout` cannot be applied to container nodes.
 
@@ -3346,9 +3449,9 @@ The `--sleep-on-failure=<DURATION>` flag pauses a spec **after it fails but befo
 ginkgo --sleep-on-failure=30m ./...
 ```
 
-With this flag set, the instant a spec fails Ginkgo emits the failure and then pauses for the configured duration before continuing.  The pause happens at the point of failure - before any teardown (`AfterEach`/`JustAfterEach`/`DeferCleanup`) runs - so the failing spec's resources remain in place for you to inspect.  Ginkgo emits a progress report announcing the pause so you know the suite is waiting and what to do next.  Failures that occur in setup and subject nodes (`It`, `BeforeEach`, `BeforeAll`, ...) trigger the pause; failures inside teardown nodes do not, since the system is already being torn down at that point.
+With this flag set, the instant a spec fails Ginkgo emits the failure, runs any [`DeferOnFailure`](#capturing-failure-state-deferonfailure) callbacks, and then pauses for the configured duration before continuing.  The pause happens at the point of failure - before any teardown (`AfterEach`/`JustAfterEach`/`DeferCleanup`) runs - so the failing spec's resources remain in place for you to inspect.  Ginkgo emits a progress report announcing the pause so you know the suite is waiting and what to do next.  Failures that occur in setup and subject nodes (`It`, `BeforeEach`, `BeforeAll`, ...) trigger the pause - including specs that time out; failures inside teardown nodes do not, since the system is already being torn down at that point.  The pause appears in the spec's timeline as a `DeferOnFailure (Suite)` node.
 
-The pause is interruptible: pressing `^C` (or otherwise interrupting the suite) ends the pause early and proceeds to run the spec's cleanup nodes - it does not skip teardown.  This means you can pause indefinitely (e.g. `--sleep-on-failure=24h`), inspect the system at your leisure, and then press `^C` once to resume and let Ginkgo clean up.
+The pause is interruptible: pressing `^C` (or otherwise interrupting the suite) ends the pause early and proceeds to run the spec's cleanup nodes - it does not skip teardown.  This means you can pause indefinitely (e.g. `--sleep-on-failure=24h`) - the pause is not cut short by the suite's `--timeout` - inspect the system at your leisure, and then press `^C` once to resume and let Ginkgo clean up.  If you interrupt the suite before the pause begins (for example, while a `DeferOnFailure` callback is running) Ginkgo skips the pause and proceeds straight to cleanup.
 
 Specs that pass are never paused, and the flag has no effect when set to `0` (the default).
 
@@ -3709,7 +3812,7 @@ All three mechanisms have the same effects.  If the currently running node is in
 - Emit a [Progress Report](#getting-visibility-into-long-running-specs) for the current spec as possible.
 - Interrupt the current node by cancelling its SpecContext...
 - ...then wait up to the Grace Period for the node to exit.  If it does not, then Ginkgo will leak the node and proceed.
-- Ginkgo will then run any clean-up and reporting nodes (`AfterEach`, `JustAfterEach`, `AfterAll`, `DeferCleanup`, `ReportAfterEach` code, etc.) for the current spec...
+- Ginkgo will then run any [`DeferOnFailure`](#capturing-failure-state-deferonfailure) callbacks, followed by any clean-up and reporting nodes (`AfterEach`, `JustAfterEach`, `AfterAll`, `DeferCleanup`, `ReportAfterEach` code, etc.) for the current spec...
 - ...and skip any subsequent specs.
 - Ginkgo will then run any `AfterSuite` and `ReportAfterSuite` nodes.
 - And finally, it will exit, marking the suite as failed.
@@ -4157,6 +4260,8 @@ and will have the effect of calculating coverage for **all** code in the package
 You can also specify the `--covermode` to be one of `set` ("was this code called at all?"), `count` (how many times was it called?) and `atomic` (same as count, but threadsafe and expensive).  If you run `ginkgo --race --cover` the `--covermode` is automatically set to `atomic`.
 
 When run with `--cover`, Ginkgo will generate a single `coverprofile.out` file that captures the coverage statistics of all the suites that ran.  You can change the name of this file by specifying `-coverprofile=filename`.  If you would like to keep separate coverprofiles for each suite use the `--keep-separate-coverprofiles` option.
+
+If `go tool cover -func` fails, Ginkgo computes the composite coverage from the statement counts in the merged profile, provided the profile can be parsed. The result can differ from Go's function report because the profile also includes statements in package-level function literals. To inspect individual functions with `go tool cover -func`, use a Go module or workspace that can resolve the covered packages.
 
 Note that `-coverprofile` only takes a filename, not a path.  To place the coverprofile in a particular path you should specify `--output-dir` the generated coverprofile will be placed in the requested directory.  If you also specify `--keep-separate-coverprofiles` individual package coverprofiles will be placed in the requested directory and namespaced with a prefix that contains the name of the package in question.
 
@@ -5872,6 +5977,8 @@ GOOS=linux GOARCH=amd64 ginkgo build path/to/package
 
 will build a linux binary.
 
+`ginkgo build` records the name of your suite's `Test` function in the binary so that, when you run it in parallel, [plain Go tests run only on process 1](#mental-model-how-ginkgo-runs-parallel-specs).  A binary built with plain `go test -c` has no such record and runs plain Go tests on every process, as does one built while `GOFLAGS` sets `-ldflags` (the CLI will not override your linker flags).
+
 Finally, the `build` command accepts a subset of the flags of the `run` command.  This is because some flags apply at compile time whereas others apply at run-time only.  This can be a bit confusing with the `go test` toolchain but Ginkgo tries to make things clearer by carefully controlling the availability of flags across the two commands.
 
 ### Watching for Changes
@@ -5948,6 +6055,14 @@ The columns are:
 You can set a different output format with the `-format` flag. Accepted formats are `csv`, `indent`, and `json`. The `indent` format is like `csv`, but uses indentation to show the nesting of containers and specs. Both the `csv` and `json` formats can be read by another program, e.g., an editor plugin that displays a tree view of Ginkgo tests in a file, or presents a menu for the user to quickly navigate to a container or spec.
 
 `ginkgo outline` is intended for integration with third-party libraries and applications - however it has an important limitation.  Since parses the go syntax tree it cannot identify specs that are dynamically generated.  Nor does it capture run-time concerns such as which specs will be skipped by a given set of filters or the order in which specs will run.  If you want a quick overview of such things you can use `ginkgo -v --dry-run` instead.  If you want finer-grained control over the suite preview, you should use [`PreviewSpecs`](#previewing-specs).
+
+### Listing Pending Specs
+
+Run `ginkgo list-pending ./...` to print the file, line, and description of every pending spec in the current directory and its subdirectories, in the form `path/to/file.go:42: Describe text Context text spec text`.  Run `ginkgo list-pending` to scan just the current directory, or pass one or more directories (`ginkgo list-pending ./test/e2e ./pkg/...`).  `-r` is equivalent to a trailing `/...`, and `--skip-package=a,b` skips directories whose path contains any of the comma-separated names.  Like the Go tool, a recursive scan skips `vendor`, `testdata` and directories whose names start with `.` or `_`.
+
+The command does not need a test suite: it reads every `.go` file - test file or not - in the directories you give it that imports Ginkgo, so specs declared in helper functions of ordinary packages that a suite calls from elsewhere are listed too.  It does not compile anything.  Files are subject to the build constraints of the current platform; pass `--tags=e2e,integration` to also read files guarded by those build tags.  If you don't pass `--tags`, `-tags` from your `GOFLAGS` is used.  A file that cannot be parsed is reported on stderr and the scan carries on without it, but the command exits with a non-zero status when it finishes.  This applies to a syntax error anywhere in a file that imports Ginkgo, and to a package clause or import declaration that doesn't parse in any file; a syntax error in the body of a file that doesn't import Ginkgo is ignored.  The command also fails if the directories contain no Go files at all (or `--skip-package` excluded all of them); directories with Go files but no pending specs simply list nothing.
+
+The command recognizes the `P` and `X` prefixes and the `Pending` decorator, including specs inside pending containers.  Because it uses static analysis, it can miss dynamically generated specs and cannot predict calls to `Skip` during a test run.  It also cannot evaluate descriptions that are not string literals: such a spec is still listed, but its description is shown as `undefined`.
 
 ### Other Subcommands
 
