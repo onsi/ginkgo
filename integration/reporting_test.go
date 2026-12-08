@@ -389,6 +389,19 @@ var _ = Describe("Reporting", func() {
 			})
 		})
 
+		Context("when run from inside the suite's own directory with a relative report path", func() {
+			It("keeps the gojson report instead of deleting it", func() {
+				session := startGinkgo(fm.PathTo("reporting"), "--no-color", "--gojson-report=g.json", "-seed=17", ".")
+				Eventually(session).Should(gexec.Exit(1))
+				Ω(session).ShouldNot(gbytes.Say("Could not open"))
+
+				Ω(fm.PathTo("reporting", "g.json")).Should(BeAnExistingFile())
+				events := fm.ContentOf("reporting", "g.json")
+				Ω(events).Should(MatchRegexp(`"Action":"start","Package":"[^"]*/reporting"`))
+				Ω(events).Should(ContainSubstring(`"Action":"fail"`))
+			})
+		})
+
 		Context("with -keep-separate-reports", func() {
 			BeforeEach(func() {
 				session := startGinkgo(fm.PathTo("reporting"), "--no-color", "-r", "--keep-going", "--procs=2", "--json-report=out.json", "--gojson-report=out.go.json", "--junit-report=out.xml", "--teamcity-report=out.tc", "--keep-separate-reports", "-seed=17")

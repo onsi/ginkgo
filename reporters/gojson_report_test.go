@@ -105,4 +105,59 @@ var _ = Describe("GoJSONReport", func() {
 			snaps.MatchSnapshot(GinkgoT(), summaryOutput.String(), "package summary output match")
 		})
 	})
+
+	Describe("MergeAndCleanupGoTestJSONReports", func() {
+		var dir string
+
+		BeforeEach(func() {
+			dir = GinkgoT().TempDir()
+		})
+
+		write := func(name, content string) string {
+			p := filepath.Join(dir, name)
+			Ω(os.WriteFile(p, []byte(content), 0666)).Should(Succeed())
+			return p
+		}
+
+		It("merges the sources into the destination and removes the sources", func() {
+			a := write("a.json", "a\n")
+			b := write("b.json", "b\n")
+			dst := filepath.Join(dir, "out", "merged.json")
+			messages, err := reporters.MergeAndCleanupGoTestJSONReports([]string{a, b}, dst)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(messages).Should(BeEmpty())
+			Ω(os.ReadFile(dst)).Should(Equal([]byte("a\nb\n")))
+			Ω(a).ShouldNot(BeAnExistingFile())
+			Ω(b).ShouldNot(BeAnExistingFile())
+		})
+
+		It("keeps the destination's content when it is also the only source", func() {
+			dst := write("g.json", "events\n")
+			messages, err := reporters.MergeAndCleanupGoTestJSONReports([]string{dst}, dst)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(messages).Should(BeEmpty())
+			Ω(os.ReadFile(dst)).Should(Equal([]byte("events\n")))
+		})
+
+		It("recognizes the destination as a source however the paths are spelled", func() {
+			other := write("other.json", "other\n")
+			dst := write("g.json", "events\n")
+			spelledDifferently := filepath.Join(dir, "sub", "..", "g.json")
+			Ω(os.MkdirAll(filepath.Join(dir, "sub"), 0770)).Should(Succeed())
+			_, err := reporters.MergeAndCleanupGoTestJSONReports([]string{spelledDifferently, other}, dst)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(os.ReadFile(dst)).Should(Equal([]byte("events\nother\n")))
+			Ω(other).ShouldNot(BeAnExistingFile())
+		})
+
+		It("reports sources it cannot read and still writes the rest", func() {
+			a := write("a.json", "a\n")
+			dst := filepath.Join(dir, "merged.json")
+			messages, err := reporters.MergeAndCleanupGoTestJSONReports([]string{filepath.Join(dir, "missing.json"), a}, dst)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(messages).Should(HaveLen(1))
+			Ω(messages[0]).Should(ContainSubstring("Could not open"))
+			Ω(os.ReadFile(dst)).Should(Equal([]byte("a\n")))
+		})
+	})
 })

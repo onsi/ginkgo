@@ -1,9 +1,12 @@
 ## Unreleased
 
 ### Features
+- Ginkgo now honors `go test -failfast`, and `ginkgo` accepts `-test.failfast` as a synonym for `--fail-fast`.  Thanks @knightpp! (#1699)
 - `ginkgo list-pending` prints the file, line and description of the pending specs declared in the packages you give it, without compiling or running anything.  It reads every Go file that imports Ginkgo - including plain, non-test files in packages that are not test suites - honors `-r`, `--skip-package` and `--tags` (or `-tags` in `GOFLAGS`), and reports files it cannot parse without abandoning the rest.  See https://onsi.github.io/ginkgo/#listing-pending-specs  Thanks @Boulea7! (#1537, #1698)
 
 ### Fixes
+- `--gojson-report` no longer deletes its own output when Ginkgo runs from inside the suite's directory (the report path and the suite's report were the same file).
+- Ginkgo now warns when `--output-interceptor-mode` is set in a serial run, where it has no effect: stdout/stderr is only intercepted in parallel runs.  The flag's usage text and the docs now say so too. (#1636, #1387)
 - `ginkgo outline` now recognizes Ginkgo's package by its exact import path.  Files that import both Ginkgo and a package whose path merely starts with Ginkgo's, or Ginkgo both with and without a dot, are no longer left mostly or entirely out of the outline.  Thanks @Boulea7! (#1698)
 - `ginkgo outline` now sees the `Pending` decorator when it is written with a package qualifier (`ginkgo.Pending`) and no longer mistakes other identifiers named `Pending` for it.  Thanks @Boulea7! (#1698)
 - `ginkgo outline` no longer marks every entry of a `DescribeTableSubtree` pending when one of its siblings is a `PEntry`: each entry now gets its own copy of the subtree's specs.  Thanks @Boulea7! (#1698)
@@ -13,9 +16,15 @@
 - Ginkgo now recognizes its own stack frames by package rather than by a `/ginkgo/` directory in the file path.  Failure stack traces keep user code that lives under a directory named `ginkgo`, and Ginkgo's own specs pass from a checkout in a directory with any name.  Conversely, frames from packages under a directory named `ginkgo` (for example a project's own `ginkgo` helper package) now appear in stack traces too.
 - Progress reports for a `DescribeTable` entry no longer highlight every Ginkgo frame, each with its source, when Ginkgo's files come from the module cache, a vendor directory or a `-trimpath` build.  Progress reports, like stack traces, now recognize Ginkgo's frames by package, through the new `types.IsGinkgoFunction`.
 - An invalid `--focus`, `--skip`, `--focus-file` or `--skip-file` regular expression is now reported as a configuration error with a heading and a link to the docs, instead of panicking (`--focus`/`--skip`) or printing a bare error with no newline (`--focus-file`/`--skip-file`).  The error reminds you that Go uses RE2 syntax - no lookaheads, lookbehinds or backreferences.  Thanks @Boulea7! (#1257, #1686)
+- `RunSpecs` and `PreviewSpecs` now stop Ginkgo's interrupt handler when they return, so its goroutines no longer outlive the suite (goleak and gleak stay clean), and a SIGTERM that arrives afterwards - during a later plain `Test*` or `TestMain` teardown - gets Go's default behaviour instead of being silently ignored.  Thanks @Boulea7! (#1364, #1685)
 
 ### Maintenance
 - `types.PruneStack` no longer checks for the `/pkg/testing/` and `/pkg/runtime/` paths of Go's pre-1.4 GOROOT layout.  Current Go never produces them, so stack traces are unchanged.
+- Ginkgo's minimum Go version is now 1.26, the oldest Go release Go itself still supports (`go 1.26.0` in `go.mod`).
+- Updated dependencies, including semver v3.5.0, gomega v1.44.0, golang.org/x/tools v0.53.0, golang.org/x/sys v0.50.0 and golang.org/x/net v0.63.0 (which fixes several reported vulnerabilities, among them CVE-2026-39821), go-snaps, go-logr, pprof, and the GitHub Actions used by CI and releases.
+- semver v3.5.0 now quotes the constraint in `InvalidSemVerConstraint` messages.
+- Removed the Dependabot and CodeQL configuration.
+- `make deps-check`, `make deps-update` and `make deps` (`scripts/deps.sh`) report on and perform the dependency refresh; see CONTRIBUTING.md.
 
 ## 2.35.0
 
@@ -68,7 +77,7 @@
 
 ## 2.32.0
 
-`-fd` generate RSpec-style documentation output.  Thank @woodie !
+`-fd` generate RSpec-style documentation output.  `-fd` is exclusive: it runs the suite serially in declaration order, so it overrides `-p`, `-procs` and `-randomize-all` (Ginkgo prints a notice when it does).  Thank @woodie !
 --sleep-on-failure pauses a failed spec before teardown. Thanks @qinqon !
 
 ## 2.31.0
