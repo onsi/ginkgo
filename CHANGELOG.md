@@ -77,7 +77,7 @@
 
 ## 2.32.0
 
-`-fd` generate RSpec-style documentation output.  Thank @woodie !
+`-fd` generate RSpec-style documentation output.  `-fd` is exclusive: it runs the suite serially in declaration order, so it overrides `-p`, `-procs` and `-randomize-all` (Ginkgo prints a notice when it does).  Thank @woodie !
 --sleep-on-failure pauses a failed spec before teardown. Thanks @qinqon !
 
 ## 2.31.0
