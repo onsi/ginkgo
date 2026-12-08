@@ -7,8 +7,9 @@
 #   all     update, then check, then gates
 #
 # Ginkgo supports the Go releases Go itself supports: the two newest. The go directive is the oldest
-# of them, as 1.N.0. The top of this file is this repository's configuration; everything below the
-# marker line is the shared core, kept identical across ginkgo, gomega and biloba. This copy is canonical.
+# supported Go minor, at the lowest patch release the dependencies need (1.N.x). The top of this file
+# is this repository's configuration; everything below the marker line is the shared core, kept
+# identical across ginkgo, gomega and biloba. This copy is canonical.
 
 set -uo pipefail
 
@@ -16,10 +17,9 @@ set -uo pipefail
 
 # Modules held below their latest release, as "module@version  reason". deps-check reports them as
 # held; deps-update pins them after `go get -u`. Re-check each week: drop a hold once the latest
-# release fits the oldest supported Go again.
+# release needs no Go newer than a patch release of the oldest supported minor.
 HELD=(
   "github.com/maruel/natural@v1.3.0  v1.3.1 needs go 1.27.3 (test-only, via go-snaps)"
-  "github.com/mfridman/tparse@v0.18.0  v0.19.0+ needs go 1.26.7 (test-only)"
 )
 
 # go.mod directories (relative to the root) that deps-update leaves alone, as "dir|reason".
@@ -72,6 +72,12 @@ go_modules() {
 gomod_go() { sed -n 's/^go[[:space:]]\{1,\}\([0-9.]*\).*/\1/p' "$1" | head -1; }
 go_directive() { gomod_go "$ROOT/$1/go.mod"; }
 go_le() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$2" ]; }
+# The Go minor of a version: 1.26.7 and 1.26rc1 are both 1.26.
+go_minor() { echo "$1" | sed -E 's/^([0-9]+\.[0-9]+).*/\1/'; }
+# go_fits version minor: a module needing go <version> builds with some patch release of <minor>.
+go_fits() { go_le "$(go_minor "$1")" "$2"; }
+# in_minor version minor: <version> is a patch release of <minor>, such as 1.26.0 or 1.26.7 for 1.26.
+in_minor() { [[ "$1" =~ ^([0-9]+\.[0-9]+)\.[0-9]+$ ]] && [ "${BASH_REMATCH[1]}" = "$2" ]; }
 
 # HELD entries are "module@version  reason"; sets HELD_VERSION and HELD_REASON, fails if not held.
 held_lookup() {
@@ -249,7 +255,7 @@ check_config() {
 }
 
 # Reports a held module in a module's build list, direct or not, and flags a hold that is no longer needed.
-check_held() { # check_held dir module want
+check_held() { # check_held dir module minor
   local dir=$1 p=$2 want=$3 out cur lat need gomod
   held_lookup "$p" || return 0
   out=$(cd "$ROOT/$dir" && go list -m -u -f '{{.Version}} {{if .Update}}{{.Update.Version}}{{end}}' "$p" 2>/dev/null) || return 0
@@ -258,24 +264,24 @@ check_held() { # check_held dir module want
   if [ -z "$lat" ]; then problem "$p is held at $cur, which is the latest release: can drop the hold"; return 0; fi
   gomod=$(cd "$ROOT/$dir" && go list -m -f '{{.GoMod}}' "$p@$lat" 2>/dev/null)
   need=""; [ -n "$gomod" ] && need=$(gomod_go "$gomod")
-  if [ -z "$need" ] || [ -z "$want" ]; then problem "could not tell whether $p@$lat fits go $want"
-  elif go_le "$need" "$want"; then problem "can drop the hold on $p: $lat needs go $need, which fits go $want"
-  else echo "  held: $p $cur (latest $lat needs go $need, above go $want): $HELD_REASON"; fi
+  if [ -z "$need" ] || [ -z "$want" ]; then problem "could not tell whether $p@$lat fits go $want.x"
+  elif go_fits "$need" "$want"; then problem "can drop the hold on $p: $lat needs go $need, which fits go $want.x"
+  else echo "  held: $p $cur (latest $lat needs go $need, above go $want.x): $HELD_REASON"; fi
 }
 
 cmd_check() {
   local want m e sup rc
   section "Go directive"
   if sup=$(supported_go); then
-    want="$(echo "$sup" | cut -d' ' -f2).0"
-    echo "  supported Go: $sup (newest, oldest); directive should be go $want"
+    want=$(echo "$sup" | cut -d' ' -f2)
+    echo "  supported Go: $sup (newest, oldest); directive should be go $want.x, the lowest patch the dependencies need"
   else
     problem "could not read supported Go releases from go.dev"; want=""
   fi
   for e in ${MODULE_EXCLUDE[@]+"${MODULE_EXCLUDE[@]}"}; do note "${e%%|*} excluded: ${e#*|}"; done
   for m in $(go_modules); do
     local have; have=$(go_directive "$m")
-    if [ -n "$want" ] && [ "$have" != "$want" ]; then problem "$m/go.mod has go $have, want go $want"; else echo "  $m: go $have"; fi
+    if [ -n "$want" ] && ! in_minor "$have" "$want"; then problem "$m/go.mod has go $have, want go $want.x"; else echo "  $m: go $have"; fi
   done
 
   section "Go module dependencies"
@@ -321,13 +327,14 @@ cmd_check() {
   return "$FAILED"
 }
 
-# Lists the modules whose own go directive is above $2, which is what raised $1's directive.
+# Lists the modules whose own go directive needs a newer Go minor than $2, which is what moved $1's
+# directive out of $2.x.
 go_offenders() {
   local path gomod need
   while read -r path gomod; do
     [ -f "$gomod" ] || continue
     need=$(gomod_go "$gomod")
-    [ -n "$need" ] && ! go_le "$need" "$2" && echo "    $path needs go $need"
+    [ -n "$need" ] && ! go_fits "$need" "$2" && echo "    $path needs go $need"
   done < <(cd "$ROOT/$1" && go list -m -f '{{if not .Main}}{{.Path}} {{.GoMod}}{{end}}' all)
 }
 
@@ -336,14 +343,18 @@ restore_module() { # restore_module dir savedir
   if [ -f "$2/go.sum" ]; then cp "$2/go.sum" "$ROOT/$1/"; else rm -f "${ROOT:?}/$1/go.sum"; fi
 }
 
-update_module() { # update_module dir want
+# Starts from go <minor>.0 and lets the update raise the directive to the lowest patch release of
+# <minor> the dependencies need. A dependency that needs a newer minor restores go.mod and go.sum.
+# The update does not leave behind a toolchain line that go.mod did not have.
+update_module() { # update_module dir minor
   local dir=$1 want=$2 p keep have
-  section "Updating Go module: $dir (go $want)"
+  section "Updating Go module: $dir (go $want.x)"
   keep=$(mktemp -d) || { problem "mktemp failed"; return 1; }
   cp "$ROOT/$dir/go.mod" "$keep/"; [ -f "$ROOT/$dir/go.sum" ] && cp "$ROOT/$dir/go.sum" "$keep/"
   (
     cd "$ROOT/$dir" || exit 1
-    go mod edit -go="$want" || exit 1
+    tc=""; grep -q '^toolchain[[:space:]]' go.mod || tc="-toolchain=none"
+    go mod edit -go="$want.0" || exit 1
     grep -q '^require' go.mod || exit 0
     go get -u ./... && go get -u -t ./... || exit 1
     for p in $(held_modules); do
@@ -352,11 +363,14 @@ update_module() { # update_module dir want
       echo "  holding $p at $HELD_VERSION: $HELD_REASON"
       go get "$p@$HELD_VERSION" || exit 1
     done
-    go mod edit -go="$want" && go mod tidy
+    go mod edit -go="$want.0" $tc && go mod tidy || exit 1
+    [ -z "$tc" ] || go mod edit $tc
   ) || { restore_module "$dir" "$keep"; rm -rf "${keep:?}"; problem "updating $dir failed; its go.mod and go.sum are restored"; return 1; }
   have=$(go_directive "$dir")
-  if [ "$have" != "$want" ]; then
-    problem "$dir/go.mod would need go $have, not go $want; its original go.mod and go.sum are restored. Modules that require more than go $want:"
+  if in_minor "$have" "$want"; then
+    echo "  go $have"
+  else
+    problem "$dir/go.mod would need go $have, not go $want.x; its original go.mod and go.sum are restored. Modules that require a Go newer than $want.x:"
     go_offenders "$dir" "$want"
     echo "  Hold the offender below its latest release in HELD."
     restore_module "$dir" "$keep"
@@ -367,7 +381,7 @@ update_module() { # update_module dir want
 cmd_update() {
   local want m e sup
   sup=$(supported_go) || { echo "could not read supported Go releases from go.dev" >&2; return 1; }
-  want="$(echo "$sup" | cut -d' ' -f2).0"
+  want=$(echo "$sup" | cut -d' ' -f2)
   for e in ${MODULE_EXCLUDE[@]+"${MODULE_EXCLUDE[@]}"}; do note "${e%%|*} excluded: ${e#*|}"; done
   for m in $(go_modules); do update_module "$m" "$want"; done
 
