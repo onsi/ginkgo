@@ -96,6 +96,14 @@ var _ = Describe("InterruptHandler", func() {
 		})
 	})
 
+	Describe("Stop", func() {
+		It("can be called more than once", func() {
+			interruptHandler = interrupt_handler.NewInterruptHandler(nil, syscall.SIGUSR2)
+			Ω(interruptHandler.Stop).ShouldNot(Panic())
+			Ω(interruptHandler.Stop).ShouldNot(Panic())
+		})
+	})
+
 	Describe("Interrupting when another Ginkgo process has aborted", func() {
 		var client parallel_support.Client
 		BeforeEach(func() {

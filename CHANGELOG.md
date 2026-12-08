@@ -15,8 +15,7 @@
 - `ginkgo --cover` no longer fails to report composite coverage when `go tool cover -func` can't process the merged profile - for example when suites from several Go modules run without a workspace.  Ginkgo now falls back to computing coverage from the statement counts in the profile, which can differ slightly from Go's number because it also counts statements in package-level function literals.  Thanks @Boulea7! (#1323, #1697)
 - Ginkgo now recognizes its own stack frames by package rather than by a `/ginkgo/` directory in the file path.  Failure stack traces keep user code that lives under a directory named `ginkgo`, and Ginkgo's own specs pass from a checkout in a directory with any name.  Conversely, frames from packages under a directory named `ginkgo` (for example a project's own `ginkgo` helper package) now appear in stack traces too.
 - Progress reports for a `DescribeTable` entry no longer highlight every Ginkgo frame, each with its source, when Ginkgo's files come from the module cache, a vendor directory or a `-trimpath` build.  Progress reports, like stack traces, now recognize Ginkgo's frames by package, through the new `types.IsGinkgoFunction`.
-
-- Stop interrupt handler goroutines after `RunSpecs` and `PreviewSpecs` return [d55a87d]
+- `RunSpecs` and `PreviewSpecs` now stop Ginkgo's interrupt handler when they return, so its goroutines no longer outlive the suite (goleak and gleak stay clean), and a SIGTERM that arrives afterwards - during a later plain `Test*` or `TestMain` teardown - gets Go's default behaviour instead of being silently ignored.  Thanks @Boulea7! (#1364, #1685)
 
 ### Maintenance
 - `types.PruneStack` no longer checks for the `/pkg/testing/` and `/pkg/runtime/` paths of Go's pre-1.4 GOROOT layout.  Current Go never produces them, so stack traces are unchanged.
