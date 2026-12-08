@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Dependency maintenance. Run through the Makefile: `make deps-check`, `make deps-update`, `make deps`.
+# Dependency maintenance. Run through the Makefile: `make deps-check`, `make deps-update`, `make deps`, `make deps-audit`.
 #
 #   check   read-only report; exits non-zero if anything needs attention
 #   update  set the go directive, update Go modules, extras and GitHub Actions; never commits, tests or pushes
 #   gates   gofmt on changed files, go mod tidy is a no-op, then the gates configured below
 #   all     update, then check, then gates
+#   audit [BASE]  lists what differs from BASE (default origin/master), committed or not, and exits
+#                 non-zero if any of it is more than dependency versions; run it after committing
 #
 # Ginkgo supports the Go releases Go itself supports: the two newest. The go directive is the oldest
 # supported Go minor, at the lowest patch release the dependencies need (1.N.x). The top of this file
@@ -33,6 +35,14 @@ ACTION_EXCLUDE=()
 
 # Extra checks and updates, each backed by extra_check_<name> and extra_update_<name>.
 EXTRAS=()
+
+# Paths deps-audit always allows, as "pattern|reason": files an extra's update rewrites beyond go.mod,
+# go.sum, GitHub Actions refs and CHANGELOG.md additions.
+AUDIT_ALLOW=()
+
+# package.json files an extra's update rewrites, as "path|reason"; deps-audit allows a change to them
+# only if it is nothing but dependency versions.
+AUDIT_PACKAGE_JSON=()
 
 repo_gates() {
   section "go vet"; go vet ./... || return 1
@@ -428,10 +438,114 @@ cmd_all() {
   return "$rc"
 }
 
+# A push without the owner is safe only when nothing but dependency versions changed.
+
+# One file's changed lines against $1, without the diff headers; $3 is 1 for an untracked file.
+audit_lines() { # audit_lines base file untracked
+  if [ "$3" = 1 ]; then git diff --no-index --no-renames -U0 -- /dev/null "$2"
+  else git diff --no-renames -U0 "$1" -- "$2"; fi | awk '/^@@/{h=1;next} h && !/^\\/'
+}
+
+# Sets AUDIT_REASON to the reason of the first AUDIT_ALLOW glob that matches $1.
+audit_allowed() {
+  local e
+  for e in ${AUDIT_ALLOW[@]+"${AUDIT_ALLOW[@]}"}; do
+    # shellcheck disable=SC2053
+    [[ $1 == ${e%%|*} ]] && { AUDIT_REASON=${e#*|}; return 0; }
+  done
+  return 1
+}
+
+# A workflow may change only the ref of a `uses: owner/repo[/path]@ref` line: every removed line pairs
+# with the added line that follows it in order, for the same action and indentation, with a new ref.
+audit_workflow() { # audit_workflow base file untracked
+  local re='^([[:space:]]*(-[[:space:]]+)?)uses:[[:space:]]*([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([^[:space:]#]+)[[:space:]]*(#.*)?$'
+  local line old=() new=() i pre act ref
+  while IFS= read -r line; do
+    case ${line:0:1} in
+      -) old+=("${line:1}") ;;
+      +) new+=("${line:1}") ;;
+    esac
+  done < <(audit_lines "$@")
+  if [ ${#old[@]} -eq 0 ] && [ ${#new[@]} -eq 0 ]; then AUDIT_REASON="changed, but no line changed"; return 1; fi
+  if [ ${#old[@]} -ne ${#new[@]} ]; then AUDIT_REASON="${#old[@]} lines removed and ${#new[@]} added, so they do not pair up"; return 1; fi
+  for ((i = 0; i < ${#old[@]}; i++)); do
+    [[ ${old[i]} =~ $re ]] || { AUDIT_REASON="changes a line that is not a uses: line: ${old[i]# }"; return 1; }
+    pre=${BASH_REMATCH[1]} act=${BASH_REMATCH[3]} ref=${BASH_REMATCH[4]}
+    [[ ${new[i]} =~ $re ]] || { AUDIT_REASON="changes a line that is not a uses: line: ${new[i]# }"; return 1; }
+    [ "$pre" = "${BASH_REMATCH[1]}" ] && [ "$act" = "${BASH_REMATCH[3]}" ] || { AUDIT_REASON="changes more than the ref of $act"; return 1; }
+    [ "$ref" != "${BASH_REMATCH[4]}" ] || { AUDIT_REASON="$act: the ref is unchanged"; return 1; }
+  done
+  AUDIT_REASON="only the ref of ${#old[@]} pinned action(s) changed"
+}
+
+# A listed package.json may change only the version of a dependency: every removed line pairs with the
+# added line that follows it in order, a `"name": "version"` line with the same name and indentation and
+# a different version. Its own "version" field and anything that is not a version number do not count.
+audit_package_json() { # audit_package_json base file untracked
+  local re='^([[:space:]]*)"([^"]+)":[[:space:]]*"([~^]?[0-9][0-9A-Za-z.+-]*)",?[[:space:]]*$'
+  local line old=() new=() i ind name ver
+  while IFS= read -r line; do
+    case ${line:0:1} in
+      -) old+=("${line:1}") ;;
+      +) new+=("${line:1}") ;;
+    esac
+  done < <(audit_lines "$@")
+  if [ ${#old[@]} -eq 0 ] && [ ${#new[@]} -eq 0 ]; then AUDIT_REASON="changed, but no line changed"; return 1; fi
+  if [ ${#old[@]} -ne ${#new[@]} ]; then AUDIT_REASON="${#old[@]} lines removed and ${#new[@]} added, so they do not pair up"; return 1; fi
+  for ((i = 0; i < ${#old[@]}; i++)); do
+    [[ ${old[i]} =~ $re ]] && [ "${BASH_REMATCH[2]}" != version ] || { AUDIT_REASON="changes a line that is not a dependency version: ${old[i]# }"; return 1; }
+    ind=${BASH_REMATCH[1]} name=${BASH_REMATCH[2]} ver=${BASH_REMATCH[3]}
+    [[ ${new[i]} =~ $re ]] || { AUDIT_REASON="changes a line that is not a dependency version: ${new[i]# }"; return 1; }
+    [ "$ind" = "${BASH_REMATCH[1]}" ] && [ "$name" = "${BASH_REMATCH[2]}" ] || { AUDIT_REASON="changes more than the version of $name"; return 1; }
+    [ "$ver" != "${BASH_REMATCH[3]}" ] || { AUDIT_REASON="$name: the version is unchanged"; return 1; }
+  done
+  AUDIT_REASON="only the version of ${#old[@]} dependency(ies) changed"
+}
+
+audit_changelog() { # audit_changelog base file untracked
+  local removed
+  removed=$(audit_lines "$@" | grep -c '^-')
+  if [ "$removed" -gt 0 ]; then AUDIT_REASON="removes $removed line(s)"; return 1; fi
+  AUDIT_REASON="only adds lines"
+}
+
+# Sets AUDIT_REASON; succeeds if the change to the file is nothing but dependency versions.
+audit_file() { # audit_file base file untracked
+  case $2 in
+    go.mod|go.sum|*/go.mod|*/go.sum) AUDIT_REASON="module file"; return 0 ;;
+    .github/workflows/*.yml|.github/workflows/*.yaml) audit_workflow "$@"; return ;;
+    CHANGELOG.md) audit_changelog "$@"; return ;;
+  esac
+  if listed "$2" ${AUDIT_PACKAGE_JSON[@]+"${AUDIT_PACKAGE_JSON[@]}"}; then audit_package_json "$@"; return; fi
+  audit_allowed "$2" && return 0
+  AUDIT_REASON="not a dependency file"
+  return 1
+}
+
+cmd_audit() {
+  local base=${1:-origin/master} untracked files f u bad=0
+  section "Audit: changes from $base, committed or not"
+  git rev-parse --verify --quiet "$base^{commit}" >/dev/null || { problem "$base is not a commit"; return 1; }
+  untracked=$(git ls-files --others --exclude-standard)
+  files=$({ git diff --no-renames --name-only "$base"; echo "$untracked"; } | sed '/^$/d' | sort -u)
+  if [ -z "$files" ]; then echo "  no changes"; echo; echo "deps-audit: nothing to push"; return 0; fi
+  while IFS= read -r f; do
+    u=0; echo "$untracked" | grep -qxF -- "$f" && u=1
+    if audit_file "$base" "$f" "$u"; then printf '  ok           %s: %s\n' "$f" "$AUDIT_REASON"
+    else printf '  NOT ALLOWED  %s: %s\n' "$f" "$AUDIT_REASON"; bad=$((bad + 1)); FAILED=1; fi
+  done <<<"$files"
+  echo
+  if [ "$FAILED" = 0 ]; then echo "deps-audit: only dependency versions changed; safe to push"
+  else echo "deps-audit: $bad file(s) NOT ALLOWED; do not push without the owner"; fi
+  return "$FAILED"
+}
+
 case "${1:-}" in
   check) cmd_check ;;
   update) cmd_update ;;
   gates) cmd_gates ;;
   all) cmd_all ;;
-  *) echo "usage: $0 check|update|gates|all" >&2; exit 2 ;;
+  audit) cmd_audit "${2:-origin/master}" ;;
+  *) echo "usage: $0 check|update|gates|all|audit [BASE]" >&2; exit 2 ;;
 esac

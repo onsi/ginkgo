@@ -22,3 +22,8 @@ deps-update:
 .PHONY: deps
 deps:
 	scripts/deps.sh all
+
+# Exits non-zero unless everything that differs from BASE (default origin/master), committed or not, is nothing but dependency versions. Run it after committing the refresh.
+.PHONY: deps-audit
+deps-audit:
+	scripts/deps.sh audit $(BASE)
