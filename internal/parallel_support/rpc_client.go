@@ -52,8 +52,8 @@ func (client *rpcClient) poll(method string, data any) error {
 	}
 }
 
-func (client *rpcClient) PostSuiteWillBegin(report types.Report) error {
-	return client.client.Call("Server.SpecSuiteWillBegin", report, voidReceiver)
+func (client *rpcClient) PostSuiteWillBegin(report types.Report, specIdentities []string) error {
+	return client.client.Call("Server.SpecSuiteWillBegin", SuiteWillBeginMessage{Report: report, SpecIdentities: specIdentities}, voidReceiver)
 }
 
 // Go writes the request to the socket before returning and the reply is discarded, so the spec never waits on the server
@@ -125,6 +125,9 @@ func (client *rpcClient) BlockUntilAggregatedNonprimaryProcsReport() (types.Repo
 func (client *rpcClient) FetchNextCounter() (int, error) {
 	var counter int
 	err := client.client.Call("Server.Counter", voidSender, &counter)
+	if err != nil && err.Error() == ErrorTreeMismatch.Error() {
+		err = ErrorTreeMismatch
+	}
 	return counter, err
 }
 

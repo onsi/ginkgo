@@ -5,6 +5,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	"github.com/onsi/ginkgo/v2/internal/parallel_support"
+	. "github.com/onsi/ginkgo/v2/internal/test_helpers"
 	"github.com/onsi/ginkgo/v2/types"
 	. "github.com/onsi/gomega"
 )
@@ -94,5 +95,38 @@ var _ = Describe("Telling the parallel server what is about to run", func() {
 
 		expectEveryWillRunToBeFollowedByOneDidRun()
 		Ω(recorder.texts).Should(Equal([]string{"[BeforeSuite]", "[It] passes", "[AfterSuite]"}))
+	})
+})
+
+var _ = Describe("Checking that parallel procs built the same spec tree", func() {
+	BeforeEach(func() {
+		SetUpForParallelWithAllProcs(2)
+	})
+
+	It("runs the specs when every proc built the same tree", func() {
+		success := RunFixtureInParallel("same tree", func(proc int) {
+			It("A", rt.T("A"))
+			It("B", rt.T("B"))
+			It("C", rt.T("C"))
+		})
+		Ω(success).Should(BeTrue())
+		Ω(rt).Should(HaveRun("A"))
+		Ω(rt).Should(HaveRun("B"))
+		Ω(rt).Should(HaveRun("C"))
+		Ω(server.TreeMismatch()).Should(BeEmpty())
+	})
+
+	It("fails every proc without running any spec when the trees differ", func() {
+		success := RunFixtureInParallel("different trees", func(proc int) {
+			It("A", rt.T("A"))
+			It(fmt.Sprintf("B for proc %d", proc), rt.T("B"))
+			It("C", rt.T("C"))
+		})
+		Ω(success).Should(BeFalse())
+		Ω(rt).Should(HaveTracked())
+		Ω(reporter.End.SpecialSuiteFailureReasons).Should(ContainElement("Parallel processes built different spec trees"))
+		Ω(server.TreeMismatch()).Should(ContainSubstring("The first difference is at spec 2 of 3:"))
+		Ω(server.TreeMismatch()).Should(ContainSubstring("proc 1:  B for proc 1  ("))
+		Ω(server.TreeMismatch()).Should(ContainSubstring("proc 2:  B for proc 2  ("))
 	})
 })

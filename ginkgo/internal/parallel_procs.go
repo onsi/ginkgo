@@ -91,6 +91,12 @@ func describeRunning(m parallel_support.MissingProc) string {
 	}
 }
 
+// reportTreeMismatch prints, once, why the processes could not share their specs
+func reportTreeMismatch(w io.Writer, f formatter.Formatter, diagnostic string) {
+	headline, rest, _ := strings.Cut(diagnostic, "\n")
+	fmt.Fprint(w, "\n", f.F("{{bold}}{{red}}%s{{/}}\n", headline), rest, "\n")
+}
+
 // reportProcOutput prints the output of processes that never reached RunSpecs, which is how a suite skipped before RunSpecs looks
 func reportProcOutput(w io.Writer, procs []*parallelProc) {
 	for _, proc := range procs {

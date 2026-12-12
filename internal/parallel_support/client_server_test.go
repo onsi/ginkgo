@@ -85,7 +85,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 			Describe("SuiteDidBegin", func() {
 				It("is false until any process has reported SuiteWillBegin, then true", func() {
 					Ω(server.SuiteDidBegin()).Should(BeFalse())
-					Ω(client.PostSuiteWillBegin(endReportForProc(1))).Should(Succeed())
+					Ω(client.PostSuiteWillBegin(endReportForProc(1), nil)).Should(Succeed())
 					Ω(server.SuiteDidBegin()).Should(BeTrue())
 				})
 			})
@@ -111,9 +111,9 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 				Context("when a process began but never ended", func() {
 					BeforeEach(func() {
-						Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my suite"}, 1))).Should(Succeed())
-						Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my suite"}, 2))).Should(Succeed())
-						Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my suite"}, 3))).Should(Succeed())
+						Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my suite"}, 1), nil)).Should(Succeed())
+						Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my suite"}, 2), nil)).Should(Succeed())
+						Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my suite"}, 3), nil)).Should(Succeed())
 						Ω(client.PostDidRun(specReportA)).Should(Succeed())
 						Ω(client.PostSuiteDidEnd(reportForProc(types.Report{SuiteSucceeded: true, SpecReports: types.SpecReports{specReportA}}, 1))).Should(Succeed())
 						Ω(client.PostSuiteDidEnd(reportForProc(types.Report{SuiteSucceeded: true, SpecReports: types.SpecReports{specReportB}}, 2))).Should(Succeed())
@@ -131,6 +131,22 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 						Ω(server.GetSuiteDone()).Should(BeClosed())
 					})
 
+					It("counts the specs the missing process finished, without keeping their output", func() {
+						passed := types.SpecReport{ParallelProcess: 3, LeafNodeType: types.NodeTypeIt, LeafNodeText: "passed", State: types.SpecStatePassed, CapturedStdOutErr: "bulky"}
+						failed := types.SpecReport{ParallelProcess: 3, LeafNodeType: types.NodeTypeIt, LeafNodeText: "failed", State: types.SpecStateFailed, Failure: types.Failure{Message: "boom"}, CapturedStdOutErr: "bulky"}
+						Ω(client.PostDidRun(passed)).Should(Succeed())
+						Ω(client.PostDidRun(failed)).Should(Succeed())
+
+						server.FinishWithMissingProcs()
+						reports := types.SpecReports(reporter.End.SpecReports)
+						Ω(reports.WithLeafNodeType(types.NodeTypeIt).CountWithState(types.SpecStatePassed)).Should(Equal(1))
+						Ω(reports.WithState(types.SpecStateFailed)).Should(HaveLen(1))
+						Ω(reports.WithState(types.SpecStateFailed)[0].Failure.Message).Should(Equal("boom"))
+						for _, report := range reports {
+							Ω(report.CapturedStdOutErr).Should(BeEmpty())
+						}
+					})
+
 					It("does nothing the second time", func() {
 						Ω(server.FinishWithMissingProcs()).ShouldNot(BeEmpty())
 						Ω(server.FinishWithMissingProcs()).Should(BeEmpty())
@@ -140,7 +156,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 				Context("when processes died before beginning, with other processes' reports on hold", func() {
 					BeforeEach(func() {
-						Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my suite"}, 1))).Should(Succeed())
+						Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my suite"}, 1), nil)).Should(Succeed())
 						Ω(client.PostDidRun(specReportA)).Should(Succeed())
 						Ω(client.PostDidRun(specReportB)).Should(Succeed())
 						Ω(reporter.Did).Should(BeEmpty())
@@ -169,7 +185,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 				Context("when every process ended", func() {
 					It("does nothing", func() {
 						for proc := 1; proc <= 3; proc++ {
-							Ω(client.PostSuiteWillBegin(endReportForProc(proc))).Should(Succeed())
+							Ω(client.PostSuiteWillBegin(endReportForProc(proc), nil)).Should(Succeed())
 							Ω(client.PostSuiteDidEnd(endReportForProc(proc))).Should(Succeed())
 						}
 						Ω(server.FinishWithMissingProcs()).Should(BeEmpty())
@@ -197,8 +213,8 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 				})
 
 				It("reports what each missing process was running when the suite is finished", func() {
-					Ω(client.PostSuiteWillBegin(endReportForProc(1))).Should(Succeed())
-					Ω(client.PostSuiteWillBegin(endReportForProc(2))).Should(Succeed())
+					Ω(client.PostSuiteWillBegin(endReportForProc(1), nil)).Should(Succeed())
+					Ω(client.PostSuiteWillBegin(endReportForProc(2), nil)).Should(Succeed())
 					Ω(client.PostDidRun(parallel_support.DidRunReport(2))).Should(Succeed())
 					msg.Seq = 2
 					client.PostSpecWillRun(msg)
@@ -225,7 +241,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 						dying := parallel_support.NewClient(soloServer.Address())
 						Ω(dying.Connect()).Should(BeTrue())
-						Ω(dying.PostSuiteWillBegin(endReportForProc(2))).Should(Succeed())
+						Ω(dying.PostSuiteWillBegin(endReportForProc(2), nil)).Should(Succeed())
 						dying.PostSpecWillRun(msg)
 						Ω(dying.Close()).Should(Succeed())
 						soloServer.ProcExited(2)
@@ -260,9 +276,9 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 				Context("before all procs have reported SuiteWillBegin", func() {
 					BeforeEach(func() {
-						Ω(client.PostSuiteWillBegin(reportForProc(beginReport, 1))).Should(Succeed())
+						Ω(client.PostSuiteWillBegin(reportForProc(beginReport, 1), nil)).Should(Succeed())
 						Ω(client.PostDidRun(specReportA)).Should(Succeed())
-						Ω(client.PostSuiteWillBegin(reportForProc(beginReport, 2))).Should(Succeed())
+						Ω(client.PostSuiteWillBegin(reportForProc(beginReport, 2), nil)).Should(Succeed())
 						Ω(client.PostDidRun(specReportB)).Should(Succeed())
 					})
 
@@ -274,7 +290,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 					Context("when the final proc reports SuiteWillBegin", func() {
 						BeforeEach(func() {
-							Ω(client.PostSuiteWillBegin(reportForProc(thirdBeginReport, 3))).Should(Succeed())
+							Ω(client.PostSuiteWillBegin(reportForProc(thirdBeginReport, 3), nil)).Should(Succeed())
 						})
 
 						It("forwards to SuiteWillBegin and catches up on any received summaries", func() {
@@ -332,9 +348,9 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 			Describe("supporting ReportEntries (which RPC struggled with when I first implemented it)", func() {
 				BeforeEach(func() {
-					Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my sweet suite"}, 1))).Should(Succeed())
-					Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my sweet suite"}, 2))).Should(Succeed())
-					Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my sweet suite"}, 3))).Should(Succeed())
+					Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my sweet suite"}, 1), nil)).Should(Succeed())
+					Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my sweet suite"}, 2), nil)).Should(Succeed())
+					Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my sweet suite"}, 3), nil)).Should(Succeed())
 				})
 				It("can pass in ReportEntries that include custom types", func() {
 					cl := types.NewCodeLocation(0)
@@ -630,11 +646,113 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 				})
 
 				Describe("Fetching counters", func() {
-					It("returns ascending counters", func() {
-						Ω(client.FetchNextCounter()).Should(Equal(0))
-						Ω(client.FetchNextCounter()).Should(Equal(1))
-						Ω(client.FetchNextCounter()).Should(Equal(2))
-						Ω(client.FetchNextCounter()).Should(Equal(3))
+					var tree []string
+
+					begin := func(proc int, identities []string) {
+						GinkgoHelper()
+						Ω(client.PostSuiteWillBegin(endReportForProc(proc), identities)).Should(Succeed())
+					}
+
+					fetchNextCounterInBackground := func() chan error {
+						errs := make(chan error, 1)
+						go func() {
+							defer GinkgoRecover()
+							_, err := client.FetchNextCounter()
+							errs <- err
+						}()
+						return errs
+					}
+
+					BeforeEach(func() {
+						tree = []string{"A  (a_test.go:1)", "B  (a_test.go:2)"}
+					})
+
+					Context("when every process has built the same tree", func() {
+						BeforeEach(func() {
+							for proc := 1; proc <= 3; proc++ {
+								begin(proc, tree)
+							}
+						})
+
+						It("returns ascending counters", func() {
+							Ω(client.FetchNextCounter()).Should(Equal(0))
+							Ω(client.FetchNextCounter()).Should(Equal(1))
+							Ω(client.FetchNextCounter()).Should(Equal(2))
+							Ω(client.FetchNextCounter()).Should(Equal(3))
+							Ω(server.TreeMismatch()).Should(BeEmpty())
+						})
+					})
+
+					Context("before every process has begun", func() {
+						It("blocks until every process has begun", func() {
+							begin(1, tree)
+							errs := fetchNextCounterInBackground()
+							Consistently(errs).ShouldNot(Receive())
+							begin(2, tree)
+							Consistently(errs).ShouldNot(Receive())
+							begin(3, tree)
+							Eventually(errs).Should(Receive(BeNil()))
+						})
+
+						It("blocks until every process has either begun or exited", func() {
+							begin(1, tree)
+							begin(2, tree)
+							errs := fetchNextCounterInBackground()
+							Consistently(errs).ShouldNot(Receive())
+							server.ProcExited(3)
+							Eventually(errs).Should(Receive(BeNil()))
+						})
+
+						It("does not wait for, or compare, a process that exited without beginning", func() {
+							begin(1, tree)
+							begin(3, tree)
+							server.ProcExited(2)
+							Ω(client.FetchNextCounter()).Should(Equal(0))
+							Ω(server.TreeMismatch()).Should(BeEmpty())
+						})
+					})
+
+					Context("when a process has built a different tree", func() {
+						It("tells every process, and describes the first difference once", func() {
+							begin(1, tree)
+							begin(2, tree)
+							begin(3, []string{"A  (a_test.go:1)", "B changed  (a_test.go:2)"})
+
+							_, err := client.FetchNextCounter()
+							Ω(err).Should(MatchError(parallel_support.ErrorTreeMismatch))
+							_, err = client.FetchNextCounter()
+							Ω(err).Should(MatchError(parallel_support.ErrorTreeMismatch))
+
+							diagnostic := server.TreeMismatch()
+							Ω(diagnostic).Should(HavePrefix("Ginkgo's parallel processes built different spec trees"))
+							Ω(diagnostic).Should(ContainSubstring("The first difference is at spec 2 of 2:"))
+							Ω(diagnostic).Should(ContainSubstring("proc 1:  B  (a_test.go:2)"))
+							Ω(diagnostic).Should(ContainSubstring("proc 3:  B changed  (a_test.go:2)"))
+							Ω(diagnostic).Should(ContainSubstring("GinkgoParallelProcess()"))
+						})
+
+						It("compares against the lowest numbered process that began", func() {
+							begin(2, tree)
+							begin(3, []string{"A  (a_test.go:1)"})
+							server.ProcExited(1)
+
+							_, err := client.FetchNextCounter()
+							Ω(err).Should(MatchError(parallel_support.ErrorTreeMismatch))
+							Ω(server.TreeMismatch()).Should(ContainSubstring("proc 2:  B  (a_test.go:2)"))
+						})
+
+						It("handles a process that has extra specs", func() {
+							begin(1, tree)
+							begin(2, append([]string{}, tree...))
+							begin(3, append(append([]string{}, tree...), "C  (a_test.go:3)"))
+
+							_, err := client.FetchNextCounter()
+							Ω(err).Should(MatchError(parallel_support.ErrorTreeMismatch))
+							diagnostic := server.TreeMismatch()
+							Ω(diagnostic).Should(ContainSubstring("The first difference is at spec 3 of 3:"))
+							Ω(diagnostic).Should(ContainSubstring("proc 1:  (no spec: this process's tree ends after 2 specs)"))
+							Ω(diagnostic).Should(ContainSubstring("proc 3:  C  (a_test.go:3)"))
+						})
 					})
 				})
 

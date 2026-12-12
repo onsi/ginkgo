@@ -119,8 +119,8 @@ var _ = Describe("Running tests in parallel", func() {
 		meetOtherProc := newRendezvous()
 		//set up configuration for proc 1 and proc 2
 
-		//SetUpForParallel starts up a server and sets up a client - they're all cleaned up automatically after the test
-		SetUpForParallel(2)
+		//SetUpForParallelWithAllProcs starts up a server and sets up a client - they're all cleaned up automatically after the test
+		SetUpForParallelWithAllProcs(2)
 
 		conf.ParallelProcess = 1
 		conf.RandomizeAllSpecs = true

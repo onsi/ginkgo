@@ -69,6 +69,9 @@ func (client *httpClient) poll(path string, data any) error {
 		if resp.StatusCode == http.StatusGone {
 			return ErrorGone
 		}
+		if resp.StatusCode == http.StatusConflict {
+			return ErrorTreeMismatch
+		}
 		if resp.StatusCode != http.StatusOK {
 			return fmt.Errorf("received unexpected status code %d", resp.StatusCode)
 		}
@@ -79,8 +82,8 @@ func (client *httpClient) poll(path string, data any) error {
 	}
 }
 
-func (client *httpClient) PostSuiteWillBegin(report types.Report) error {
-	return client.post("/suite-will-begin", report)
+func (client *httpClient) PostSuiteWillBegin(report types.Report, specIdentities []string) error {
+	return client.post("/suite-will-begin", SuiteWillBeginMessage{Report: report, SpecIdentities: specIdentities})
 }
 
 func (client *httpClient) PostSpecWillRun(msg SpecWillRun) {

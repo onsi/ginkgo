@@ -2,6 +2,7 @@ package internal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -729,7 +730,7 @@ func (suite *Suite) runSpecs(description string, suiteLabels Labels, suiteSemVer
 
 	suite.reporter.SuiteWillBegin(suite.report)
 	if suite.isRunningInParallel() {
-		suite.client.PostSuiteWillBegin(suite.report)
+		suite.client.PostSuiteWillBegin(suite.report, specIdentities(specs))
 	}
 
 	suite.report.SuiteSucceeded = true
@@ -750,7 +751,11 @@ func (suite *Suite) runSpecs(description string, suiteLabels Labels, suiteSemVer
 
 		for {
 			groupedSpecIdx, err := nextIndex()
-			if err != nil {
+			if errors.Is(err, parallel_support.ErrorTreeMismatch) {
+				suite.report.SpecialSuiteFailureReasons = append(suite.report.SpecialSuiteFailureReasons, "Parallel processes built different spec trees")
+				suite.report.SuiteSucceeded = false
+				break
+			} else if err != nil {
 				suite.report.SpecialSuiteFailureReasons = append(suite.report.SpecialSuiteFailureReasons, fmt.Sprintf("Failed to iterate over specs:\n%s", err.Error()))
 				suite.report.SuiteSucceeded = false
 				break
@@ -806,6 +811,15 @@ func (suite *Suite) runSpecs(description string, suiteLabels Labels, suiteSemVer
 	}
 
 	return suite.report.SuiteSucceeded
+}
+
+// specIdentities describes every spec in tree order by its full text and location, for comparing the trees that parallel processes built
+func specIdentities(specs Specs) []string {
+	identities := make([]string, len(specs))
+	for i := range specs {
+		identities[i] = specs[i].Text() + "  (" + specs[i].FirstNodeWithType(types.NodeTypeIt).CodeLocation.String() + ")"
+	}
+	return identities
 }
 
 func (suite *Suite) runBeforeSuite(numSpecsThatWillBeRun int) {

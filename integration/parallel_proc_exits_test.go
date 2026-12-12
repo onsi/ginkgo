@@ -1,7 +1,9 @@
 package integration_test
 
 import (
+	"os"
 	"regexp"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -53,5 +55,44 @@ var _ = Describe("When a parallel process exits without reporting back", func() 
 			Ω(errOut).ShouldNot(ContainSubstring("Ginkgo parallel process 1"))
 			Ω(errOut).ShouldNot(ContainSubstring("Ginkgo parallel process 3"))
 		})
+	})
+})
+
+var _ = Describe("When parallel processes build different spec trees", func() {
+	var recordDir string
+
+	BeforeEach(func() {
+		fm.MountFixture("parallel_tree_mismatch")
+		recordDir = fm.AbsPathTo("parallel_tree_mismatch", "records")
+		Ω(os.MkdirAll(recordDir, 0777)).Should(Succeed())
+		GinkgoT().Setenv("TREE_MISMATCH_RECORD_DIR", recordDir)
+	})
+
+	ranSpecs := func() int {
+		entries, err := os.ReadDir(recordDir)
+		Ω(err).ShouldNot(HaveOccurred())
+		return len(entries)
+	}
+
+	It("runs every spec once when every process builds the same tree", func() {
+		session := startGinkgo(fm.PathTo("parallel_tree_mismatch"), "--no-color", "--procs=3")
+		Eventually(session).Should(gexec.Exit(0))
+		Ω(ranSpecs()).Should(Equal(6))
+	})
+
+	It("fails the run without running any spec, and explains once", func() {
+		GinkgoT().Setenv("TREE_MISMATCH_DIFFER", "1")
+		session := startGinkgo(fm.PathTo("parallel_tree_mismatch"), "--no-color", "--procs=3")
+		Eventually(session).Should(gexec.Exit(1))
+		out, errOut := string(session.Out.Contents()), string(session.Err.Contents())
+
+		Ω(ranSpecs()).Should(BeZero())
+		Ω(out).Should(ContainSubstring("FAIL! - Parallel processes built different spec trees"))
+		Ω(errOut).Should(ContainSubstring("Ginkgo's parallel processes built different spec trees, so specs cannot be shared between them."))
+		Ω(strings.Count(out+errOut, "built different spec trees, so specs")).Should(Equal(1))
+		Ω(errOut).Should(ContainSubstring("The first difference is at spec 4 of 6:"))
+		Ω(errOut).Should(MatchRegexp(`proc 1:  The Ginkgo specs passes on proc 1  \(.*parallel_tree_mismatch_suite_test.go:\d+\)`))
+		Ω(errOut).Should(MatchRegexp(`proc 2:  The Ginkgo specs passes on proc 2  \(.*parallel_tree_mismatch_suite_test.go:\d+\)`))
+		Ω(errOut).Should(ContainSubstring("GinkgoParallelProcess()"))
 	})
 })

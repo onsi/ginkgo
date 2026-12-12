@@ -88,11 +88,34 @@ func WithSuite(suite *internal.Suite, callback func()) {
 	global.Failer = originalFailer
 }
 
+// SetUpForParallel is for tests that run a single proc against the server.  The other procs are simulated: whenever the proc begins its suite, every other proc begins it with the same tree.
 func SetUpForParallel(parallelTotal int) {
+	SetUpForParallelWithAllProcs(parallelTotal)
+	client = &otherProcsBeginClient{Client: client, parallelTotal: parallelTotal}
+}
+
+// SetUpForParallelWithAllProcs is for tests in which every proc really runs and so really begins its suite.
+func SetUpForParallelWithAllProcs(parallelTotal int) {
 	conf.ParallelTotal = parallelTotal
 	server, client = SetUpServerAndClient(conf.ParallelTotal)
 
 	conf.ParallelHost = server.Address()
+}
+
+type otherProcsBeginClient struct {
+	parallel_support.Client
+	parallelTotal int
+}
+
+func (c *otherProcsBeginClient) PostSuiteWillBegin(report types.Report, specIdentities []string) error {
+	for proc := 1; proc <= c.parallelTotal; proc++ {
+		if proc != report.SuiteConfig.ParallelProcess {
+			other := report
+			other.SuiteConfig.ParallelProcess = proc
+			c.Client.PostSuiteWillBegin(other, specIdentities)
+		}
+	}
+	return c.Client.PostSuiteWillBegin(report, specIdentities)
 }
 
 func RunFixture(description string, callback func(), aroundNodes ...types.AroundNodeDecorator) (bool, bool) {

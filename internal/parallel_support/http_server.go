@@ -100,6 +100,10 @@ func (server *httpServer) FinishWithMissingProcs() []MissingProc {
 	return server.handler.FinishWithMissingProcs()
 }
 
+func (server *httpServer) TreeMismatch() string {
+	return server.handler.treeMismatch()
+}
+
 func (server *httpServer) ProcExited(proc int) {
 	server.handler.ProcExited(proc)
 }
@@ -127,6 +131,8 @@ func (server *httpServer) handleError(err error, writer http.ResponseWriter) boo
 		writer.WriteHeader(http.StatusTooEarly)
 	case ErrorGone:
 		writer.WriteHeader(http.StatusGone)
+	case ErrorTreeMismatch:
+		writer.WriteHeader(http.StatusConflict)
 	default:
 		writer.WriteHeader(http.StatusInternalServerError)
 	}
@@ -134,12 +140,12 @@ func (server *httpServer) handleError(err error, writer http.ResponseWriter) boo
 }
 
 func (server *httpServer) specSuiteWillBegin(writer http.ResponseWriter, request *http.Request) {
-	var report types.Report
-	if !server.decode(writer, request, &report) {
+	var msg SuiteWillBeginMessage
+	if !server.decode(writer, request, &msg) {
 		return
 	}
 
-	server.handleError(server.handler.SpecSuiteWillBegin(report, voidReceiver), writer)
+	server.handleError(server.handler.SpecSuiteWillBegin(msg, voidReceiver), writer)
 }
 
 func (server *httpServer) specWillRun(writer http.ResponseWriter, request *http.Request) {

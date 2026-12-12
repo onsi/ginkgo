@@ -82,6 +82,10 @@ func (server *RPCServer) FinishWithMissingProcs() []MissingProc {
 	return server.handler.FinishWithMissingProcs()
 }
 
+func (server *RPCServer) TreeMismatch() string {
+	return server.handler.treeMismatch()
+}
+
 func (server *RPCServer) ProcExited(proc int) {
 	server.handler.ProcExited(proc)
 }

@@ -163,7 +163,7 @@ var _ = Describe("handling test aborts", func() {
 	Describe("when running in parallel and a test aborts", func() {
 		var c chan any
 		BeforeEach(func() {
-			SetUpForParallel(2)
+			SetUpForParallelWithAllProcs(2)
 			c = make(chan any)
 		})
 

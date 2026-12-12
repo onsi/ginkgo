@@ -263,7 +263,7 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 	}
 
 	reportProcessFailures := false
-	reportingFailed := false
+	procNeverReachedRunSpecs := false
 	select {
 	case <-server.GetSuiteDone():
 		// SuiteDidEnd records the result before the server closes this channel.
@@ -272,13 +272,19 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 	default:
 		// every process has exited, so any process that was going to report back already has
 		if missing := server.FinishWithMissingProcs(); missing != nil {
-			reportingFailed = true
 			suite.State = TestSuiteStateFailed
+			for _, m := range missing {
+				procNeverReachedRunSpecs = procNeverReachedRunSpecs || (m.Proc > 1 && !m.Began)
+			}
 			reportMissingProcs(formatter.ColorableStdErr, formatter.NewWithNoColorBool(reporterConfig.NoColor), procs, missing)
 		} else {
 			// a suite may legitimately skip (e.g. t.Skip) before calling RunSpecs, in which case no process ever reaches the server
 			reportProcOutput(os.Stderr, procs)
 		}
+	}
+
+	if diagnostic := server.TreeMismatch(); diagnostic != "" {
+		reportTreeMismatch(formatter.ColorableStdErr, formatter.NewWithNoColorBool(reporterConfig.NoColor), diagnostic)
 	}
 
 	filterRanNothing := false
@@ -316,7 +322,7 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 		fmt.Fprintln(os.Stderr, "Plain Go tests, examples, and benchmarks run outside of Ginkgo, on every parallel process.  Run with --procs=1 to see their output once.")
 	}
 
-	if len(goTestFilterArgs) > 0 && (reportingFailed || filterRanNothing) {
+	if len(goTestFilterArgs) > 0 && (procNeverReachedRunSpecs || filterRanNothing) {
 		suite.State = TestSuiteStateFailed
 		fmt.Fprint(formatter.ColorableStdErr, formatter.F("\n{{bold}}{{red}}Ginkgo told parallel processes 2..N to run only %s, and the suite did not complete.{{/}}\n", entrypoint))
 		fmt.Fprint(formatter.ColorableStdErr, formatter.Fiw(0, formatter.COLS, "The CLI passed {{light-gray}}--test.run=^%s${{/}} to those processes because it believes %s is the Test function that calls RunSpecs.  If it is not, processes 2..N ran no specs.  Set {{light-gray}}%s=1{{/}} to run without this filtering.\n\n", entrypoint, entrypoint, GoTestEntrypointEscapeHatchEnvVar))
