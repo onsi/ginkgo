@@ -10,11 +10,10 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/onsi/ginkgo/v2/ginkgo/internal"
-	"github.com/onsi/ginkgo/v2/reporters"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
-var _ = Describe("Reporting a suite in which a parallel process vanished", func() {
+var _ = Describe("Reporting a suite in which parallel process 1 vanished", func() {
 	var suite internal.TestSuite
 	var cliConfig types.CLIConfig
 	var reporterConfig types.ReporterConfig
@@ -30,7 +29,7 @@ var _ = Describe("Reporting a suite in which a parallel process vanished", func(
 			SpecialSuiteFailureReasons: []string{"Parallel process 1 exited before reporting its results (exit status 2)"},
 			SpecReports:                types.SpecReports{{LeafNodeType: types.NodeTypeIt, LeafNodeText: "was running", State: types.SpecStateFailed, Failure: types.Failure{Message: "it vanished"}}},
 		}
-		suite = internal.TestSuite{Path: GinkgoT().TempDir(), PackageName: "vanishing", IsGinkgo: true, State: internal.TestSuiteStateFailed, ReportOfVanishedProcs: &vanishedReport}
+		suite = internal.TestSuite{Path: GinkgoT().TempDir(), PackageName: "vanishing", IsGinkgo: true, State: internal.TestSuiteStateFailed, ReportOfVanishedPrimaryProc: &vanishedReport}
 	})
 
 	finalize := func() []types.Report {
@@ -44,7 +43,7 @@ var _ = Describe("Reporting a suite in which a parallel process vanished", func(
 		return reports
 	}
 
-	It("writes the report the suite's first process would have written, in every format, when none was produced", func() {
+	It("writes the report process 1 would have written, in every format", func() {
 		reports := finalize()
 		Ω(reports).Should(HaveLen(1))
 		Ω(reports[0].SuiteDescription).Should(Equal("from the server"))
@@ -53,28 +52,17 @@ var _ = Describe("Reporting a suite in which a parallel process vanished", func(
 		Ω(filepath.Join(cliConfig.OutputDir, "report.xml")).Should(BeARegularFile())
 	})
 
-	It("never overwrites a report that the first process wrote during the run", func() {
+	It("replaces whatever report is already there, as process 1 may have been cut off while writing it", func() {
 		path := internal.AbsPathForGeneratedAsset("report.json", suite, cliConfig, 0)
-		Ω(reporters.GenerateJSONReport(types.Report{SuiteDescription: "from process 1"}, path)).Should(Succeed())
+		Ω(os.WriteFile(path, []byte(`[{"SuiteDescription": "trunc`), 0666)).Should(Succeed())
 
 		reports := finalize()
 		Ω(reports).Should(HaveLen(1))
-		Ω(reports[0].SuiteDescription).Should(Equal("from process 1"))
-		Ω(filepath.Join(cliConfig.OutputDir, "report.xml")).Should(BeARegularFile())
-	})
-
-	It("replaces a report left over from an earlier run", func() {
-		path := internal.AbsPathForGeneratedAsset("report.json", suite, cliConfig, 0)
-		Ω(reporters.GenerateJSONReport(types.Report{SuiteDescription: "from an earlier run"}, path)).Should(Succeed())
-		earlier := started.Add(-time.Hour)
-		Ω(os.Chtimes(path, earlier, earlier)).Should(Succeed())
-
-		reports := finalize()
 		Ω(reports[0].SuiteDescription).Should(Equal("from the server"))
 	})
 
-	It("leaves suites in which no process vanished alone", func() {
-		suite.ReportOfVanishedProcs = nil
+	It("writes nothing for a suite in which process 1 lived, since it wrote the report itself", func() {
+		suite.ReportOfVanishedPrimaryProc = nil
 		messages, err := internal.FinalizeProfilesAndReportsForSuites(internal.TestSuites{suite}, cliConfig, types.SuiteConfig{}, reporterConfig, types.GoFlagsConfig{})
 		Ω(err).ShouldNot(HaveOccurred())
 		Ω(messages).Should(ContainElement(ContainSubstring("Could not open")))

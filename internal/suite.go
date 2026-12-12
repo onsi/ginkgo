@@ -685,14 +685,13 @@ func (suite *Suite) willRun() {
 		leafLocation := report.LeafNodeLocation
 		leafLocation.FullStackTrace = ""
 		suite.client.PostSpecWillRun(parallel_support.SpecWillRun{
-			Proc:                        suite.config.ParallelProcess,
-			Seq:                         suite.numWillRuns,
-			ContainerHierarchyTexts:     report.ContainerHierarchyTexts,
-			ContainerHierarchyLocations: report.ContainerHierarchyLocations,
-			LeafNodeType:                report.LeafNodeType,
-			LeafNodeText:                report.LeafNodeText,
-			LeafNodeLocation:            leafLocation,
-			LeafNodeLabels:              report.LeafNodeLabels,
+			Proc:                    suite.config.ParallelProcess,
+			Seq:                     suite.numWillRuns,
+			ContainerHierarchyTexts: report.ContainerHierarchyTexts,
+			LeafNodeType:            report.LeafNodeType,
+			LeafNodeText:            report.LeafNodeText,
+			LeafNodeLocation:        leafLocation,
+			LeafNodeLabels:          report.LeafNodeLabels,
 		})
 	}
 }

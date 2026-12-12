@@ -23,6 +23,7 @@ var goTestTimingRegexp = regexp.MustCompile(`\(\d+(\.\d+)?s\)`)
 func RunCompiledSuite(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string) TestSuite {
 	suite.State = TestSuiteStateFailed
 	suite.HasProgrammaticFocus = false
+	suite.ReportOfVanishedPrimaryProc = nil
 
 	if suite.PathToCompiledTest == "" {
 		return suite
@@ -275,8 +276,10 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 		// every process has exited, so any process that was going to report back already has
 		if missing := server.FinishWithMissingProcs(); missing != nil {
 			suite.State = TestSuiteStateFailed
-			suite.ReportOfVanishedProcs = &reporter.finalReport
 			for _, m := range missing {
+				if m.Proc == 1 {
+					suite.ReportOfVanishedPrimaryProc = &reporter.finalReport
+				}
 				procNeverReachedRunSpecs = procNeverReachedRunSpecs || (m.Proc > 1 && !m.Began)
 			}
 			reportMissingProcs(formatter.ColorableStdErr, formatter.NewWithNoColorBool(reporterConfig.NoColor), procs, missing)

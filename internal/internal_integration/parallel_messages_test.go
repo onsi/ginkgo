@@ -32,7 +32,7 @@ var _ = Describe("Telling the parallel server what is about to run", func() {
 
 	BeforeEach(func() {
 		SetUpForParallel(2)
-		server.ProcExited(2, "", "")
+		server.ProcExited(2, "", nil)
 		conf.ParallelProcess = 1
 		recorder = &recordingClient{Client: client}
 		client = recorder

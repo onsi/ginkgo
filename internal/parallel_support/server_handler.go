@@ -35,9 +35,9 @@ type procState struct {
 	ended  bool
 	exited bool
 
-	// how the process exited, what it printed, and when; recorded only for a process that exited without ending its suite
+	// how the process exited, what it printed (read only when needed), and when; recorded only for a process that exited without ending its suite
 	exitResult string
-	output     string
+	output     func() string
 	exitedAt   time.Time
 
 	doneCount     int
@@ -51,7 +51,7 @@ type procState struct {
 }
 
 // finishedSpec keeps what identifies a finished spec and how it went, and drops what makes a report bulky:
-// captured output, report entries, progress reports, spec events, and the message and stack trace of a failure.
+// captured output, report entries, progress reports, spec events, and the stack traces of a failure.
 // It is a struct of its own, rather than a SpecReport with fields cleared, because a SpecReport is over a kilobyte even when empty.
 type finishedSpec struct {
 	containerTexts                      []string
@@ -85,11 +85,51 @@ type finishedSpec struct {
 }
 
 type finishedSpecFailure struct {
+	message                   string
+	forwardedPanic            string
 	location                  types.CodeLocation
 	failureNodeContext        types.FailureNodeContext
 	failureNodeType           types.NodeType
 	failureNodeLocation       types.CodeLocation
 	failureNodeContainerIndex int
+	additionalFailure         *finishedAdditionalFailure
+}
+
+type finishedAdditionalFailure struct {
+	state   types.SpecState
+	failure *finishedSpecFailure
+}
+
+func summarizeFailure(failure types.Failure) *finishedSpecFailure {
+	summary := &finishedSpecFailure{
+		message:                   failure.Message,
+		forwardedPanic:            failure.ForwardedPanic,
+		location:                  withoutStackTrace(failure.Location),
+		failureNodeContext:        failure.FailureNodeContext,
+		failureNodeType:           failure.FailureNodeType,
+		failureNodeLocation:       withoutStackTrace(failure.FailureNodeLocation),
+		failureNodeContainerIndex: failure.FailureNodeContainerIndex,
+	}
+	if failure.AdditionalFailure != nil {
+		summary.additionalFailure = &finishedAdditionalFailure{state: failure.AdditionalFailure.State, failure: summarizeFailure(failure.AdditionalFailure.Failure)}
+	}
+	return summary
+}
+
+func (summary *finishedSpecFailure) failure() types.Failure {
+	failure := types.Failure{
+		Message:                   summary.message,
+		ForwardedPanic:            summary.forwardedPanic,
+		Location:                  summary.location,
+		FailureNodeContext:        summary.failureNodeContext,
+		FailureNodeType:           summary.failureNodeType,
+		FailureNodeLocation:       summary.failureNodeLocation,
+		FailureNodeContainerIndex: summary.failureNodeContainerIndex,
+	}
+	if summary.additionalFailure != nil {
+		failure.AdditionalFailure = &types.AdditionalFailure{State: summary.additionalFailure.state, Failure: summary.additionalFailure.failure.failure()}
+	}
+	return failure
 }
 
 func summarizeFinishedSpec(report types.SpecReport) finishedSpec {
@@ -119,13 +159,7 @@ func summarizeFinishedSpec(report types.SpecReport) finishedSpec {
 		maxMustPassRepeatedly:               report.MaxMustPassRepeatedly,
 	}
 	if report.Failed() {
-		spec.failure = &finishedSpecFailure{
-			location:                  withoutStackTrace(report.Failure.Location),
-			failureNodeContext:        report.Failure.FailureNodeContext,
-			failureNodeType:           report.Failure.FailureNodeType,
-			failureNodeLocation:       withoutStackTrace(report.Failure.FailureNodeLocation),
-			failureNodeContainerIndex: report.Failure.FailureNodeContainerIndex,
-		}
+		spec.failure = summarizeFailure(report.Failure)
 	}
 	return spec
 }
@@ -157,13 +191,7 @@ func (spec finishedSpec) specReport() types.SpecReport {
 		MaxMustPassRepeatedly:                        spec.maxMustPassRepeatedly,
 	}
 	if spec.failure != nil {
-		report.Failure = types.Failure{
-			Location:                  spec.failure.location,
-			FailureNodeContext:        spec.failure.failureNodeContext,
-			FailureNodeType:           spec.failure.failureNodeType,
-			FailureNodeLocation:       spec.failure.failureNodeLocation,
-			FailureNodeContainerIndex: spec.failure.failureNodeContainerIndex,
-		}
+		report.Failure = spec.failure.failure()
 	}
 	return report
 }
@@ -340,15 +368,15 @@ func (handler *ServerHandler) SpecSuiteDidEnd(report types.Report, _ *Void) erro
 	return nil
 }
 
-func (handler *ServerHandler) ProcExited(proc int, exit string, output string) {
+// ProcExited records that a process exited.  output, which may be nil, is called only if the process turns out to have vanished.
+func (handler *ServerHandler) ProcExited(proc int, exit string, output func() string) {
 	handler.lock.Lock()
 	defer handler.lock.Unlock()
 	if handler.validProc(proc) {
 		state := &handler.procs[proc-1]
 		state.exited = true
-		state.exitedAt = time.Now()
 		if !state.ended {
-			state.exitResult, state.output = exit, output
+			state.exitResult, state.output, state.exitedAt = exit, output, time.Now()
 		}
 		handler.cond.Broadcast()
 	}
@@ -438,27 +466,36 @@ func (handler *ServerHandler) failureReason(proc int) string {
 func (handler *ServerHandler) runningSpecReport(proc int) types.SpecReport {
 	state := handler.procs[proc-1]
 	running := state.inFlight
+	output := ""
+	if state.output != nil {
+		output = state.output()
+	}
+	// reporters index the container hierarchy's other fields in step with its texts, so they are present, though empty, for every container
+	containers := len(running.ContainerHierarchyTexts)
 	return types.SpecReport{
-		ContainerHierarchyTexts:     running.ContainerHierarchyTexts,
-		ContainerHierarchyLocations: running.ContainerHierarchyLocations,
-		LeafNodeType:                running.LeafNodeType,
-		LeafNodeText:                running.LeafNodeText,
-		LeafNodeLocation:            running.LeafNodeLocation,
-		LeafNodeLabels:              running.LeafNodeLabels,
-		State:                       types.SpecStateFailed,
-		StartTime:                   state.inFlightSince,
-		EndTime:                     state.exitedAt,
-		RunTime:                     state.exitedAt.Sub(state.inFlightSince),
-		ParallelProcess:             proc,
-		RunningInParallel:           true,
-		NumAttempts:                 1,
+		ContainerHierarchyTexts:                      running.ContainerHierarchyTexts,
+		ContainerHierarchyLocations:                  make([]types.CodeLocation, containers),
+		ContainerHierarchyLabels:                     make([][]string, containers),
+		ContainerHierarchySemVerConstraints:          make([][]string, containers),
+		ContainerHierarchyComponentSemVerConstraints: make([]map[string][]string, containers),
+		LeafNodeType:                                 running.LeafNodeType,
+		LeafNodeText:                                 running.LeafNodeText,
+		LeafNodeLocation:                             running.LeafNodeLocation,
+		LeafNodeLabels:                               running.LeafNodeLabels,
+		State:                                        types.SpecStateFailed,
+		StartTime:                                    state.inFlightSince,
+		EndTime:                                      state.exitedAt,
+		RunTime:                                      state.exitedAt.Sub(state.inFlightSince),
+		ParallelProcess:                              proc,
+		RunningInParallel:                            true,
+		NumAttempts:                                  1,
 		Failure: types.Failure{
 			Message:            fmt.Sprintf("Parallel process %d exited before this spec finished%s", proc, handler.describeExit(proc)),
 			Location:           running.LeafNodeLocation,
 			FailureNodeContext: types.FailureNodeIsLeafNode,
 			FailureNodeType:    running.LeafNodeType,
 		},
-		CapturedStdOutErr: strings.TrimSpace(state.output),
+		CapturedStdOutErr: strings.TrimSpace(output),
 	}
 }
 

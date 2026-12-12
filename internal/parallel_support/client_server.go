@@ -35,12 +35,11 @@ type SpecWillRun struct {
 	Proc int
 	Seq  int
 
-	ContainerHierarchyTexts     []string
-	ContainerHierarchyLocations []types.CodeLocation
-	LeafNodeType                types.NodeType
-	LeafNodeText                string
-	LeafNodeLocation            types.CodeLocation
-	LeafNodeLabels              []string
+	ContainerHierarchyTexts []string
+	LeafNodeType            types.NodeType
+	LeafNodeText            string
+	LeafNodeLocation        types.CodeLocation
+	LeafNodeLabels          []string
 }
 
 // Description names what is running, as in "[It] a container a spec"
@@ -52,8 +51,8 @@ type Server interface {
 	Start()
 	Close()
 	Address() string
-	// ProcExited tells the server that a process exited: exit describes how, and output is everything the process printed
-	ProcExited(proc int, exit string, output string)
+	// ProcExited tells the server that a process exited: exit describes how, and output, which may be nil, returns everything the process printed.  The server calls output only if it must report the process as vanished.
+	ProcExited(proc int, exit string, output func() string)
 	GetSuiteDone() chan any
 	FinishWithMissingProcs() []MissingProc
 	TreeMismatch() string

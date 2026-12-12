@@ -102,9 +102,9 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 				Context("when no process ever began the suite", func() {
 					It("does nothing", func() {
-						server.ProcExited(1, "", "")
-						server.ProcExited(2, "", "")
-						server.ProcExited(3, "", "")
+						server.ProcExited(1, "", nil)
+						server.ProcExited(2, "", nil)
+						server.ProcExited(3, "", nil)
 						Ω(server.FinishWithMissingProcs()).Should(BeEmpty())
 						Ω(reporter.numEnds.Load()).Should(BeZero())
 						Ω(server.GetSuiteDone()).ShouldNot(BeClosed())
@@ -119,9 +119,9 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 						Ω(client.PostDidRun(specReportA)).Should(Succeed())
 						Ω(client.PostSuiteDidEnd(reportForProc(types.Report{SuiteSucceeded: true, SpecReports: types.SpecReports{specReportA}}, 1))).Should(Succeed())
 						Ω(client.PostSuiteDidEnd(reportForProc(types.Report{SuiteSucceeded: true, SpecReports: types.SpecReports{specReportB}}, 2))).Should(Succeed())
-						server.ProcExited(1, "", "")
-						server.ProcExited(2, "", "")
-						server.ProcExited(3, "", "")
+						server.ProcExited(1, "", nil)
+						server.ProcExited(2, "", nil)
+						server.ProcExited(3, "", nil)
 					})
 
 					It("reports the suite once, as failed, with a reason for the missing process", func() {
@@ -153,7 +153,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 						Ω(summarized.LeafNodeLocation).Should(Equal(failed.LeafNodeLocation))
 						Ω(summarized.Failure.Location).Should(Equal(failed.Failure.Location))
 						Ω(summarized.Failure.FailureNodeContext).Should(Equal(types.FailureNodeIsLeafNode))
-						Ω(summarized.Failure.Message).Should(BeEmpty())
+						Ω(summarized.Failure.Message).Should(Equal("boom"))
 						for _, report := range reports {
 							Ω(report.CapturedStdOutErr).Should(BeEmpty())
 						}
@@ -174,6 +174,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 							NumAttempts: 3, MaxFlakeAttempts: 3, MaxMustPassRepeatedly: 1,
 							Failure: types.Failure{
 								Message: "boom", Location: types.CodeLocation{FileName: "a_test.go", LineNumber: 9, FullStackTrace: "stack"}, ForwardedPanic: "panic",
+								AdditionalFailure:  &types.AdditionalFailure{State: types.SpecStateTimedout, Failure: types.Failure{Message: "stuck", Location: types.CodeLocation{FileName: "a_test.go", LineNumber: 10, FullStackTrace: "stack"}, ProgressReport: types.ProgressReport{Message: "progress"}}},
 								FailureNodeContext: types.FailureNodeInContainer, FailureNodeType: types.NodeTypeBeforeEach, FailureNodeLocation: types.CodeLocation{FileName: "a_test.go", LineNumber: 4}, FailureNodeContainerIndex: 1,
 							},
 							CapturedGinkgoWriterOutput: "writer", CapturedStdOutErr: "stdout", ReportEntries: types.ReportEntries{entry},
@@ -210,6 +211,8 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 							"StartTime":                   BeTemporally("==", start),
 							"EndTime":                     BeTemporally("==", start.Add(time.Second)),
 							"Failure": Equal(types.Failure{
+								Message: "boom", ForwardedPanic: "panic",
+								AdditionalFailure:  &types.AdditionalFailure{State: types.SpecStateTimedout, Failure: types.Failure{Message: "stuck", Location: types.CodeLocation{FileName: "a_test.go", LineNumber: 10}}},
 								Location:           types.CodeLocation{FileName: "a_test.go", LineNumber: 9},
 								FailureNodeContext: types.FailureNodeInContainer, FailureNodeType: types.NodeTypeBeforeEach, FailureNodeLocation: types.CodeLocation{FileName: "a_test.go", LineNumber: 4}, FailureNodeContainerIndex: 1,
 							}),
@@ -237,7 +240,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 						}
 						client.PostSpecWillRun(running)
 						Eventually(func() *parallel_support.SpecWillRun { return parallel_support.HandlerForServer(server).RunningOn(3) }).ShouldNot(BeNil())
-						server.ProcExited(3, "exit status 2", "panic: boom\n")
+						server.ProcExited(3, "exit status 2", func() string { return "panic: boom\n" })
 
 						server.FinishWithMissingProcs()
 						Ω(reporter.End.SpecialSuiteFailureReasons).Should(ConsistOf("Parallel process 3 exited before reporting its results (exit status 2), while running [It] clusters creates a cluster (cluster_test.go:93)"))
@@ -304,9 +307,8 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 					handler = parallel_support.HandlerForServer(server)
 					msg = parallel_support.SpecWillRun{
 						Proc: 2, Seq: 1,
-						ContainerHierarchyTexts:     []string{"clusters"},
-						ContainerHierarchyLocations: []types.CodeLocation{{FileName: "cluster_test.go", LineNumber: 12}},
-						LeafNodeType:                types.NodeTypeIt, LeafNodeText: "creates a cluster",
+						ContainerHierarchyTexts: []string{"clusters"},
+						LeafNodeType:            types.NodeTypeIt, LeafNodeText: "creates a cluster",
 						LeafNodeLocation: types.CodeLocation{FileName: "cluster_test.go", LineNumber: 93},
 						LeafNodeLabels:   []string{"slow"},
 					}
@@ -328,9 +330,9 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 					msg.Seq = 2
 					client.PostSpecWillRun(msg)
 					Eventually(func() *parallel_support.SpecWillRun { return handler.RunningOn(2) }).ShouldNot(BeNil())
-					server.ProcExited(1, "", "")
-					server.ProcExited(2, "", "")
-					server.ProcExited(3, "", "")
+					server.ProcExited(1, "", nil)
+					server.ProcExited(2, "", nil)
+					server.ProcExited(3, "", nil)
 
 					missing := server.FinishWithMissingProcs()
 					Ω(missing).Should(Equal([]parallel_support.MissingProc{
@@ -353,7 +355,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 						Ω(dying.PostSuiteWillBegin(endReportForProc(2), nil)).Should(Succeed())
 						dying.PostSpecWillRun(msg)
 						Ω(dying.Close()).Should(Succeed())
-						soloServer.ProcExited(2, "", "")
+						soloServer.ProcExited(2, "", nil)
 
 						missing := soloServer.FinishWithMissingProcs()
 						Ω(missing).Should(ContainElement(parallel_support.MissingProc{Proc: 2, Began: true, Running: &msg}))
@@ -549,7 +551,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 					Context("when proc 1 disappears before reporting back", func() {
 						It("returns a meaningful error", func() {
-							server.ProcExited(1, "", "")
+							server.ProcExited(1, "", nil)
 							state, err := client.BlockUntilReportBeforeSuiteCompleted()
 							Ω(state).Should(Equal(types.SpecStateFailed))
 							Ω(err).ShouldNot(HaveOccurred())
@@ -577,7 +579,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 					Context("when proc 1 reports back and then exits", func() {
 						It("still passes along what it reported", func() {
 							Ω(client.PostSynchronizedBeforeSuiteCompleted(types.SpecStatePassed, []byte("hello there"))).Should(Succeed())
-							server.ProcExited(1, "", "")
+							server.ProcExited(1, "", nil)
 							state, data, err := client.BlockUntilSynchronizedBeforeSuiteData()
 							Ω(state).Should(Equal(types.SpecStatePassed))
 							Ω(data).Should(Equal([]byte("hello there")))
@@ -627,7 +629,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 					Context("when proc 1 disappears before reporting back", func() {
 						It("returns a meaningful error", func() {
-							server.ProcExited(1, "", "")
+							server.ProcExited(1, "", nil)
 							state, data, err := client.BlockUntilSynchronizedBeforeSuiteData()
 							Ω(state).Should(Equal(types.SpecStateInvalid))
 							Ω(data).Should(BeNil())
@@ -662,9 +664,9 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 							close(done)
 						}()
 						Consistently(done).ShouldNot(BeClosed())
-						server.ProcExited(2, "", "")
+						server.ProcExited(2, "", nil)
 						Consistently(done).ShouldNot(BeClosed())
-						server.ProcExited(3, "", "")
+						server.ProcExited(3, "", nil)
 						Eventually(done).Should(BeClosed())
 					})
 
@@ -706,11 +708,11 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 						Consistently(done).ShouldNot(BeClosed())
 
 						Ω(client.PostSuiteDidEnd(endReport2)).Should(Succeed())
-						server.ProcExited(2, "", "")
+						server.ProcExited(2, "", nil)
 						Consistently(done).ShouldNot(BeClosed())
 
 						Ω(client.PostSuiteDidEnd(endReport3)).Should(Succeed())
-						server.ProcExited(3, "", "")
+						server.ProcExited(3, "", nil)
 						Eventually(done).Should(BeClosed())
 					})
 
@@ -739,9 +741,8 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 						BeforeEach(func() {
 							running = parallel_support.SpecWillRun{
 								Proc: 3, Seq: 2,
-								ContainerHierarchyTexts:     []string{"clusters"},
-								ContainerHierarchyLocations: []types.CodeLocation{{FileName: "cluster_test.go", LineNumber: 12}},
-								LeafNodeType:                types.NodeTypeIt, LeafNodeText: "creates a cluster",
+								ContainerHierarchyTexts: []string{"clusters"},
+								LeafNodeType:            types.NodeTypeIt, LeafNodeText: "creates a cluster",
 								LeafNodeLocation: types.CodeLocation{FileName: "cluster_test.go", LineNumber: 93},
 								LeafNodeLabels:   []string{"slow"},
 							}
@@ -761,7 +762,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 									Ω(client.PostDidRun(spec)).Should(Succeed())
 								}
 							}
-							server.ProcExited(proc, exit, output)
+							server.ProcExited(proc, exit, func() string { return output })
 						}
 
 						It("returns a partial report, once every non-primary proc has ended or exited", func() {
@@ -775,7 +776,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 							Consistently(done).ShouldNot(Receive())
 
 							Ω(client.PostSuiteDidEnd(reportForProc(types.Report{SuiteSucceeded: true, SpecReports: types.SpecReports{specReportA}}, 2))).Should(Succeed())
-							server.ProcExited(2, "exit status 0", "")
+							server.ProcExited(2, "exit status 0", nil)
 							Consistently(done).ShouldNot(Receive())
 
 							finished.ParallelProcess = 3
@@ -800,7 +801,10 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 							Ω(spec).ShouldNot(BeNil())
 							Ω(spec.State).Should(Equal(types.SpecStateFailed))
 							Ω(spec.ContainerHierarchyTexts).Should(Equal([]string{"clusters"}))
-							Ω(spec.ContainerHierarchyLocations).Should(Equal(running.ContainerHierarchyLocations))
+							Ω(spec.ContainerHierarchyLocations).Should(Equal([]types.CodeLocation{{}}))
+							Ω(spec.ContainerHierarchyLabels).Should(HaveLen(1))
+							Ω(spec.ContainerHierarchySemVerConstraints).Should(HaveLen(1))
+							Ω(spec.ContainerHierarchyComponentSemVerConstraints).Should(HaveLen(1))
 							Ω(spec.LeafNodeType).Should(Equal(types.NodeTypeIt))
 							Ω(spec.LeafNodeLocation).Should(Equal(running.LeafNodeLocation))
 							Ω(spec.LeafNodeLabels).Should(Equal([]string{"slow"}))
@@ -826,7 +830,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 						It("says when a proc never began the suite", func() {
 							Ω(client.PostSuiteDidEnd(endReport2)).Should(Succeed())
-							server.ProcExited(3, "exit status 4", "")
+							server.ProcExited(3, "exit status 4", nil)
 							report, err := client.BlockUntilAggregatedNonprimaryProcsReport()
 							Ω(err).ShouldNot(HaveOccurred())
 							Ω(report.SuiteSucceeded).Should(BeFalse())
@@ -839,8 +843,8 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 							Ω(client.PostSuiteWillBegin(reportForProc(begin, 1), nil)).Should(Succeed())
 							Ω(client.PostSuiteWillBegin(reportForProc(begin, 3), nil)).Should(Succeed())
 							client.PostSpecWillRun(running)
-							server.ProcExited(2, "exit status 4", "")
-							server.ProcExited(3, "exit status 2", "")
+							server.ProcExited(2, "exit status 4", nil)
+							server.ProcExited(3, "exit status 2", nil)
 							report, err := client.BlockUntilAggregatedNonprimaryProcsReport()
 							Ω(err).ShouldNot(HaveOccurred())
 							Ω(report.SuiteDescription).Should(Equal("my suite"))
@@ -874,7 +878,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 							Ω(dying.Connect()).Should(BeTrue())
 							Ω(dying.PostSuiteWillBegin(endReportForProc(3), nil)).Should(Succeed())
 							Ω(client.PostSuiteDidEnd(endReport2)).Should(Succeed())
-							server.ProcExited(3, "exit status 2", "")
+							server.ProcExited(3, "exit status 2", nil)
 
 							start := time.Now()
 							report, err := client.BlockUntilAggregatedNonprimaryProcsReport()
@@ -890,7 +894,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 								Ω(dying.Connect()).Should(BeTrue())
 								Ω(dying.PostSuiteWillBegin(endReportForProc(3), nil)).Should(Succeed())
 								Ω(client.PostSuiteDidEnd(endReport2)).Should(Succeed())
-								server.ProcExited(3, "exit status 2", "")
+								server.ProcExited(3, "exit status 2", nil)
 
 								done := make(chan types.Report, 1)
 								go func() {
@@ -966,14 +970,14 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 							begin(2, tree)
 							errs := fetchNextCounterInBackground()
 							Consistently(errs).ShouldNot(Receive())
-							server.ProcExited(3, "", "")
+							server.ProcExited(3, "", nil)
 							Eventually(errs).Should(Receive(BeNil()))
 						})
 
 						It("does not wait for, or compare, a process that exited without beginning", func() {
 							begin(1, tree)
 							begin(3, tree)
-							server.ProcExited(2, "", "")
+							server.ProcExited(2, "", nil)
 							Ω(client.FetchNextCounter()).Should(Equal(0))
 							Ω(server.TreeMismatch()).Should(BeEmpty())
 						})
@@ -1001,7 +1005,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 						It("compares against the lowest numbered process that began", func() {
 							begin(2, tree)
 							begin(3, []string{"A  (a_test.go:1)"})
-							server.ProcExited(1, "", "")
+							server.ProcExited(1, "", nil)
 
 							_, err := client.FetchNextCounter()
 							Ω(err).Should(MatchError(parallel_support.ErrorTreeMismatch))

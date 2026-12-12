@@ -59,7 +59,7 @@ var _ = Describe("Serial", func() {
 				}()
 				Eventually(rt).Should(HaveTracked("A", "B", "D", "E", "G"))
 				Consistently(rt, 100*time.Millisecond).Should(HaveTracked("A", "B", "D", "E", "G"))
-				server.ProcExited(2, "", "")
+				server.ProcExited(2, "", nil)
 				Eventually(rt).Should(HaveTracked("A", "B", "D", "E", "G", "C", "F", "H"))
 				Eventually(done).Should(BeClosed())
 			})
@@ -71,7 +71,7 @@ var _ = Describe("Serial", func() {
 			})
 
 			It("participates in running parallel tests, but never runs the serial tests", func() {
-				server.ProcExited(1, "", "")
+				server.ProcExited(1, "", nil)
 				success, _ := RunFixture("happy-path", fixture)
 				Ω(success).Should(BeTrue())
 				Ω(rt).Should(HaveTracked("A", "B", "D", "E", "G"))

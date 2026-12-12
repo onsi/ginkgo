@@ -102,7 +102,7 @@ func (server *httpServer) TreeMismatch() string {
 	return server.handler.treeMismatch()
 }
 
-func (server *httpServer) ProcExited(proc int, exit string, output string) {
+func (server *httpServer) ProcExited(proc int, exit string, output func() string) {
 	server.handler.ProcExited(proc, exit, output)
 }
 

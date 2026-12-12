@@ -109,7 +109,7 @@ Ginkgo parallel process 3 exited before reporting its results.
 - `Output` includes the runtime's panic text and stack under the default interceptor.
 - Two things are still lost: the one-line header of a `fatal error:` (the stack still shows), and anything the process wrote before an `os.Exit`. For those, rerun with `--output-interceptor-mode=none`.
 
-The JSON report carries the same facts. The suite has `SuiteSucceeded: false`, one entry in `SpecialSuiteFailureReasons` per vanished process (naming its exit and the spec it was running), the specs the process finished, and a **failed spec for the one that was in flight** whose `CapturedStdOutErr` is everything the process printed. Find them with:
+The JSON report carries the same facts. The suite has `SuiteSucceeded: false`, one entry in `SpecialSuiteFailureReasons` per vanished process (naming its exit and the spec it was running), the specs the process finished (with their outcome and failure message, but not their captured output or report entries), and a **failed spec for the one that was in flight** whose `CapturedStdOutErr` is everything the process printed. Find them with:
 
 ```bash
 jq '.[].SpecialSuiteFailureReasons' report.json

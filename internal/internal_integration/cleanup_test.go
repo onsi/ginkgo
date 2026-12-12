@@ -245,7 +245,7 @@ var _ = Describe("Cleanup", func() {
 
 						Eventually(rt).Should(HaveTracked("BS1", "BS2", "A", "C-A", "B", "C-B"))
 						Consistently(rt).Should(HaveTracked("BS1", "BS2", "A", "C-A", "B", "C-B"))
-						server.ProcExited(2, "", "")
+						server.ProcExited(2, "", nil)
 						Eventually(rt).Should(HaveTracked("BS1", "BS2", "A", "C-A", "B", "C-B", "C-BS2", "C-BS1"))
 						Eventually(done).Should(BeClosed())
 					})

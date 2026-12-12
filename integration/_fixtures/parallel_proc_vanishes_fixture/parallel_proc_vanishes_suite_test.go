@@ -39,9 +39,20 @@ func vanishIfChosen() {
 	}
 }
 
+// failIfChosen fails the spec on the chosen process, when asked to
+func failIfChosen() {
+	GinkgoHelper()
+	chosen, _ := strconv.Atoi(os.Getenv("PROC_VANISHES_PROC"))
+	if os.Getenv("PROC_VANISHES_FAIL_FIRST") != "" && GinkgoParallelProcess() == chosen {
+		Expect(GinkgoParallelProcess()).To(Equal(0), "failed before the process vanished")
+	}
+}
+
 var _ = Describe("Clusters", func() {
 	It("meets another process (1)", func() { rendezvous("first") })
 	It("meets another process (2)", func() { rendezvous("first") })
+	It("fails before the process vanishes (1)", func() { rendezvous("failing"); failIfChosen() })
+	It("fails before the process vanishes (2)", func() { rendezvous("failing"); failIfChosen() })
 	It("vanishes on the chosen process (1)", func() { rendezvous("second"); vanishIfChosen() })
 	It("vanishes on the chosen process (2)", func() { rendezvous("second"); vanishIfChosen() })
 	It("passes at the end (1)", func() {})

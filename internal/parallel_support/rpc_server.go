@@ -114,6 +114,6 @@ func (server *RPCServer) TreeMismatch() string {
 	return server.handler.treeMismatch()
 }
 
-func (server *RPCServer) ProcExited(proc int, exit string, output string) {
+func (server *RPCServer) ProcExited(proc int, exit string, output func() string) {
 	server.handler.ProcExited(proc, exit, output)
 }

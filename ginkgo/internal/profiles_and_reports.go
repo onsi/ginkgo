@@ -125,18 +125,13 @@ func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIC
 		}
 	}
 
-	// Generate reports for suites in which a parallel process vanished and process 1 therefore wrote none
+	// Process 1 is the only process that writes a suite's report files, so when it vanishes the CLI writes them
 	for _, suite := range reportableSuites.WithState(TestSuiteStateFailed) {
-		if suite.ReportOfVanishedProcs == nil {
+		if suite.ReportOfVanishedPrimaryProc == nil {
 			continue
 		}
 		for _, format := range reportFormats {
-			path := AbsPathForGeneratedAsset(format.ReportName, suite, cliConfig, 0)
-			// process 1 writes the report, so a report that is there, and is not left over from an earlier run, is the more complete one
-			if info, err := os.Stat(path); err == nil && !info.ModTime().Before(suite.ReportOfVanishedProcs.StartTime) {
-				continue
-			}
-			format.GenerateFunc(*suite.ReportOfVanishedProcs, path)
+			format.GenerateFunc(*suite.ReportOfVanishedPrimaryProc, AbsPathForGeneratedAsset(format.ReportName, suite, cliConfig, 0))
 		}
 	}
 

@@ -309,7 +309,7 @@ var _ = Describe("Sending reports to ReportBeforeSuite and ReportAfterSuite node
 				BeforeEach(func() {
 					// proc 2 has reported back and exited
 					client.PostSuiteDidEnd(otherNodeReport)
-					server.ProcExited(2, "", "")
+					server.ProcExited(2, "", nil)
 					success, _ := RunFixture("happy-path", fixture)
 					Ω(success).Should(BeFalse())
 				})
@@ -368,7 +368,7 @@ var _ = Describe("Sending reports to ReportBeforeSuite and ReportAfterSuite node
 
 			Context("when a non-primary proc disappears before it reports", func() {
 				BeforeEach(func() {
-					server.ProcExited(2, "", "") // proc 2 disappears before reporting
+					server.ProcExited(2, "", nil) // proc 2 disappears before reporting
 					success, _ := RunFixture("disappearing-proc-2", fixture)
 					Ω(success).Should(BeFalse())
 				})
@@ -402,7 +402,7 @@ var _ = Describe("Sending reports to ReportBeforeSuite and ReportAfterSuite node
 				BeforeEach(func() {
 					// proc 2 has reported back and exited
 					client.PostSuiteDidEnd(otherNodeReport)
-					server.ProcExited(2, "", "")
+					server.ProcExited(2, "", nil)
 					failInReportBeforeSuiteA = true
 					success, _ := RunFixture("failure-in-report-before-suite-A", fixture)
 					Ω(success).Should(BeFalse())
@@ -467,7 +467,7 @@ var _ = Describe("Sending reports to ReportBeforeSuite and ReportAfterSuite node
 			Context("when proc1 exits before reporting", func() {
 				BeforeEach(func() {
 					// proc1 signals that its ReportBeforeSuites failed
-					server.ProcExited(1, "", "")
+					server.ProcExited(1, "", nil)
 					Eventually(done).Should(BeClosed())
 				})
 

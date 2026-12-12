@@ -206,6 +206,36 @@ var _ = Describe("When a parallel process vanishes while reports are being writt
 		})
 	})
 
+	Context("when the process that vanishes had already failed a spec", func() {
+		It("keeps that spec's failure message in the JSON and JUnit reports", func() {
+			GinkgoT().Setenv("PROC_VANISHES_FAIL_FIRST", "1")
+			_, report, junit := runAndLoadReports("2")
+
+			failed := types.SpecReports(report.SpecReports).WithState(types.SpecStateFailed)
+			Ω(failed).Should(HaveLen(2))
+			earlier := specWithText(report, "fails before the process vanishes (1)")
+			if earlier.State != types.SpecStateFailed {
+				earlier = specWithText(report, "fails before the process vanishes (2)")
+			}
+			Ω(earlier.State).Should(Equal(types.SpecStateFailed))
+			Ω(earlier.ParallelProcess).Should(Equal(2))
+			Ω(earlier.Failure.Message).Should(Equal("failed before the process vanished\nExpected\n    <int>: 2\nto equal\n    <int>: 0"))
+			Ω(earlier.Failure.Location.FileName).Should(HaveSuffix("parallel_proc_vanishes_suite_test.go"))
+			Ω(earlier.CapturedStdOutErr).Should(BeEmpty())
+
+			var failures []string
+			for _, testCase := range junit.TestSuites[0].TestCases {
+				if testCase.Failure != nil {
+					failures = append(failures, testCase.Failure.Message)
+				}
+			}
+			Ω(failures).Should(ConsistOf(
+				ContainSubstring("failed before the process vanished"),
+				ContainSubstring("Parallel process 2 exited before this spec finished"),
+			))
+		})
+	})
+
 	Context("when a non-primary process vanishes in the middle of a spec", func() {
 		It("runs the user's ReportAfterSuite with a partial report, and writes the reports", func() {
 			_, report, junit := runAndLoadReports("2")

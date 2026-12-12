@@ -56,7 +56,7 @@ func (proc *parallelProc) wait(server parallel_support.Server) {
 	proc.hasProgrammaticFocus = exitStatus == types.GINKGO_FOCUS_EXIT_CODE
 
 	// the server learns of the exit first so anything waiting on this process sees it gone before the CLI acts on the result
-	server.ProcExited(proc.number, proc.exitResult, proc.output.String())
+	server.ProcExited(proc.number, proc.exitResult, proc.output.String)
 	close(proc.exited)
 }
 

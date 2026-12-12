@@ -150,7 +150,7 @@ var _ = Describe("Running tests in parallel", func() {
 		go func() {
 			success, _ := suite1.Run("proc 1", Label("TopLevelLabel"), SemVerConstraints{}, ComponentSemVerConstraints{}, nil, "/path/to/suite", failer, reporter, writer, outputInterceptor, interruptHandler, client, noopProgressSignalRegistrar, conf)
 			finished <- success
-			parallelServer.ProcExited(1, "", "")
+			parallelServer.ProcExited(1, "", nil)
 		}()
 
 		//and launch suite 2...
@@ -158,7 +158,7 @@ var _ = Describe("Running tests in parallel", func() {
 		go func() {
 			success, _ := suite2.Run("proc 2", Label("TopLevelLabel"), SemVerConstraints{}, ComponentSemVerConstraints{}, nil, "/path/to/suite", internal.NewFailer(), reporter2, writer, outputInterceptor, interruptHandler, client, noopProgressSignalRegistrar, conf2)
 			finished <- success
-			parallelServer.ProcExited(2, "", "")
+			parallelServer.ProcExited(2, "", nil)
 		}()
 
 		// eventually both suites should finish (and succeed)...

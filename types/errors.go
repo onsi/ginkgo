@@ -611,6 +611,13 @@ func (g ginkgoErrors) ContextsCannotBeUsedInSubtreeTables(cl CodeLocation) error
 
 /* Parallel Synchronization errors */
 
+func (g ginkgoErrors) AggregatedReportUnavailableDueToNodeDisappearing() error {
+	return GinkgoError{
+		Heading: "Test Report unavailable because a Ginkgo parallel process disappeared",
+		Message: "The aggregated report could not be fetched for a ReportAfterSuite node.  A Ginkgo parallel process disappeared before it could finish reporting.",
+	}
+}
+
 func (g ginkgoErrors) SynchronizedBeforeSuiteFailedOnProc1() error {
 	return GinkgoError{
 		Heading: "SynchronizedBeforeSuite failed on Ginkgo parallel process #1",
