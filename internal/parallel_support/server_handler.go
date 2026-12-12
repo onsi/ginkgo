@@ -20,12 +20,20 @@ var voidSender Void
 type MissingProc struct {
 	Proc  int
 	Began bool
+
+	// SpecsDone is the number of specs and suite nodes the process had finished
+	SpecsDone int
+	// Running is what the process was in the middle of, or nil if it was between nodes
+	Running *SpecWillRun
 }
 
 type procState struct {
 	began  bool
 	ended  bool
 	exited bool
+
+	doneCount int
+	inFlight  *SpecWillRun
 }
 
 // ServerHandler is an RPC-compatible handler that is shared between the http server and the rpc server.
@@ -123,9 +131,32 @@ func (handler *ServerHandler) forwardBeginAndHeldReports() {
 	handler.reportHoldingArea = nil
 }
 
+func (handler *ServerHandler) SpecWillRun(msg SpecWillRun, _ *Void) error {
+	handler.lock.Lock()
+	defer handler.lock.Unlock()
+
+	if !handler.validProc(msg.Proc) {
+		return fmt.Errorf("received SpecWillRun from unknown parallel process %d", msg.Proc)
+	}
+	// net/rpc handles every request on its own goroutine, so a SpecWillRun can be handled after the DidRun that finishes it, or after the next one
+	proc := &handler.procs[msg.Proc-1]
+	if msg.Seq > proc.doneCount && (proc.inFlight == nil || msg.Seq > proc.inFlight.Seq) {
+		proc.inFlight = &msg
+	}
+	return nil
+}
+
 func (handler *ServerHandler) DidRun(report types.SpecReport, _ *Void) error {
 	handler.lock.Lock()
 	defer handler.lock.Unlock()
+
+	if handler.validProc(report.ParallelProcess) {
+		proc := &handler.procs[report.ParallelProcess-1]
+		proc.doneCount += 1
+		if proc.inFlight != nil && proc.inFlight.Seq <= proc.doneCount {
+			proc.inFlight = nil
+		}
+	}
 
 	if handler.forwardedBegin {
 		handler.reporter.WillRun(report)
@@ -184,7 +215,7 @@ func (handler *ServerHandler) FinishWithMissingProcs() []MissingProc {
 	missing := []MissingProc{}
 	for i, proc := range handler.procs {
 		if !proc.ended {
-			missing = append(missing, MissingProc{Proc: i + 1, Began: proc.began})
+			missing = append(missing, MissingProc{Proc: i + 1, Began: proc.began, SpecsDone: proc.doneCount, Running: proc.inFlight})
 		}
 	}
 	if len(missing) == 0 || handler.numBegan() == 0 {

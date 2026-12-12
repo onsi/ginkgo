@@ -83,6 +83,10 @@ func (client *httpClient) PostSuiteWillBegin(report types.Report) error {
 	return client.post("/suite-will-begin", report)
 }
 
+func (client *httpClient) PostSpecWillRun(msg SpecWillRun) {
+	go client.post("/spec-will-run", msg)
+}
+
 func (client *httpClient) PostDidRun(report types.SpecReport) error {
 	return client.post("/did-run", report)
 }

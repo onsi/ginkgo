@@ -67,6 +67,7 @@ func reportMissingProcs(w io.Writer, f formatter.Formatter, procs []*parallelPro
 		proc := procs[m.Proc-1]
 		fmt.Fprint(w, f.F("{{bold}}{{red}}Ginkgo parallel process %d exited before reporting its results.{{/}}\n", m.Proc))
 		fmt.Fprintf(w, "  Exit: %s\n", proc.exitResult)
+		fmt.Fprintf(w, "  Running: %s\n", describeRunning(m))
 		fmt.Fprint(w, "  Output:\n")
 		output := strings.TrimSpace(proc.output.String())
 		if output == "" {
@@ -77,6 +78,17 @@ func reportMissingProcs(w io.Writer, f formatter.Formatter, procs []*parallelPro
 		fmt.Fprintln(w)
 	}
 	fmt.Fprint(w, f.Fiw(0, formatter.COLS, "If the output above does not explain the exit, rerun with {{light-gray}}--output-interceptor-mode=none{{/}}: output a process intercepted before an os.Exit, and the header line of a Go {{light-gray}}fatal error:{{/}}, are lost.\n"))
+}
+
+func describeRunning(m parallel_support.MissingProc) string {
+	switch {
+	case !m.Began:
+		return "(it had not started the suite)"
+	case m.Running != nil:
+		return fmt.Sprintf("%s  %s", m.Running.Text, m.Running.Location)
+	default:
+		return fmt.Sprintf("(no spec or suite node was running; it had finished %d)", m.SpecsDone)
+	}
 }
 
 // reportProcOutput prints the output of processes that never reached RunSpecs, which is how a suite skipped before RunSpecs looks

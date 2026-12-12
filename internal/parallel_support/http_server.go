@@ -24,6 +24,7 @@ It then forwards that communication to attached reporters.
 type httpServer struct {
 	listener net.Listener
 	handler  *ServerHandler
+	conns    *connTracker
 }
 
 // Create a new server, automatically selecting a port
@@ -32,9 +33,11 @@ func newHttpServer(parallelTotal int, reporter reporters.Reporter) (*httpServer,
 	if err != nil {
 		return nil, err
 	}
+	conns := &connTracker{}
 	return &httpServer{
-		listener: listener,
+		listener: conns.track(listener),
 		handler:  newServerHandler(parallelTotal, reporter),
+		conns:    conns,
 	}, nil
 }
 
@@ -46,6 +49,7 @@ func (server *httpServer) Start() {
 
 	//streaming endpoints
 	mux.HandleFunc("/suite-will-begin", server.specSuiteWillBegin)
+	mux.HandleFunc("/spec-will-run", server.specWillRun)
 	mux.HandleFunc("/did-run", server.didRun)
 	mux.HandleFunc("/suite-did-end", server.specSuiteDidEnd)
 	mux.HandleFunc("/emit-output", server.emitOutput)
@@ -92,6 +96,7 @@ func (server *httpServer) SetOutputDestination(w io.Writer) {
 }
 
 func (server *httpServer) FinishWithMissingProcs() []MissingProc {
+	server.conns.waitUntilIdle()
 	return server.handler.FinishWithMissingProcs()
 }
 
@@ -135,6 +140,15 @@ func (server *httpServer) specSuiteWillBegin(writer http.ResponseWriter, request
 	}
 
 	server.handleError(server.handler.SpecSuiteWillBegin(report, voidReceiver), writer)
+}
+
+func (server *httpServer) specWillRun(writer http.ResponseWriter, request *http.Request) {
+	var msg SpecWillRun
+	if !server.decode(writer, request, &msg) {
+		return
+	}
+
+	server.handleError(server.handler.SpecWillRun(msg, voidReceiver), writer)
 }
 
 func (server *httpServer) didRun(writer http.ResponseWriter, request *http.Request) {

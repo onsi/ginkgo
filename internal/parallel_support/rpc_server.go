@@ -23,6 +23,7 @@ It then forwards that communication to attached reporters.
 type RPCServer struct {
 	listener net.Listener
 	handler  *ServerHandler
+	conns    *connTracker
 }
 
 // Create a new server, automatically selecting a port
@@ -31,9 +32,11 @@ func newRPCServer(parallelTotal int, reporter reporters.Reporter) (*RPCServer, e
 	if err != nil {
 		return nil, err
 	}
+	conns := &connTracker{}
 	return &RPCServer{
-		listener: listener,
+		listener: conns.track(listener),
 		handler:  newServerHandler(parallelTotal, reporter),
+		conns:    conns,
 	}, nil
 }
 
@@ -75,6 +78,7 @@ func (server *RPCServer) SetOutputDestination(w io.Writer) {
 }
 
 func (server *RPCServer) FinishWithMissingProcs() []MissingProc {
+	server.conns.waitUntilIdle()
 	return server.handler.FinishWithMissingProcs()
 }
 

@@ -20,6 +20,15 @@ var ErrorEarly = fmt.Errorf("early")
 
 var POLLING_INTERVAL = 50 * time.Millisecond
 
+// SpecWillRun tells the server that a process is about to run a spec or suite node.
+// Seq is the process's own 1-based count of the SpecWillRuns it has sent, which is also the number of DidRuns it will have sent once this spec is done.
+type SpecWillRun struct {
+	Proc     int
+	Seq      int
+	Text     string
+	Location types.CodeLocation
+}
+
 type Server interface {
 	Start()
 	Close()
@@ -37,6 +46,7 @@ type Client interface {
 	Close() error
 
 	PostSuiteWillBegin(report types.Report) error
+	PostSpecWillRun(msg SpecWillRun)
 	PostDidRun(report types.SpecReport) error
 	PostSuiteDidEnd(report types.Report) error
 	PostReportBeforeSuiteCompleted(state types.SpecState) error

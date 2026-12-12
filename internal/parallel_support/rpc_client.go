@@ -56,6 +56,11 @@ func (client *rpcClient) PostSuiteWillBegin(report types.Report) error {
 	return client.client.Call("Server.SpecSuiteWillBegin", report, voidReceiver)
 }
 
+// Go writes the request to the socket before returning and the reply is discarded, so the spec never waits on the server
+func (client *rpcClient) PostSpecWillRun(msg SpecWillRun) {
+	client.client.Go("Server.SpecWillRun", msg, &Void{}, nil)
+}
+
 func (client *rpcClient) PostDidRun(report types.SpecReport) error {
 	return client.client.Call("Server.DidRun", report, voidReceiver)
 }

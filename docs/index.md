@@ -2481,11 +2481,12 @@ If a parallel process exits _before_ it reports its results - because it crashed
 ```
 Ginkgo parallel process 3 exited before reporting its results.
   Exit: exit status 2
+  Running: [It] Cluster creates a cluster  /path/to/cluster_test.go:93
   Output:
     ...
 ```
 
-Healthy processes' output is not printed.  A process that is killed by a signal shows the signal as its `Exit`.  Ginkgo intercepts a process's output so it can attach it to the spec that produced it, which means output written just before an `os.Exit` can be lost - if the output does not explain the exit, rerun with `--output-interceptor-mode=none`.
+`Running` names the spec (or suite node, such as `[BeforeSuite]`) the process was in the middle of.  Ginkgo learns this from a small message each process sends, without waiting for a reply, just before it starts a spec - nothing is sent while a spec runs.  Healthy processes' output is not printed.  A process that is killed by a signal shows the signal as its `Exit`.  Ginkgo intercepts a process's output so it can attach it to the spec that produced it, which means output written just before an `os.Exit` can be lost - if the output does not explain the exit, rerun with `--output-interceptor-mode=none`.
 
 We recommend embracing the `ginkgo` CLI as part of your toolchain and workflow.  It's designed to make the process of writing and iterating on complex spec suites as painless as possible.  Consider, for example, the `watch` subcommand:
 

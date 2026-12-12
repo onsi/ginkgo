@@ -80,7 +80,8 @@ type Suite struct {
 	*/
 	selectiveLock *sync.Mutex
 
-	client parallel_support.Client
+	client      parallel_support.Client
+	numWillRuns int
 }
 
 func NewSuite() *Suite {
@@ -673,6 +674,23 @@ func (suite *Suite) isRunningInParallel() bool {
 	return suite.config.ParallelTotal > 1
 }
 
+// willRun announces that the current spec or suite node is about to run.  It must be followed by exactly one processCurrentSpecReport.
+func (suite *Suite) willRun() {
+	suite.reporter.WillRun(suite.currentSpecReport)
+	if suite.isRunningInParallel() {
+		suite.numWillRuns += 1
+		report := suite.currentSpecReport
+		location := report.LeafNodeLocation
+		location.FullStackTrace = ""
+		suite.client.PostSpecWillRun(parallel_support.SpecWillRun{
+			Proc:     suite.config.ParallelProcess,
+			Seq:      suite.numWillRuns,
+			Text:     strings.TrimSpace(fmt.Sprintf("[%s] %s", report.LeafNodeType, report.FullText())),
+			Location: location,
+		})
+	}
+}
+
 func (suite *Suite) processCurrentSpecReport() {
 	suite.reporter.DidRun(suite.currentSpecReport)
 	if suite.isRunningInParallel() {
@@ -802,7 +820,7 @@ func (suite *Suite) runBeforeSuite(numSpecsThatWillBeRun int) {
 		}
 		suite.selectiveLock.Unlock()
 
-		suite.reporter.WillRun(suite.currentSpecReport)
+		suite.willRun()
 		suite.runSuiteNode(beforeSuiteNode)
 		if suite.currentSpecReport.State.Is(types.SpecStateSkipped) {
 			suite.report.SpecialSuiteFailureReasons = append(suite.report.SpecialSuiteFailureReasons, "Suite skipped in BeforeSuite")
@@ -824,7 +842,7 @@ func (suite *Suite) runAfterSuiteCleanup(numSpecsThatWillBeRun int) {
 		}
 		suite.selectiveLock.Unlock()
 
-		suite.reporter.WillRun(suite.currentSpecReport)
+		suite.willRun()
 		suite.runSuiteNode(afterSuiteNode)
 		suite.processCurrentSpecReport()
 	}
@@ -841,7 +859,7 @@ func (suite *Suite) runAfterSuiteCleanup(numSpecsThatWillBeRun int) {
 			}
 			suite.selectiveLock.Unlock()
 
-			suite.reporter.WillRun(suite.currentSpecReport)
+			suite.willRun()
 			suite.runSuiteNode(cleanupNode)
 			suite.processCurrentSpecReport()
 		}
@@ -1020,7 +1038,7 @@ func (suite *Suite) runReportSuiteNodesIfNeedBe(nodeType types.NodeType) {
 		}
 		suite.selectiveLock.Unlock()
 
-		suite.reporter.WillRun(suite.currentSpecReport)
+		suite.willRun()
 		suite.runReportSuiteNode(node, suite.report)
 		suite.processCurrentSpecReport()
 	}

@@ -74,6 +74,10 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 				client = parallel_support.NewClient(server.Address())
 				Eventually(client.Connect).Should(BeTrue())
 
+				originalDrainTimeout := parallel_support.CONNECTION_DRAIN_TIMEOUT
+				parallel_support.CONNECTION_DRAIN_TIMEOUT = 100 * time.Millisecond
+				DeferCleanup(func() { parallel_support.CONNECTION_DRAIN_TIMEOUT = originalDrainTimeout })
+
 				DeferCleanup(server.Close)
 				DeferCleanup(client.Close)
 			})
@@ -172,6 +176,64 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 						Ω(reporter.numEnds.Load()).Should(Equal(int32(1)))
 					})
 				})
+			})
+
+			Describe("Naming the spec each process is running", func() {
+				var msg parallel_support.SpecWillRun
+				var handler *parallel_support.ServerHandler
+
+				BeforeEach(func() {
+					handler = parallel_support.HandlerForServer(server)
+					msg = parallel_support.SpecWillRun{Proc: 2, Seq: 1, Text: "[It] creates a cluster", Location: types.CodeLocation{FileName: "cluster_test.go", LineNumber: 93}}
+				})
+
+				It("learns what a process is running without the process waiting for it, and forgets once the process reports the spec done", func() {
+					client.PostSpecWillRun(msg)
+					Eventually(func() *parallel_support.SpecWillRun { return handler.RunningOn(2) }).Should(Equal(&msg))
+					Ω(handler.RunningOn(1)).Should(BeNil())
+
+					Ω(client.PostDidRun(parallel_support.DidRunReport(2))).Should(Succeed())
+					Ω(handler.RunningOn(2)).Should(BeNil())
+				})
+
+				It("reports what each missing process was running when the suite is finished", func() {
+					Ω(client.PostSuiteWillBegin(endReportForProc(1))).Should(Succeed())
+					Ω(client.PostSuiteWillBegin(endReportForProc(2))).Should(Succeed())
+					Ω(client.PostDidRun(parallel_support.DidRunReport(2))).Should(Succeed())
+					msg.Seq = 2
+					client.PostSpecWillRun(msg)
+					Eventually(func() *parallel_support.SpecWillRun { return handler.RunningOn(2) }).ShouldNot(BeNil())
+					server.ProcExited(1)
+					server.ProcExited(2)
+					server.ProcExited(3)
+
+					missing := server.FinishWithMissingProcs()
+					Ω(missing).Should(Equal([]parallel_support.MissingProc{
+						{Proc: 1, Began: true},
+						{Proc: 2, Began: true, SpecsDone: 1, Running: &msg},
+						{Proc: 3},
+					}))
+				})
+
+				if protocol == "RPC" {
+					It("has everything a process said before it died by the time the suite is finished", func() {
+						parallel_support.CONNECTION_DRAIN_TIMEOUT = 10 * time.Second
+						soloServer, err := parallel_support.NewServer(3, reporter)
+						Ω(err).ShouldNot(HaveOccurred())
+						soloServer.Start()
+						DeferCleanup(soloServer.Close)
+
+						dying := parallel_support.NewClient(soloServer.Address())
+						Ω(dying.Connect()).Should(BeTrue())
+						Ω(dying.PostSuiteWillBegin(endReportForProc(2))).Should(Succeed())
+						dying.PostSpecWillRun(msg)
+						Ω(dying.Close()).Should(Succeed())
+						soloServer.ProcExited(2)
+
+						missing := soloServer.FinishWithMissingProcs()
+						Ω(missing).Should(ContainElement(parallel_support.MissingProc{Proc: 2, Began: true, Running: &msg}))
+					})
+				}
 			})
 
 			Describe("Reporting endpoints", func() {
@@ -595,4 +657,48 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 			})
 		})
 	}
+})
+
+var _ = Describe("The Parallel Support Server's handling of messages that can arrive out of order", func() {
+	var handler *parallel_support.ServerHandler
+
+	willRun := func(proc, seq int) parallel_support.SpecWillRun {
+		return parallel_support.SpecWillRun{Proc: proc, Seq: seq, Text: fmt.Sprintf("spec %d", seq)}
+	}
+
+	BeforeEach(func() {
+		handler = parallel_support.NewServerHandler(3, NewFakeReporter())
+	})
+
+	It("ignores a SpecWillRun that is handled after the DidRun that finishes the spec", func() {
+		Ω(handler.SpecWillRun(willRun(2, 1), nil)).Should(Succeed())
+		Ω(handler.DidRun(parallel_support.DidRunReport(2), nil)).Should(Succeed())
+		Ω(handler.RunningOn(2)).Should(BeNil())
+
+		Ω(handler.SpecWillRun(willRun(2, 1), nil)).Should(Succeed())
+		Ω(handler.RunningOn(2)).Should(BeNil())
+	})
+
+	It("ignores a SpecWillRun that is handled before its own DidRun but only after a later spec has begun", func() {
+		Ω(handler.SpecWillRun(willRun(2, 2), nil)).Should(Succeed())
+		Ω(handler.SpecWillRun(willRun(2, 1), nil)).Should(Succeed())
+		Ω(handler.RunningOn(2).Seq).Should(Equal(2))
+
+		Ω(handler.DidRun(parallel_support.DidRunReport(2), nil)).Should(Succeed())
+		Ω(handler.RunningOn(2).Seq).Should(Equal(2))
+		Ω(handler.DidRun(parallel_support.DidRunReport(2), nil)).Should(Succeed())
+		Ω(handler.RunningOn(2)).Should(BeNil())
+	})
+
+	It("tracks each process separately", func() {
+		Ω(handler.SpecWillRun(willRun(1, 1), nil)).Should(Succeed())
+		Ω(handler.SpecWillRun(willRun(3, 1), nil)).Should(Succeed())
+		Ω(handler.DidRun(parallel_support.DidRunReport(1), nil)).Should(Succeed())
+		Ω(handler.RunningOn(1)).Should(BeNil())
+		Ω(handler.RunningOn(3)).ShouldNot(BeNil())
+	})
+
+	It("rejects a process that does not exist", func() {
+		Ω(handler.SpecWillRun(willRun(4, 1), nil)).ShouldNot(Succeed())
+	})
 })
