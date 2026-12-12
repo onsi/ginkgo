@@ -1,5 +1,13 @@
 ## Unreleased
 
+### Features
+
+### Fixes
+
+### Maintenance
+
+## 2.37.0
+
 This release fixes a long standing painful issue.  Going forward if a parallel process panics, Ginkgos output will include details of the panic and which spec was running on the process at the time.  With this change it should generally no longer be necessary to change settings on the output interceptor (the former workaround).
 
 ### Features
