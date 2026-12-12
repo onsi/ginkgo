@@ -23,6 +23,7 @@ This is the one thing to internalize. Ginkgo compiles the suite once (`go test -
 
 - **Separate processes means separate memory.** Each process has its own copy of every package-level var and closure variable. There is **no shared memory**, so shared-closure specs like `var book` don't race across processes — they each get their own `book`. (Within a process specs still run one at a time.)
 - The flip side: **a `BeforeSuite` runs on every process**, so anything it creates is created N times.
+- **Every process must build the same spec tree.** Specs are handed out by index, so the same specs must have the same text in the same places on every process. Ginkgo checks this before it runs any spec. On a mismatch the suite fails, and the CLI names the first spec at which two processes disagree; `BeforeSuite` and `AfterSuite` still run. The usual culprits are random ids, timestamps or environment in spec text, data that differs between processes, and a tree shaped by `GinkgoParallelProcess()`. Iterating over a map is fine, as long as every process generates the same specs. Put per-process data in `AddReportEntry` or a `Label`, never in spec text.
 - You usually don't care which process runs a spec — except for the integration patterns below, which deliberately shard shared external resources by process index.
 
 ## What the N processes cost

@@ -93,6 +93,22 @@ jq '.[0].SpecReports | map([(.ContainerHierarchyTexts+[.LeafNodeText])|join(" ")
 - **Capture it in code:** a `DeferOnFailure` callback runs before teardown, only on failure; what it records lands in the spec's JSON (`ReportEntries`, `CapturedGinkgoWriterOutput`). → `ginkgo:writing-specs`.
 - **Pause for a human:** `--sleep-on-failure=30m` (serial only) holds the failed spec before teardown until the timer or `^C`. Not for agents or CI.
 
+## When a parallel process vanishes
+
+If a process dies mid-run under `-p` (a panic in a goroutine the spec started, a runtime `fatal error:`, an `os.Exit` in library code, a kill), the JSON report for that suite may be missing or incomplete. **Read the terminal instead.** After the summary, the CLI prints a block for each process that never reported back:
+
+```
+Ginkgo parallel process 3 exited before reporting its results.
+  Exit: exit status 2
+  Running: [It] Cluster creates a cluster  /path/to/cluster_test.go:93
+  Output:
+    panic: ...
+```
+
+- `Running` names the spec, or the suite node such as `[BeforeSuite]`, that was in flight. That is your starting point.
+- `Output` includes the runtime's panic text and stack under the default interceptor.
+- Two things are still lost: the one-line header of a `fatal error:` (the stack still shows), and anything the process wrote before an `os.Exit`. For those, rerun with `--output-interceptor-mode=none`.
+
 ## When it's a hang, not a failure
 
 A stuck spec emits no failure. Get a snapshot of what's running without stopping the suite: send **`SIGINFO` (`Ctrl+\` is `SIGQUIT`; macOS `Ctrl+T` = `SIGINFO`)** or **`SIGUSR1` on Linux** — Ginkgo prints the current node, goroutine stacks, and the last `GinkgoWriter` lines (a *progress report*). Make stuck specs auto-report with `--poll-progress-after=120s --poll-progress-interval=30s` (or per-node `PollProgressAfter`). Progress reports also appear in the JSON. → `ginkgo:timeouts-and-async` for making specs interrupt cleanly.

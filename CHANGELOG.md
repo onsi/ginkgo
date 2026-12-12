@@ -1,7 +1,9 @@
 ## Unreleased
 
+This release fixes a long standing painful issue.  Going forward if a parallel process panics, Ginkgos output will include details of the panic and which spec was running on the process at the time.  With this change it should generally no longer be necessary to change settings on the output interceptor (the former workaround).
+
 ### Features
-- Set `GINKGO_GOBINARY` to use a different Go executable when compiling test suites. (#1400)
+- Set `GINKGO_GOBINARY` to use a different Go executable when compiling test suites. Thanks @kiqicc! (#1400, #1709)
 - Ginkgo now verifies that every parallel process built the same spec tree before it hands out any specs.  A tree that differs between processes - random values or timestamps in spec text, specs generated from data that differs between processes, a tree that depends on `GinkgoParallelProcess()` - used to make specs silently run twice or not at all.  Now no spec runs (`BeforeSuite` and `AfterSuite` nodes still do), the suite fails, and the CLI prints the first spec at which two processes disagree along with the common causes. (#1242)
 
 ### Fixes
@@ -9,8 +11,6 @@
 - When a parallel process exits without reporting its results - a crash, a stray `os.Exit`, a panic in a background goroutine - the Ginkgo CLI now says so right away.  It names the process, how it exited and the spec or suite node it was running, prints that process's output (and only that process's), and still prints the end-of-suite summary, which counts the specs the process finished and the failure.  The report used to appear only after a one-second wait, said Ginkgo "timed out", dumped the output of every process, and printed no summary.  Reports from other processes that were held back until every process had started are no longer lost when one process dies before starting. (#1710)
 - A process that leaves a child running with its stdout inherited no longer keeps the CLI waiting indefinitely after the process exits: the CLI now waits up to two seconds for the process's remaining output.
 - The HTTP parallel protocol (`GINKGO_PARALLEL_PROTOCOL=HTTP`) no longer panics with a nil pointer dereference when a process emits output after the CLI's server has gone away.
-
-### Maintenance
 
 ## 2.36.0
 
