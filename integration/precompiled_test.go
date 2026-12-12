@@ -56,6 +56,32 @@ var _ = Describe("ginkgo build", func() {
 	})
 })
 
+var _ = Describe("ginkgo build with GINKGO_GOBINARY", Label("build"), func() {
+	BeforeEach(func() {
+		fm.MountFixture("passing_ginkgo_tests")
+	})
+
+	It("uses the specified executable for test compilation", func() {
+		wrapper := fm.AbsPathTo("passing_ginkgo_tests", "custom go.exe")
+		output, err := exec.Command("go", "build", "-o", wrapper, "./_fixtures/custom_go_fixture").CombinedOutput()
+		Ω(err).ShouldNot(HaveOccurred(), string(output))
+		GinkgoT().Setenv("GINKGO_GOBINARY", wrapper)
+
+		session := startGinkgo(fm.PathTo("passing_ginkgo_tests"), "build")
+		Eventually(session).Should(gexec.Exit(0))
+		Ω(fm.ContentOf("passing_ginkgo_tests", "invocations")).Should(MatchRegexp("^test -c [^\n]+\n$"))
+		Ω(fm.PathTo("passing_ginkgo_tests", "passing_ginkgo_tests.test")).Should(BeAnExistingFile())
+	})
+
+	It("reports a compilation error when the executable does not exist", func() {
+		GinkgoT().Setenv("GINKGO_GOBINARY", fm.AbsPathTo("passing_ginkgo_tests", "missing-go"))
+
+		session := startGinkgo(fm.PathTo("passing_ginkgo_tests"), "build")
+		Eventually(session).Should(gexec.Exit(1))
+		Ω(string(session.Out.Contents())).Should(ContainSubstring("missing-go"))
+	})
+})
+
 var _ = Describe("ginkgo build with multiple suites", Label("build"), func() {
 	It("should correctly report multiple test binaries", func() {
 		fm.MountFixture("build_reporting")

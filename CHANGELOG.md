@@ -1,6 +1,7 @@
 ## Unreleased
 
 ### Features
+- Set `GINKGO_GOBINARY` to use a different Go executable when compiling test suites. (#1400)
 
 ### Fixes
 
