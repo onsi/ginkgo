@@ -22,7 +22,7 @@ var ErrorTreeMismatch = fmt.Errorf("parallel processes built different spec tree
 var POLLING_INTERVAL = 50 * time.Millisecond
 
 // SuiteWillBeginMessage is what a process sends when it begins its suite.  SpecIdentities holds one string for every spec in the
-// process's tree, in tree order, so the server can verify that every process built the same tree.
+// process's tree, sorted, so the server can verify that every process built the same specs.
 type SuiteWillBeginMessage struct {
 	Report         types.Report
 	SpecIdentities []string
@@ -43,7 +43,6 @@ type Server interface {
 	Address() string
 	ProcExited(proc int)
 	GetSuiteDone() chan any
-	SuiteDidBegin() bool
 	FinishWithMissingProcs() []MissingProc
 	TreeMismatch() string
 	GetOutputDestination() io.Writer

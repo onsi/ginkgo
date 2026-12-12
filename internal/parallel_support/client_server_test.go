@@ -82,14 +82,6 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 				DeferCleanup(client.Close)
 			})
 
-			Describe("SuiteDidBegin", func() {
-				It("is false until any process has reported SuiteWillBegin, then true", func() {
-					Ω(server.SuiteDidBegin()).Should(BeFalse())
-					Ω(client.PostSuiteWillBegin(endReportForProc(1), nil)).Should(Succeed())
-					Ω(server.SuiteDidBegin()).Should(BeTrue())
-				})
-			})
-
 			Describe("FinishWithMissingProcs", func() {
 				var specReportA, specReportB types.SpecReport
 
@@ -133,7 +125,11 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 					It("counts the specs the missing process finished, without keeping their output", func() {
 						passed := types.SpecReport{ParallelProcess: 3, LeafNodeType: types.NodeTypeIt, LeafNodeText: "passed", State: types.SpecStatePassed, CapturedStdOutErr: "bulky"}
-						failed := types.SpecReport{ParallelProcess: 3, LeafNodeType: types.NodeTypeIt, LeafNodeText: "failed", State: types.SpecStateFailed, Failure: types.Failure{Message: "boom"}, CapturedStdOutErr: "bulky"}
+						failed := types.SpecReport{
+							ParallelProcess: 3, LeafNodeType: types.NodeTypeIt, LeafNodeText: "failed", LeafNodeLocation: types.CodeLocation{FileName: "a_test.go", LineNumber: 7},
+							ContainerHierarchyTexts: []string{"container"}, State: types.SpecStateFailed, CapturedStdOutErr: "bulky",
+							Failure: types.Failure{Message: "boom", Location: types.CodeLocation{FileName: "a_test.go", LineNumber: 9}, FailureNodeContext: types.FailureNodeIsLeafNode, FailureNodeType: types.NodeTypeIt},
+						}
 						Ω(client.PostDidRun(passed)).Should(Succeed())
 						Ω(client.PostDidRun(failed)).Should(Succeed())
 
@@ -141,7 +137,13 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 						reports := types.SpecReports(reporter.End.SpecReports)
 						Ω(reports.WithLeafNodeType(types.NodeTypeIt).CountWithState(types.SpecStatePassed)).Should(Equal(1))
 						Ω(reports.WithState(types.SpecStateFailed)).Should(HaveLen(1))
-						Ω(reports.WithState(types.SpecStateFailed)[0].Failure.Message).Should(Equal("boom"))
+						summarized := reports.WithState(types.SpecStateFailed)[0]
+						Ω(summarized.ContainerHierarchyTexts).Should(Equal([]string{"container"}))
+						Ω(summarized.LeafNodeText).Should(Equal("failed"))
+						Ω(summarized.LeafNodeLocation).Should(Equal(failed.LeafNodeLocation))
+						Ω(summarized.Failure.Location).Should(Equal(failed.Failure.Location))
+						Ω(summarized.Failure.FailureNodeContext).Should(Equal(types.FailureNodeIsLeafNode))
+						Ω(summarized.Failure.Message).Should(BeEmpty())
 						for _, report := range reports {
 							Ω(report.CapturedStdOutErr).Should(BeEmpty())
 						}
@@ -725,7 +727,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 							diagnostic := server.TreeMismatch()
 							Ω(diagnostic).Should(HavePrefix("Ginkgo's parallel processes built different spec trees"))
-							Ω(diagnostic).Should(ContainSubstring("The first difference is at spec 2 of 2:"))
+							Ω(diagnostic).Should(ContainSubstring("The first difference, comparing specs sorted by text and location, is at spec 2 of 2:"))
 							Ω(diagnostic).Should(ContainSubstring("proc 1:  B  (a_test.go:2)"))
 							Ω(diagnostic).Should(ContainSubstring("proc 3:  B changed  (a_test.go:2)"))
 							Ω(diagnostic).Should(ContainSubstring("GinkgoParallelProcess()"))
@@ -749,7 +751,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 							_, err := client.FetchNextCounter()
 							Ω(err).Should(MatchError(parallel_support.ErrorTreeMismatch))
 							diagnostic := server.TreeMismatch()
-							Ω(diagnostic).Should(ContainSubstring("The first difference is at spec 3 of 3:"))
+							Ω(diagnostic).Should(ContainSubstring("The first difference, comparing specs sorted by text and location, is at spec 3 of 3:"))
 							Ω(diagnostic).Should(ContainSubstring("proc 1:  (no spec: this process's tree ends after 2 specs)"))
 							Ω(diagnostic).Should(ContainSubstring("proc 3:  C  (a_test.go:3)"))
 						})

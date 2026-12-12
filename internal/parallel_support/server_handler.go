@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/onsi/ginkgo/v2/reporters"
@@ -39,7 +40,68 @@ type procState struct {
 	specIdentities []string
 
 	// just enough of each finished spec to count it in the summary should this process vanish; dropped once the process reports its end
-	finishedSpecs []types.SpecReport
+	finishedSpecs []finishedSpec
+}
+
+// finishedSpec holds what the summary reads to count a spec: its state, node type and attempts.
+// A failed spec also keeps what the summary reads to describe it: its names, labels and locations, and where it failed.
+type finishedSpec struct {
+	state                 types.SpecState
+	leafNodeType          types.NodeType
+	numAttempts           int
+	maxFlakeAttempts      int
+	maxMustPassRepeatedly int
+	failed                *types.SpecReport
+}
+
+func summarizeFinishedSpec(report types.SpecReport) finishedSpec {
+	summary := finishedSpec{
+		state:                 report.State,
+		leafNodeType:          report.LeafNodeType,
+		numAttempts:           report.NumAttempts,
+		maxFlakeAttempts:      report.MaxFlakeAttempts,
+		maxMustPassRepeatedly: report.MaxMustPassRepeatedly,
+	}
+	if report.Failed() {
+		summary.failed = &types.SpecReport{
+			ContainerHierarchyTexts:                      report.ContainerHierarchyTexts,
+			ContainerHierarchyLocations:                  report.ContainerHierarchyLocations,
+			ContainerHierarchyLabels:                     report.ContainerHierarchyLabels,
+			ContainerHierarchySemVerConstraints:          report.ContainerHierarchySemVerConstraints,
+			ContainerHierarchyComponentSemVerConstraints: report.ContainerHierarchyComponentSemVerConstraints,
+			LeafNodeType:                                 report.LeafNodeType,
+			LeafNodeText:                                 report.LeafNodeText,
+			LeafNodeLocation:                             report.LeafNodeLocation,
+			LeafNodeLabels:                               report.LeafNodeLabels,
+			LeafNodeSemVerConstraints:                    report.LeafNodeSemVerConstraints,
+			LeafNodeComponentSemVerConstraints:           report.LeafNodeComponentSemVerConstraints,
+			State:                                        report.State,
+			NumAttempts:                                  report.NumAttempts,
+			MaxFlakeAttempts:                             report.MaxFlakeAttempts,
+			MaxMustPassRepeatedly:                        report.MaxMustPassRepeatedly,
+			Failure: types.Failure{
+				FailureNodeContext:        report.Failure.FailureNodeContext,
+				FailureNodeType:           report.Failure.FailureNodeType,
+				FailureNodeLocation:       report.Failure.FailureNodeLocation,
+				FailureNodeContainerIndex: report.Failure.FailureNodeContainerIndex,
+				Location:                  report.Failure.Location,
+			},
+		}
+	}
+	return summary
+}
+
+func (spec finishedSpec) specReport() types.SpecReport {
+	if spec.failed != nil {
+		return *spec.failed
+	}
+	return types.SpecReport{
+		State:                 spec.state,
+		LeafNodeType:          spec.leafNodeType,
+		NumAttempts:           spec.numAttempts,
+		MaxFlakeAttempts:      spec.maxFlakeAttempts,
+		MaxMustPassRepeatedly: spec.maxMustPassRepeatedly,
+	}
 }
 
 // ServerHandler is an RPC-compatible handler that is shared between the http server and the rpc server.
@@ -54,11 +116,11 @@ type ServerHandler struct {
 	beforeSuiteState       BeforeSuiteState
 	reportBeforeSuiteState types.SpecState
 	shouldAbort            bool
-	counter                int
+	counter                atomic.Int64
 
 	procs []procState
 
-	treeChecked       bool
+	treeChecked       atomic.Bool
 	treeDiagnostic    string
 	finished          bool
 	forwardedBegin    bool
@@ -100,13 +162,6 @@ func (handler *ServerHandler) numEnded() int {
 
 func (handler *ServerHandler) validProc(proc int) bool {
 	return proc >= 1 && proc <= len(handler.procs)
-}
-
-// suiteDidBegin reports whether any process has called SpecSuiteWillBegin, i.e. reached RunSpecs and started the suite
-func (handler *ServerHandler) suiteDidBegin() bool {
-	handler.lock.Lock()
-	defer handler.lock.Unlock()
-	return handler.numBegan() > 0
 }
 
 func (handler *ServerHandler) SpecSuiteWillBegin(msg SuiteWillBeginMessage, _ *Void) error {
@@ -167,7 +222,7 @@ func (handler *ServerHandler) DidRun(report types.SpecReport, _ *Void) error {
 	if handler.validProc(report.ParallelProcess) {
 		proc := &handler.procs[report.ParallelProcess-1]
 		proc.doneCount += 1
-		proc.finishedSpecs = append(proc.finishedSpecs, summarizeForVanishedProc(report))
+		proc.finishedSpecs = append(proc.finishedSpecs, summarizeFinishedSpec(report))
 		if proc.inFlight != nil && proc.inFlight.Seq <= proc.doneCount {
 			proc.inFlight = nil
 		}
@@ -181,24 +236,6 @@ func (handler *ServerHandler) DidRun(report types.SpecReport, _ *Void) error {
 	}
 
 	return nil
-}
-
-// summarizeForVanishedProc keeps what the summary needs to count a spec, and for a failure what it needs to describe it, and drops the bulky rest
-func summarizeForVanishedProc(report types.SpecReport) types.SpecReport {
-	summary := types.SpecReport{
-		LeafNodeType:          report.LeafNodeType,
-		State:                 report.State,
-		ParallelProcess:       report.ParallelProcess,
-		NumAttempts:           report.NumAttempts,
-		MaxFlakeAttempts:      report.MaxFlakeAttempts,
-		MaxMustPassRepeatedly: report.MaxMustPassRepeatedly,
-	}
-	if report.Failed() {
-		summary = report
-		summary.CapturedGinkgoWriterOutput, summary.CapturedStdOutErr = "", ""
-		summary.ReportEntries, summary.ProgressReports, summary.SpecEvents = nil, nil, nil
-	}
-	return summary
 }
 
 func (handler *ServerHandler) SpecSuiteDidEnd(report types.Report, _ *Void) error {
@@ -267,7 +304,9 @@ func (handler *ServerHandler) FinishWithMissingProcs() []MissingProc {
 	}
 	report.SuiteSucceeded = false
 	for _, m := range missing {
-		report.SpecReports = append(report.SpecReports, handler.procs[m.Proc-1].finishedSpecs...)
+		for _, spec := range handler.procs[m.Proc-1].finishedSpecs {
+			report.SpecReports = append(report.SpecReports, spec.specReport())
+		}
 		report.SpecialSuiteFailureReasons = append(report.SpecialSuiteFailureReasons, fmt.Sprintf("Parallel process %d exited before reporting its results", m.Proc))
 	}
 
@@ -374,24 +413,30 @@ func (handler *ServerHandler) AggregatedNonprimaryProcsReport(_ Void, report *ty
 }
 
 func (handler *ServerHandler) Counter(_ Void, counter *int) error {
-	handler.lock.Lock()
-	defer handler.lock.Unlock()
-
-	// all procs must have shown their tree before work is handed out, so a tree that differs between procs is caught before any spec runs
-	for !handler.everyProcBeganOrExited() {
-		handler.cond.Wait()
-	}
-	if !handler.treeChecked {
-		handler.treeChecked = true
-		handler.treeDiagnostic = handler.compareSpecTrees()
+	// once the tree check has run the counter no longer needs the shared lock, which is held while the reporter renders
+	if !handler.treeChecked.Load() {
+		handler.checkSpecTrees()
 	}
 	if handler.treeDiagnostic != "" {
 		return ErrorTreeMismatch
 	}
 
-	*counter = handler.counter
-	handler.counter++
+	*counter = int(handler.counter.Add(1) - 1)
 	return nil
+}
+
+// checkSpecTrees waits until all procs have shown their tree, so a tree that differs between procs is caught before any spec runs, then compares them once
+func (handler *ServerHandler) checkSpecTrees() {
+	handler.lock.Lock()
+	defer handler.lock.Unlock()
+
+	for !handler.everyProcBeganOrExited() {
+		handler.cond.Wait()
+	}
+	if !handler.treeChecked.Load() {
+		handler.treeDiagnostic = handler.compareSpecTrees()
+		handler.treeChecked.Store(true)
+	}
 }
 
 func (handler *ServerHandler) everyProcBeganOrExited() bool {
@@ -446,7 +491,7 @@ func describeTreeDifference(procA int, treeA []string, procB int, treeB []string
 
 	out := &strings.Builder{}
 	fmt.Fprintf(out, "Ginkgo's parallel processes built different spec trees, so specs cannot be shared between them.\n\n")
-	fmt.Fprintf(out, "  The first difference is at spec %d of %d:\n", index+1, max(len(treeA), len(treeB)))
+	fmt.Fprintf(out, "  The first difference, comparing specs sorted by text and location, is at spec %d of %d:\n", index+1, max(len(treeA), len(treeB)))
 	fmt.Fprintf(out, "    proc %d:  %s\n", procA, specAt(treeA))
 	fmt.Fprintf(out, "    proc %d:  %s\n\n", procB, specAt(treeB))
 	fmt.Fprintf(out, "Every parallel process must construct an identical tree: the same specs, with the same text, in the same places.\n")

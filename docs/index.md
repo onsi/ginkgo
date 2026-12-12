@@ -2301,17 +2301,17 @@ First, the Ginkgo CLI compiles a single test binary (via `go test -c`).  It then
 
 Each of these processes then enters the Tree Construction Phase and all processes generate an identical spec tree and, therefore, an identical list of specs to run.  The processes then enter the Run Phase and start running their specs.  They coordinate via the Ginkgo CLI (which acts a server) to figure out the next spec to run, and report to the CLI as specs finish running.  The CLI then takes care of generating a single coherent output stream of the running specs.  In essence, this is a simple map-reduce system with the CLI playing the role of a centralized server.
 
-Because Ginkgo hands out specs to processes by index, every parallel process must build the same spec tree: the same specs, with the same text, in the same places.  (The order in which specs are added to the tree does not matter: Ginkgo sorts them by file, line and text, so generating specs by iterating over a map is fine as long as every process generates the same ones.)  Ginkgo checks this before any spec runs.  If the processes disagree, no specs run, the suite fails, and the CLI prints the first spec at which two processes differ:
+Because Ginkgo hands out specs to processes by index, every parallel process must build the same spec tree: the same specs, with the same text, in the same places.  (The order in which specs are added to the tree does not matter, even inside an `Ordered` container, so generating specs by iterating over a map is fine as long as every process generates the same ones.)  Ginkgo checks this before any spec runs, by comparing the text and location of every spec.  If the processes disagree, no spec runs and the suite fails - `BeforeSuite`, `SynchronizedBeforeSuite` and `AfterSuite` nodes still run - and the CLI prints the first spec at which two processes differ:
 
 ```
 Ginkgo's parallel processes built different spec trees, so specs cannot be shared between them.
 
-  The first difference is at spec 37 of 412:
+  The first difference, comparing specs sorted by text and location, is at spec 37 of 412:
     proc 1:  Library books are checked out 7f3a  (library_test.go:42)
     proc 3:  Library books are checked out c91e  (library_test.go:42)
 ```
 
-The usual causes are random values, timestamps or environment in the text of a spec or container, specs generated from data that differs between processes (a map with random keys, say), and a tree whose shape depends on `GinkgoParallelProcess()`.  Keep the tree deterministic and attach per-process data to a spec with [`AddReportEntry`](#attaching-data-to-reports) or a `Label` instead of its text.
+The usual causes are random values, timestamps or environment in the text of a spec or container, specs generated from data that differs between processes (a map with random keys, say), and a tree whose shape depends on `GinkgoParallelProcess()`.  Keep the tree deterministic and attach per-process data to a spec with [`AddReportEntry`](#attaching-data-to-reports) or a `Label` instead of its text.  Decorators such as `Ordered` and `Serial` are not part of the comparison, so applying them differently on different processes is not detected.
 
 Ginkgo only distributes _specs_.  If your package also contains plain Go `testing` tests, examples, or fuzz seeds alongside your Ginkgo suite, Ginkgo does not want them running `N` times.  When the CLI can identify your suite's entrypoint - the one `Test` function that calls `RunSpecs` - it tells processes `2` through `N` to run only that function (via `--test.run=^TestEntry$`), so plain Go tests, examples, and fuzz seeds run just once, on process `1`.  The CLI works out the entrypoint when it compiles your suite and embeds it in the test binary, so this works for precompiled binaries built with `ginkgo build` too.
 
@@ -2488,7 +2488,7 @@ Any plain Go tests, examples, or fuzz seeds in your package run once under `go t
 
 If Ginkgo reports a successful suite but a parallel process exits unsuccessfully (for example, because a plain Go test or example failed), the CLI prints that process's output to help identify the failure.
 
-If a parallel process exits _before_ it reports its results - because it crashed, called `os.Exit`, or was killed - Ginkgo does not wait around.  Once every process has exited, the CLI fails the suite, prints the usual summary (counting what the surviving processes ran), and then, for each process that never reported back, prints how it exited and the output it produced:
+If a parallel process exits _before_ it reports its results - because it crashed, called `os.Exit`, or was killed - Ginkgo does not wait around.  Once every process has exited, the CLI fails the suite, prints the usual summary (counting what the surviving processes ran and what the process that vanished had finished), and then, for each process that never reported back, prints how it exited and the output it produced:
 
 ```
 Ginkgo parallel process 3 exited before reporting its results.

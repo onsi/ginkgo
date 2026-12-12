@@ -814,15 +814,14 @@ func (suite *Suite) runSpecs(description string, suiteLabels Labels, suiteSemVer
 	return suite.report.SuiteSucceeded
 }
 
-// specIdentities describes every spec by its full text and location, in the order Ginkgo sorts specs before handing them out, so that
-// processes can compare the trees they built.  Specs that merely differ in the order they were added to the tree (iterating over a map) still match.
+// specIdentities describes every spec by its full text and location, sorted so that processes can compare the specs they built as a multiset.
+// Insertion order inside an Ordered container may differ between processes (iterating over a map) and doesn't change how specs are shared.
 func specIdentities(specs Specs) []string {
-	sortableSpecs := NewSortableSpecs(specs)
-	sort.Sort(sortableSpecs)
 	identities := make([]string, len(specs))
-	for i, idx := range sortableSpecs.Indexes {
-		identities[i] = specs[idx].Text() + "  (" + specs[idx].FirstNodeWithType(types.NodeTypeIt).CodeLocation.String() + ")"
+	for i := range specs {
+		identities[i] = specs[i].Text() + "  (" + specs[i].FirstNodeWithType(types.NodeTypeIt).CodeLocation.String() + ")"
 	}
+	sort.Strings(identities)
 	return identities
 }
 

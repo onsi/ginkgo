@@ -133,6 +133,25 @@ var _ = Describe("Checking that parallel procs built the same spec tree", func()
 		}
 	})
 
+	It("treats trees as the same when specs were added in a different order inside an Ordered container", func() {
+		success := RunFixtureInParallel("same specs, different order, ordered", func(proc int) {
+			names := []string{"A", "B", "C", "D"}
+			if proc == 2 {
+				names = []string{"D", "C", "B", "A"}
+			}
+			Describe("container", Ordered, func() {
+				for _, name := range names {
+					It(name, rt.T(name))
+				}
+			})
+		})
+		Ω(success).Should(BeTrue())
+		Ω(server.TreeMismatch()).Should(BeEmpty())
+		for _, name := range []string{"A", "B", "C", "D"} {
+			Ω(rt).Should(HaveRun(name))
+		}
+	})
+
 	It("fails every proc without running any spec when the trees differ", func() {
 		success := RunFixtureInParallel("different trees", func(proc int) {
 			It("A", rt.T("A"))
@@ -142,7 +161,7 @@ var _ = Describe("Checking that parallel procs built the same spec tree", func()
 		Ω(success).Should(BeFalse())
 		Ω(rt).Should(HaveTracked())
 		Ω(reporter.End.SpecialSuiteFailureReasons).Should(ContainElement("Parallel processes built different spec trees"))
-		Ω(server.TreeMismatch()).Should(ContainSubstring("The first difference is at spec 2 of 3:"))
+		Ω(server.TreeMismatch()).Should(ContainSubstring("The first difference, comparing specs sorted by text and location, is at spec 2 of 3:"))
 		Ω(server.TreeMismatch()).Should(ContainSubstring("proc 1:  B for proc 1  ("))
 		Ω(server.TreeMismatch()).Should(ContainSubstring("proc 2:  B for proc 2  ("))
 	})
