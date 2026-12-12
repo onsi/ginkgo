@@ -2,7 +2,6 @@ package interceptor_crash_fixture_test
 
 import (
 	"testing"
-	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -24,7 +23,7 @@ var _ = Describe("specs", func() {
 
 	It("crashes the process from a background goroutine", func() {
 		go func() { panic("boom from a background goroutine") }()
-		time.Sleep(time.Second)
+		select {}
 	})
 
 	It("passes C", func() {

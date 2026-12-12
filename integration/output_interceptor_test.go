@@ -84,7 +84,7 @@ var _ = Describe("OutputInterceptor", MarkSlow, func() {
 
 				output := string(sess.Out.Contents()) + string(sess.Err.Contents())
 				Ω(output).Should(ContainSubstring("panic: boom from a background goroutine"))
-				Ω(output).Should(ContainSubstring("goroutine "))
+				Ω(output).Should(MatchRegexp(`goroutine \d+ \[running\]`))
 			})
 		}
 	})
