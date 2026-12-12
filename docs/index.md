@@ -3865,6 +3865,8 @@ So far we've covered writing and running specs in individual suites.  Of course,
 
 When you run `ginkgo` the Ginkgo CLI first looks for a spec suite in the current directory.  If it finds one, it runs `go test -c` to compile the suite and generate a `.test` binary.  It then invokes the binary directly, passing along any necessary flags to correctly configure it.  In the case of parallel specs, the CLI will configure and spin up multiple copies of the binary and act as a server to coordinate running specs in parallel.
 
+To compile suites with a different Go executable, set `GINKGO_GOBINARY` to its name or absolute path (for example, `GINKGO_GOBINARY=xgo ginkgo`).  Ginkgo passes the same `test -c` arguments to that executable.  Other Go commands still use `go` from your `PATH`.
+
 You can have `ginkgo` run multiple spec suites by pointing it at multiple package locations (i.e. directories) like so:
 
 ```bash
