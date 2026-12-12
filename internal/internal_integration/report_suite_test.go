@@ -292,6 +292,7 @@ var _ = Describe("Sending reports to ReportBeforeSuite and ReportAfterSuite node
 			SetUpForParallel(2)
 
 			otherNodeReport = types.Report{
+				SuiteConfig: types.SuiteConfig{ParallelProcess: 2},
 				SpecReports: types.SpecReports{
 					types.SpecReport{LeafNodeText: "E", LeafNodeLocation: cl, State: types.SpecStatePassed, LeafNodeType: types.NodeTypeIt},
 					types.SpecReport{LeafNodeText: "F", LeafNodeLocation: cl, State: types.SpecStateSkipped, LeafNodeType: types.NodeTypeIt},
@@ -308,7 +309,7 @@ var _ = Describe("Sending reports to ReportBeforeSuite and ReportAfterSuite node
 				BeforeEach(func() {
 					// proc 2 has reported back and exited
 					client.PostSuiteDidEnd(otherNodeReport)
-					close(exitChannels[2])
+					server.ProcExited(2)
 					success, _ := RunFixture("happy-path", fixture)
 					Ω(success).Should(BeFalse())
 				})
@@ -361,15 +362,13 @@ var _ = Describe("Sending reports to ReportBeforeSuite and ReportAfterSuite node
 					}()
 					Consistently(done).ShouldNot(BeClosed())
 					client.PostSuiteDidEnd(otherNodeReport)
-					Consistently(done).ShouldNot(BeClosed())
-					close(exitChannels[2])
 					Eventually(done).Should(BeClosed())
 				})
 			})
 
 			Context("when a non-primary proc disappears before it reports", func() {
 				BeforeEach(func() {
-					close(exitChannels[2]) // proc 2 disappears before reporting
+					server.ProcExited(2) // proc 2 disappears before reporting
 					success, _ := RunFixture("disappearing-proc-2", fixture)
 					Ω(success).Should(BeFalse())
 				})
@@ -393,7 +392,7 @@ var _ = Describe("Sending reports to ReportBeforeSuite and ReportAfterSuite node
 				BeforeEach(func() {
 					// proc 2 has reported back and exited
 					client.PostSuiteDidEnd(otherNodeReport)
-					close(exitChannels[2])
+					server.ProcExited(2)
 					failInReportBeforeSuiteA = true
 					success, _ := RunFixture("failure-in-report-before-suite-A", fixture)
 					Ω(success).Should(BeFalse())
@@ -458,7 +457,7 @@ var _ = Describe("Sending reports to ReportBeforeSuite and ReportAfterSuite node
 			Context("when proc1 exits before reporting", func() {
 				BeforeEach(func() {
 					// proc1 signals that its ReportBeforeSuites failed
-					close(exitChannels[1])
+					server.ProcExited(1)
 					Eventually(done).Should(BeClosed())
 				})
 

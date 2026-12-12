@@ -46,8 +46,6 @@ func (client *rpcClient) poll(method string, data any) error {
 			time.Sleep(POLLING_INTERVAL)
 		case ErrorGone.Error():
 			return ErrorGone
-		case ErrorFailed.Error():
-			return ErrorFailed
 		default:
 			return err
 		}

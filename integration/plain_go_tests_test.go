@@ -202,7 +202,7 @@ var _ = Describe("Running plain Go tests alongside a parallel suite", func() {
 			fm.MountFixture("parallel_proc_exits")
 			session := startGinkgo(fm.PathTo("parallel_proc_exits"), "--no-color", "--procs=2")
 			Eventually(session).Should(gexec.Exit(1))
-			Ω(string(session.Err.Contents())).Should(ContainSubstring("Ginkgo timed out waiting for all parallel procs to report back"))
+			Ω(string(session.Err.Contents())).Should(ContainSubstring("Ginkgo parallel process 2 exited before reporting its results"))
 		})
 	})
 

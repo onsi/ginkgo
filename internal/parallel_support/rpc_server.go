@@ -74,6 +74,10 @@ func (server *RPCServer) SetOutputDestination(w io.Writer) {
 	server.handler.outputDestination = w
 }
 
-func (server *RPCServer) RegisterAlive(node int, alive func() bool) {
-	server.handler.registerAlive(node, alive)
+func (server *RPCServer) FinishWithMissingProcs() []MissingProc {
+	return server.handler.FinishWithMissingProcs()
+}
+
+func (server *RPCServer) ProcExited(proc int) {
+	server.handler.ProcExited(proc)
 }

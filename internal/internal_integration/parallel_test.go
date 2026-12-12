@@ -119,7 +119,7 @@ var _ = Describe("Running tests in parallel", func() {
 		meetOtherProc := newRendezvous()
 		//set up configuration for proc 1 and proc 2
 
-		//SetUpForParallel starts up a server, sets up a client, and sets up the exitChannels map - they're all cleaned up automatically after the test
+		//SetUpForParallel starts up a server and sets up a client - they're all cleaned up automatically after the test
 		SetUpForParallel(2)
 
 		conf.ParallelProcess = 1
@@ -145,21 +145,20 @@ var _ = Describe("Running tests in parallel", func() {
 		})
 
 		finished := make(chan bool)
-		exit1 := exitChannels[1] //avoid a race around exitChannels access in a separate goroutine
+		parallelServer := server //avoid a race around server access in a separate goroutine
 		//now launch suite 1...
 		go func() {
 			success, _ := suite1.Run("proc 1", Label("TopLevelLabel"), SemVerConstraints{}, ComponentSemVerConstraints{}, nil, "/path/to/suite", failer, reporter, writer, outputInterceptor, interruptHandler, client, noopProgressSignalRegistrar, conf)
 			finished <- success
-			close(exit1)
+			parallelServer.ProcExited(1)
 		}()
 
 		//and launch suite 2...
 		reporter2 = NewFakeReporter()
-		exit2 := exitChannels[2] //avoid a race around exitChannels access in a separate goroutine
 		go func() {
 			success, _ := suite2.Run("proc 2", Label("TopLevelLabel"), SemVerConstraints{}, ComponentSemVerConstraints{}, nil, "/path/to/suite", internal.NewFailer(), reporter2, writer, outputInterceptor, interruptHandler, client, noopProgressSignalRegistrar, conf2)
 			finished <- success
-			close(exit2)
+			parallelServer.ProcExited(2)
 		}()
 
 		// eventually both suites should finish (and succeed)...

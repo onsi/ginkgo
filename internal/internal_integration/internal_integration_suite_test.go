@@ -40,7 +40,6 @@ var outputInterceptor *FakeOutputInterceptor
 
 var server parallel_support.Server
 var client parallel_support.Client
-var exitChannels map[int]chan any
 
 var triggerProgressSignal func()
 
@@ -76,7 +75,7 @@ var _ = BeforeEach(func() {
 	conf.RandomSeed = 17
 	conf.GracePeriod = 30 * time.Second
 
-	server, client, exitChannels = nil, nil, nil
+	server, client = nil, nil
 })
 
 /* Helpers to set up and run test fixtures using the Ginkgo DSL */
@@ -91,7 +90,7 @@ func WithSuite(suite *internal.Suite, callback func()) {
 
 func SetUpForParallel(parallelTotal int) {
 	conf.ParallelTotal = parallelTotal
-	server, client, exitChannels = SetUpServerAndClient(conf.ParallelTotal)
+	server, client = SetUpServerAndClient(conf.ParallelTotal)
 
 	conf.ParallelHost = server.Address()
 }
@@ -130,14 +129,13 @@ func RunFixtureInParallel(description string, callback func(proc int)) bool {
 		proc := proc
 		c := conf //make a copy
 		c.ParallelProcess = proc
-		exit := exitChannels[proc]
 		suite := suites[proc-1]
 		go func() {
 			interruptHandler := interrupt_handler.NewInterruptHandler(client)
 			defer interruptHandler.Stop()
 
 			success, _ := suite.Run(fmt.Sprintf("%s - %d", description, proc), Label("TopLevelLabel"), SemVerConstraints{}, ComponentSemVerConstraints{}, nil, "/path/to/suite", failer, reporter, writer, outputInterceptor, interruptHandler, client, noopProgressSignalRegistrar, c)
-			close(exit)
+			server.ProcExited(proc)
 			finished <- success
 		}()
 	}

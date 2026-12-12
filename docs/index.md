@@ -2476,6 +2476,17 @@ Any plain Go tests, examples, or fuzz seeds in your package run once under `go t
 
 If Ginkgo reports a successful suite but a parallel process exits unsuccessfully (for example, because a plain Go test or example failed), the CLI prints that process's output to help identify the failure.
 
+If a parallel process exits _before_ it reports its results - because it crashed, called `os.Exit`, or was killed - Ginkgo does not wait around.  Once every process has exited, the CLI fails the suite, prints the usual summary (counting what the surviving processes ran), and then, for each process that never reported back, prints how it exited and the output it produced:
+
+```
+Ginkgo parallel process 3 exited before reporting its results.
+  Exit: exit status 2
+  Output:
+    ...
+```
+
+Healthy processes' output is not printed.  A process that is killed by a signal shows the signal as its `Exit`.  Ginkgo intercepts a process's output so it can attach it to the spec that produced it, which means output written just before an `os.Exit` can be lost - if the output does not explain the exit, rerun with `--output-interceptor-mode=none`.
+
 We recommend embracing the `ginkgo` CLI as part of your toolchain and workflow.  It's designed to make the process of writing and iterating on complex spec suites as painless as possible.  Consider, for example, the `watch` subcommand:
 
 ```bash

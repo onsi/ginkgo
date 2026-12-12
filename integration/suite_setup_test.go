@@ -79,16 +79,17 @@ var _ = Describe("SuiteSetup", func() {
 			output := string(session.Out.Contents()) + string(session.Err.Contents())
 
 			Ω(output).Should(ContainSubstring("Process #1 disappeared before SynchronizedBeforeSuite could report back"))
-			Ω(output).Should(ContainSubstring("Ginkgo timed out waiting for all parallel procs to report back"))
+			Ω(output).Should(ContainSubstring("Ginkgo parallel process 1 exited before reporting its results"))
+			Ω(output).ShouldNot(ContainSubstring("timed out"))
 			Ω(output).ShouldNot(ContainSubstring("\x1b["))
 		})
 
-		It("emits color for the timeout report unless --no-color is passed", func() {
+		It("emits color for the report unless --no-color is passed", func() {
 			session := startGinkgoWithColor(fm.PathTo("exiting_synchronized_setup"), "--procs=3")
 			Eventually(session).Should(gexec.Exit(1))
 			output := string(session.Out.Contents()) + string(session.Err.Contents())
 
-			Ω(output).Should(ContainSubstring("Ginkgo timed out waiting for all parallel procs to report back"))
+			Ω(output).Should(ContainSubstring("Ginkgo parallel process 1 exited before reporting its results"))
 			Ω(output).Should(ContainSubstring("\x1b["))
 		})
 	})

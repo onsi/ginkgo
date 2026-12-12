@@ -107,7 +107,7 @@ var _ = Describe("InterruptHandler", func() {
 	Describe("Interrupting when another Ginkgo process has aborted", func() {
 		var client parallel_support.Client
 		BeforeEach(func() {
-			_, client, _ = SetUpServerAndClient(2)
+			_, client = SetUpServerAndClient(2)
 			interruptHandler = interrupt_handler.NewInterruptHandler(client, syscall.SIGUSR2)
 			DeferCleanup(interruptHandler.Stop)
 		})

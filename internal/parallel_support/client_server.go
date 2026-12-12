@@ -15,12 +15,7 @@ type BeforeSuiteState struct {
 	State types.SpecState
 }
 
-type ParallelIndexCounter struct {
-	Index int
-}
-
 var ErrorGone = fmt.Errorf("gone")
-var ErrorFailed = fmt.Errorf("failed")
 var ErrorEarly = fmt.Errorf("early")
 
 var POLLING_INTERVAL = 50 * time.Millisecond
@@ -29,9 +24,10 @@ type Server interface {
 	Start()
 	Close()
 	Address() string
-	RegisterAlive(node int, alive func() bool)
+	ProcExited(proc int)
 	GetSuiteDone() chan any
 	SuiteDidBegin() bool
+	FinishWithMissingProcs() []MissingProc
 	GetOutputDestination() io.Writer
 	SetOutputDestination(io.Writer)
 }

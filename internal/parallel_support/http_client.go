@@ -69,9 +69,6 @@ func (client *httpClient) poll(path string, data any) error {
 		if resp.StatusCode == http.StatusGone {
 			return ErrorGone
 		}
-		if resp.StatusCode == http.StatusFailedDependency {
-			return ErrorFailed
-		}
 		if resp.StatusCode != http.StatusOK {
 			return fmt.Errorf("received unexpected status code %d", resp.StatusCode)
 		}
@@ -142,9 +139,9 @@ func (client *httpClient) BlockUntilAggregatedNonprimaryProcsReport() (types.Rep
 }
 
 func (client *httpClient) FetchNextCounter() (int, error) {
-	var counter ParallelIndexCounter
+	var counter int
 	err := client.poll("/counter", &counter)
-	return counter.Index, err
+	return counter, err
 }
 
 func (client *httpClient) PostAbort() error {
@@ -158,9 +155,12 @@ func (client *httpClient) ShouldAbort() bool {
 
 func (client *httpClient) Write(p []byte) (int, error) {
 	resp, err := http.Post(client.serverHost+"/emit-output", "text/plain;charset=UTF-8 ", bytes.NewReader(p))
-	resp.Body.Close()
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("failed to emit output")
 	}
-	return len(p), err
+	return len(p), nil
 }

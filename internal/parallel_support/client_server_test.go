@@ -3,6 +3,7 @@ package parallel_support_test
 import (
 	"fmt"
 	"os"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -16,7 +17,10 @@ import (
 )
 
 func endReportForProc(proc int) types.Report {
-	report := types.Report{}
+	return reportForProc(types.Report{}, proc)
+}
+
+func reportForProc(report types.Report, proc int) types.Report {
 	report.SuiteConfig.ParallelProcess = proc
 	return report
 }
@@ -34,6 +38,16 @@ func (s ColorableStringerStruct) ColorableString() string {
 	return fmt.Sprintf("{{red}}%s {{green}}%d{{/}}", s.Label, s.Count)
 }
 
+type countingReporter struct {
+	*FakeReporter
+	numEnds atomic.Int32
+}
+
+func (r *countingReporter) SuiteDidEnd(report types.Report) {
+	r.numEnds.Add(1)
+	r.FakeReporter.SuiteDidEnd(report)
+}
+
 var _ = Describe("The Parallel Support Client & Server", func() {
 	for _, protocol := range []string{"RPC", "HTTP"} {
 		protocol := protocol
@@ -41,7 +55,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 			var (
 				server   parallel_support.Server
 				client   parallel_support.Client
-				reporter *FakeReporter
+				reporter *countingReporter
 				buffer   *gbytes.Buffer
 			)
 
@@ -49,7 +63,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 				GinkgoT().Setenv("GINKGO_PARALLEL_PROTOCOL", protocol)
 
 				var err error
-				reporter = NewFakeReporter()
+				reporter = &countingReporter{FakeReporter: NewFakeReporter()}
 				server, err = parallel_support.NewServer(3, reporter)
 				Ω(err).ShouldNot(HaveOccurred())
 				server.Start()
@@ -67,8 +81,96 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 			Describe("SuiteDidBegin", func() {
 				It("is false until any process has reported SuiteWillBegin, then true", func() {
 					Ω(server.SuiteDidBegin()).Should(BeFalse())
-					Ω(client.PostSuiteWillBegin(types.Report{})).Should(Succeed())
+					Ω(client.PostSuiteWillBegin(endReportForProc(1))).Should(Succeed())
 					Ω(server.SuiteDidBegin()).Should(BeTrue())
+				})
+			})
+
+			Describe("FinishWithMissingProcs", func() {
+				var specReportA, specReportB types.SpecReport
+
+				BeforeEach(func() {
+					specReportA = types.SpecReport{LeafNodeText: "A"}
+					specReportB = types.SpecReport{LeafNodeText: "B"}
+				})
+
+				Context("when no process ever began the suite", func() {
+					It("does nothing", func() {
+						server.ProcExited(1)
+						server.ProcExited(2)
+						server.ProcExited(3)
+						Ω(server.FinishWithMissingProcs()).Should(BeEmpty())
+						Ω(reporter.numEnds.Load()).Should(BeZero())
+						Ω(server.GetSuiteDone()).ShouldNot(BeClosed())
+					})
+				})
+
+				Context("when a process began but never ended", func() {
+					BeforeEach(func() {
+						Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my suite"}, 1))).Should(Succeed())
+						Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my suite"}, 2))).Should(Succeed())
+						Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my suite"}, 3))).Should(Succeed())
+						Ω(client.PostDidRun(specReportA)).Should(Succeed())
+						Ω(client.PostSuiteDidEnd(reportForProc(types.Report{SuiteSucceeded: true, SpecReports: types.SpecReports{specReportA}}, 1))).Should(Succeed())
+						Ω(client.PostSuiteDidEnd(reportForProc(types.Report{SuiteSucceeded: true, SpecReports: types.SpecReports{specReportB}}, 2))).Should(Succeed())
+						server.ProcExited(1)
+						server.ProcExited(2)
+						server.ProcExited(3)
+					})
+
+					It("reports the suite once, as failed, with a reason for the missing process", func() {
+						Ω(server.FinishWithMissingProcs()).Should(Equal([]parallel_support.MissingProc{{Proc: 3, Began: true}}))
+						Ω(reporter.numEnds.Load()).Should(Equal(int32(1)))
+						Ω(reporter.End.SuiteSucceeded).Should(BeFalse())
+						Ω(reporter.End.SpecialSuiteFailureReasons).Should(ConsistOf("Parallel process 3 exited before reporting its results"))
+						Ω(reporter.End.SpecReports).Should(ConsistOf(specReportA, specReportB))
+						Ω(server.GetSuiteDone()).Should(BeClosed())
+					})
+
+					It("does nothing the second time", func() {
+						Ω(server.FinishWithMissingProcs()).ShouldNot(BeEmpty())
+						Ω(server.FinishWithMissingProcs()).Should(BeEmpty())
+						Ω(reporter.numEnds.Load()).Should(Equal(int32(1)))
+					})
+				})
+
+				Context("when processes died before beginning, with other processes' reports on hold", func() {
+					BeforeEach(func() {
+						Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my suite"}, 1))).Should(Succeed())
+						Ω(client.PostDidRun(specReportA)).Should(Succeed())
+						Ω(client.PostDidRun(specReportB)).Should(Succeed())
+						Ω(reporter.Did).Should(BeEmpty())
+					})
+
+					It("flushes the held reports exactly once, then ends the suite as failed", func() {
+						missing := server.FinishWithMissingProcs()
+						Ω(missing).Should(Equal([]parallel_support.MissingProc{{Proc: 1, Began: true}, {Proc: 2}, {Proc: 3}}))
+						Ω(reporter.Begin.SuiteDescription).Should(Equal("my suite"))
+						Ω(reporter.Will.Names()).Should(Equal([]string{"A", "B"}))
+						Ω(reporter.Did.Names()).Should(Equal([]string{"A", "B"}))
+						Ω(reporter.numEnds.Load()).Should(Equal(int32(1)))
+						Ω(reporter.End.SuiteSucceeded).Should(BeFalse())
+						Ω(reporter.End.SuiteDescription).Should(Equal("my suite"))
+						Ω(reporter.End.SpecialSuiteFailureReasons).Should(HaveLen(3))
+						Ω(server.GetSuiteDone()).Should(BeClosed())
+					})
+
+					It("forwards reports that arrive afterwards immediately", func() {
+						server.FinishWithMissingProcs()
+						Ω(client.PostDidRun(types.SpecReport{LeafNodeText: "C"})).Should(Succeed())
+						Ω(reporter.Did.Names()).Should(Equal([]string{"A", "B", "C"}))
+					})
+				})
+
+				Context("when every process ended", func() {
+					It("does nothing", func() {
+						for proc := 1; proc <= 3; proc++ {
+							Ω(client.PostSuiteWillBegin(endReportForProc(proc))).Should(Succeed())
+							Ω(client.PostSuiteDidEnd(endReportForProc(proc))).Should(Succeed())
+						}
+						Ω(server.FinishWithMissingProcs()).Should(BeEmpty())
+						Ω(reporter.numEnds.Load()).Should(Equal(int32(1)))
+					})
 				})
 			})
 
@@ -89,16 +191,16 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 					t = time.Now()
 
-					endReport1 = types.Report{StartTime: t.Add(-time.Second), EndTime: t.Add(time.Second), SuiteSucceeded: true, SpecReports: types.SpecReports{specReportA}}
-					endReport2 = types.Report{StartTime: t.Add(-2 * time.Second), EndTime: t.Add(time.Second), SuiteSucceeded: true, SpecReports: types.SpecReports{specReportB}}
-					endReport3 = types.Report{StartTime: t.Add(-time.Second), EndTime: t.Add(2 * time.Second), SuiteSucceeded: false, SpecReports: types.SpecReports{specReportC}}
+					endReport1 = reportForProc(types.Report{StartTime: t.Add(-time.Second), EndTime: t.Add(time.Second), SuiteSucceeded: true, SpecReports: types.SpecReports{specReportA}}, 1)
+					endReport2 = reportForProc(types.Report{StartTime: t.Add(-2 * time.Second), EndTime: t.Add(time.Second), SuiteSucceeded: true, SpecReports: types.SpecReports{specReportB}}, 2)
+					endReport3 = reportForProc(types.Report{StartTime: t.Add(-time.Second), EndTime: t.Add(2 * time.Second), SuiteSucceeded: false, SpecReports: types.SpecReports{specReportC}}, 3)
 				})
 
 				Context("before all procs have reported SuiteWillBegin", func() {
 					BeforeEach(func() {
-						Ω(client.PostSuiteWillBegin(beginReport)).Should(Succeed())
+						Ω(client.PostSuiteWillBegin(reportForProc(beginReport, 1))).Should(Succeed())
 						Ω(client.PostDidRun(specReportA)).Should(Succeed())
-						Ω(client.PostSuiteWillBegin(beginReport)).Should(Succeed())
+						Ω(client.PostSuiteWillBegin(reportForProc(beginReport, 2))).Should(Succeed())
 						Ω(client.PostDidRun(specReportB)).Should(Succeed())
 					})
 
@@ -110,11 +212,11 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 					Context("when the final proc reports SuiteWillBegin", func() {
 						BeforeEach(func() {
-							Ω(client.PostSuiteWillBegin(thirdBeginReport)).Should(Succeed())
+							Ω(client.PostSuiteWillBegin(reportForProc(thirdBeginReport, 3))).Should(Succeed())
 						})
 
 						It("forwards to SuiteWillBegin and catches up on any received summaries", func() {
-							Ω(reporter.Begin).Should(Equal(thirdBeginReport))
+							Ω(reporter.Begin).Should(Equal(reportForProc(thirdBeginReport, 3)))
 							Ω(reporter.Will.Names()).Should(ConsistOf("A", "B"))
 							Ω(reporter.Did.Names()).Should(ConsistOf("A", "B"))
 						})
@@ -168,9 +270,9 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 			Describe("supporting ReportEntries (which RPC struggled with when I first implemented it)", func() {
 				BeforeEach(func() {
-					Ω(client.PostSuiteWillBegin(types.Report{SuiteDescription: "my sweet suite"})).Should(Succeed())
-					Ω(client.PostSuiteWillBegin(types.Report{SuiteDescription: "my sweet suite"})).Should(Succeed())
-					Ω(client.PostSuiteWillBegin(types.Report{SuiteDescription: "my sweet suite"})).Should(Succeed())
+					Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my sweet suite"}, 1))).Should(Succeed())
+					Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my sweet suite"}, 2))).Should(Succeed())
+					Ω(client.PostSuiteWillBegin(reportForProc(types.Report{SuiteDescription: "my sweet suite"}, 3))).Should(Succeed())
 				})
 				It("can pass in ReportEntries that include custom types", func() {
 					cl := types.NewCodeLocation(0)
@@ -207,6 +309,15 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 			})
 
 			Describe("Streaming output", func() {
+				if protocol == "HTTP" {
+					It("returns an error rather than panicking when the server is unreachable", func() {
+						unreachable := parallel_support.NewClient("http://127.0.0.1:1")
+						n, err := unreachable.Write([]byte("hello"))
+						Ω(err).Should(HaveOccurred())
+						Ω(n).Should(BeZero())
+					})
+				}
+
 				It("is configured to stream to stdout", func() {
 					server, err := parallel_support.NewServer(3, reporter)
 					Ω(err).ShouldNot(HaveOccurred())
@@ -230,24 +341,6 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 			})
 
 			Describe("Synchronization endpoints", func() {
-				var proc1Exited, proc2Exited, proc3Exited chan any
-				BeforeEach(func() {
-					proc1Exited, proc2Exited, proc3Exited = make(chan any), make(chan any), make(chan any)
-					aliveFunc := func(c chan any) func() bool {
-						return func() bool {
-							select {
-							case <-c:
-								return false
-							default:
-								return true
-							}
-						}
-					}
-					server.RegisterAlive(1, aliveFunc(proc1Exited))
-					server.RegisterAlive(2, aliveFunc(proc2Exited))
-					server.RegisterAlive(3, aliveFunc(proc3Exited))
-				})
-
 				Describe("Managing ReportBeforeSuite synchronization", func() {
 					Context("when proc 1 succeeds", func() {
 						It("passes that success along to other procs", func() {
@@ -269,7 +362,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 					Context("when proc 1 disappears before reporting back", func() {
 						It("returns a meaningful error", func() {
-							close(proc1Exited)
+							server.ProcExited(1)
 							state, err := client.BlockUntilReportBeforeSuiteCompleted()
 							Ω(state).Should(Equal(types.SpecStateFailed))
 							Ω(err).ShouldNot(HaveOccurred())
@@ -294,6 +387,17 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 				})
 
 				Describe("Managing SynchronizedBeforeSuite synchronization", func() {
+					Context("when proc 1 reports back and then exits", func() {
+						It("still passes along what it reported", func() {
+							Ω(client.PostSynchronizedBeforeSuiteCompleted(types.SpecStatePassed, []byte("hello there"))).Should(Succeed())
+							server.ProcExited(1)
+							state, data, err := client.BlockUntilSynchronizedBeforeSuiteData()
+							Ω(state).Should(Equal(types.SpecStatePassed))
+							Ω(data).Should(Equal([]byte("hello there")))
+							Ω(err).ShouldNot(HaveOccurred())
+						})
+					})
+
 					Context("when proc 1 succeeds and returns data", func() {
 						It("passes that data along to other procs", func() {
 							Ω(client.PostSynchronizedBeforeSuiteCompleted(types.SpecStatePassed, []byte("hello there"))).Should(Succeed())
@@ -336,7 +440,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 					Context("when proc 1 disappears before reporting back", func() {
 						It("returns a meaningful error", func() {
-							close(proc1Exited)
+							server.ProcExited(1)
 							state, data, err := client.BlockUntilSynchronizedBeforeSuiteData()
 							Ω(state).Should(Equal(types.SpecStateInvalid))
 							Ω(data).Should(BeNil())
@@ -371,9 +475,9 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 							close(done)
 						}()
 						Consistently(done).ShouldNot(BeClosed())
-						close(proc2Exited)
+						server.ProcExited(2)
 						Consistently(done).ShouldNot(BeClosed())
-						close(proc3Exited)
+						server.ProcExited(3)
 						Eventually(done).Should(BeClosed())
 					})
 
@@ -399,8 +503,8 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 					BeforeEach(func() {
 						specReportA = types.SpecReport{LeafNodeText: "A"}
 						specReportB = types.SpecReport{LeafNodeText: "B"}
-						endReport2 = types.Report{SpecReports: types.SpecReports{specReportA}}
-						endReport3 = types.Report{SpecReports: types.SpecReports{specReportB}}
+						endReport2 = reportForProc(types.Report{SpecReports: types.SpecReports{specReportA}}, 2)
+						endReport3 = reportForProc(types.Report{SpecReports: types.SpecReports{specReportB}}, 3)
 					})
 
 					It("blocks until all non-primary procs exit, then returns the aggregated report", func() {
@@ -415,18 +519,15 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 						Consistently(done).ShouldNot(BeClosed())
 
 						Ω(client.PostSuiteDidEnd(endReport2)).Should(Succeed())
-						close(proc2Exited)
+						server.ProcExited(2)
 						Consistently(done).ShouldNot(BeClosed())
 
 						Ω(client.PostSuiteDidEnd(endReport3)).Should(Succeed())
-						close(proc3Exited)
+						server.ProcExited(3)
 						Eventually(done).Should(BeClosed())
 					})
 
 					It("does not wait for procs that have reported back to exit", func() {
-						endReport2.SuiteConfig.ParallelProcess = 2
-						endReport3.SuiteConfig.ParallelProcess = 3
-
 						done := make(chan any)
 						go func() {
 							defer GinkgoRecover()
@@ -457,10 +558,10 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 							Consistently(done).ShouldNot(BeClosed())
 
 							Ω(client.PostSuiteDidEnd(endReport2)).Should(Succeed())
-							close(proc2Exited)
+							server.ProcExited(2)
 							Consistently(done).ShouldNot(BeClosed())
 
-							close(proc3Exited)
+							server.ProcExited(3)
 							Eventually(done).Should(BeClosed())
 						})
 					})

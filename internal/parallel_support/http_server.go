@@ -91,8 +91,12 @@ func (server *httpServer) SetOutputDestination(w io.Writer) {
 	server.handler.outputDestination = w
 }
 
-func (server *httpServer) RegisterAlive(node int, alive func() bool) {
-	server.handler.registerAlive(node, alive)
+func (server *httpServer) FinishWithMissingProcs() []MissingProc {
+	return server.handler.FinishWithMissingProcs()
+}
+
+func (server *httpServer) ProcExited(proc int) {
+	server.handler.ProcExited(proc)
 }
 
 //
@@ -118,8 +122,6 @@ func (server *httpServer) handleError(err error, writer http.ResponseWriter) boo
 		writer.WriteHeader(http.StatusTooEarly)
 	case ErrorGone:
 		writer.WriteHeader(http.StatusGone)
-	case ErrorFailed:
-		writer.WriteHeader(http.StatusFailedDependency)
 	default:
 		writer.WriteHeader(http.StatusInternalServerError)
 	}
@@ -224,7 +226,7 @@ func (server *httpServer) handleCounter(writer http.ResponseWriter, request *htt
 	if server.handleError(server.handler.Counter(voidSender, &n), writer) {
 		return
 	}
-	json.NewEncoder(writer).Encode(ParallelIndexCounter{Index: n})
+	json.NewEncoder(writer).Encode(n)
 }
 
 func (server *httpServer) handleUp(writer http.ResponseWriter, request *http.Request) {
