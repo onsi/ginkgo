@@ -95,7 +95,7 @@ jq '.[0].SpecReports | map([(.ContainerHierarchyTexts+[.LeafNodeText])|join(" ")
 
 ## When a parallel process vanishes
 
-If a process dies mid-run under `-p` (a panic in a goroutine the spec started, a runtime `fatal error:`, an `os.Exit` in library code, a kill), the JSON report for that suite may be missing or incomplete. **Read the terminal instead.** After the summary, the CLI prints a block for each process that never reported back:
+If a process dies mid-run under `-p` (a panic in a goroutine the spec started, a runtime `fatal error:`, an `os.Exit` in library code, a kill), the suite fails and the reports are still written. **Read the terminal first.** After the summary, the CLI prints a block for each process that never reported back:
 
 ```
 Ginkgo parallel process 3 exited before reporting its results.
@@ -108,6 +108,15 @@ Ginkgo parallel process 3 exited before reporting its results.
 - `Running` names the spec, or the suite node such as `[BeforeSuite]`, that was in flight. That is your starting point.
 - `Output` includes the runtime's panic text and stack under the default interceptor.
 - Two things are still lost: the one-line header of a `fatal error:` (the stack still shows), and anything the process wrote before an `os.Exit`. For those, rerun with `--output-interceptor-mode=none`.
+
+The JSON report carries the same facts. The suite has `SuiteSucceeded: false`, one entry in `SpecialSuiteFailureReasons` per vanished process (naming its exit and the spec it was running), the specs the process finished, and a **failed spec for the one that was in flight** whose `CapturedStdOutErr` is everything the process printed. Find them with:
+
+```bash
+jq '.[].SpecialSuiteFailureReasons' report.json
+jq '.[].SpecReports[] | select(.State == "failed" and (.Failure.Message | startswith("Parallel process"))) | {spec: .LeafNodeText, location: .LeafNodeLocation, proc: .ParallelProcess, message: .Failure.Message, output: .CapturedStdOutErr}' report.json
+```
+
+A `ReportAfterSuite` node still runs on process 1 with this partial report; if process 1 is the one that vanished, the CLI writes the report files itself.
 
 ## When it's a hang, not a failure
 
