@@ -682,13 +682,17 @@ func (suite *Suite) willRun() {
 	if suite.isRunningInParallel() {
 		suite.numWillRuns += 1
 		report := suite.currentSpecReport
-		location := report.LeafNodeLocation
-		location.FullStackTrace = ""
+		leafLocation := report.LeafNodeLocation
+		leafLocation.FullStackTrace = ""
 		suite.client.PostSpecWillRun(parallel_support.SpecWillRun{
-			Proc:     suite.config.ParallelProcess,
-			Seq:      suite.numWillRuns,
-			Text:     strings.TrimSpace(fmt.Sprintf("[%s] %s", report.LeafNodeType, report.FullText())),
-			Location: location,
+			Proc:                        suite.config.ParallelProcess,
+			Seq:                         suite.numWillRuns,
+			ContainerHierarchyTexts:     report.ContainerHierarchyTexts,
+			ContainerHierarchyLocations: report.ContainerHierarchyLocations,
+			LeafNodeType:                report.LeafNodeType,
+			LeafNodeText:                report.LeafNodeText,
+			LeafNodeLocation:            leafLocation,
+			LeafNodeLabels:              report.LeafNodeLabels,
 		})
 	}
 }

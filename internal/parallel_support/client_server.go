@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/onsi/ginkgo/v2/reporters"
@@ -28,20 +29,31 @@ type SuiteWillBeginMessage struct {
 	SpecIdentities []string
 }
 
-// SpecWillRun tells the server that a process is about to run a spec or suite node.
+// SpecWillRun tells the server that a process is about to run a spec or suite node, and carries enough of its identity to report it should the process vanish.
 // Seq is the process's own 1-based count of the SpecWillRuns it has sent, which is also the number of DidRuns it will have sent once this spec is done.
 type SpecWillRun struct {
-	Proc     int
-	Seq      int
-	Text     string
-	Location types.CodeLocation
+	Proc int
+	Seq  int
+
+	ContainerHierarchyTexts     []string
+	ContainerHierarchyLocations []types.CodeLocation
+	LeafNodeType                types.NodeType
+	LeafNodeText                string
+	LeafNodeLocation            types.CodeLocation
+	LeafNodeLabels              []string
+}
+
+// Description names what is running, as in "[It] a container a spec"
+func (msg SpecWillRun) Description() string {
+	return strings.TrimSpace(fmt.Sprintf("[%s] %s", msg.LeafNodeType, types.SpecReport{ContainerHierarchyTexts: msg.ContainerHierarchyTexts, LeafNodeText: msg.LeafNodeText}.FullText()))
 }
 
 type Server interface {
 	Start()
 	Close()
 	Address() string
-	ProcExited(proc int)
+	// ProcExited tells the server that a process exited: exit describes how, and output is everything the process printed
+	ProcExited(proc int, exit string, output string)
 	GetSuiteDone() chan any
 	FinishWithMissingProcs() []MissingProc
 	TreeMismatch() string

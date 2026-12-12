@@ -18,7 +18,7 @@ type recordingClient struct {
 
 func (c *recordingClient) PostSpecWillRun(msg parallel_support.SpecWillRun) {
 	c.events = append(c.events, fmt.Sprintf("will-run %d", msg.Seq))
-	c.texts = append(c.texts, msg.Text)
+	c.texts = append(c.texts, msg.Description())
 	c.Client.PostSpecWillRun(msg)
 }
 
@@ -32,7 +32,7 @@ var _ = Describe("Telling the parallel server what is about to run", func() {
 
 	BeforeEach(func() {
 		SetUpForParallel(2)
-		server.ProcExited(2)
+		server.ProcExited(2, "", "")
 		conf.ParallelProcess = 1
 		recorder = &recordingClient{Client: client}
 		client = recorder

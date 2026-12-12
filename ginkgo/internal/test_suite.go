@@ -62,6 +62,9 @@ type TestSuite struct {
 
 	HasProgrammaticFocus bool
 	State                TestSuiteState
+
+	// ReportOfVanishedProcs is the report of a parallel run in which some process exited without reporting the end of its suite
+	ReportOfVanishedProcs *types.Report
 }
 
 func (ts TestSuite) AbsPath() string {

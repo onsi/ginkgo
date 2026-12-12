@@ -309,7 +309,7 @@ var _ = Describe("Sending reports to ReportBeforeSuite and ReportAfterSuite node
 				BeforeEach(func() {
 					// proc 2 has reported back and exited
 					client.PostSuiteDidEnd(otherNodeReport)
-					server.ProcExited(2)
+					server.ProcExited(2, "", "")
 					success, _ := RunFixture("happy-path", fixture)
 					Ω(success).Should(BeFalse())
 				})
@@ -368,23 +368,33 @@ var _ = Describe("Sending reports to ReportBeforeSuite and ReportAfterSuite node
 
 			Context("when a non-primary proc disappears before it reports", func() {
 				BeforeEach(func() {
-					server.ProcExited(2) // proc 2 disappears before reporting
+					server.ProcExited(2, "", "") // proc 2 disappears before reporting
 					success, _ := RunFixture("disappearing-proc-2", fixture)
 					Ω(success).Should(BeFalse())
 				})
 
-				It("does not run the ReportAfterSuite procs", func() {
+				It("runs the ReportAfterSuite nodes", func() {
 					Ω(rt).Should(HaveTracked(
 						"report-before-suite-A", "report-before-suite-B",
 						"before-suite",
 						"A", "B", "C",
 						"after-suite",
+						"report-after-suite-A", "report-after-suite-B", "report-after-suite-C",
 					))
 				})
 
-				It("reports all the ReportAfterSuite procs as failed", func() {
-					Ω(reporter.Did.Find("Report A")).Should(HaveFailed(types.GinkgoErrors.AggregatedReportUnavailableDueToNodeDisappearing().Error()))
-					Ω(reporter.Did.Find("Report B")).Should(HaveFailed(types.GinkgoErrors.AggregatedReportUnavailableDueToNodeDisappearing().Error()))
+				It("passes each of them a report that names the process that disappeared", func() {
+					for _, name := range []string{"report-after-suite-A", "report-after-suite-B", "report-after-suite-C"} {
+						report := rt.DataFor(name)["report"].(types.Report)
+						Ω(report.SuiteSucceeded).Should(BeFalse())
+						Ω(report.SpecialSuiteFailureReasons).Should(ContainElement("Parallel process 2 exited before reporting its results"))
+						Ω(report.SpecReports.WithLeafNodeType(types.NodeTypeIt)).Should(HaveLen(4))
+					}
+				})
+
+				It("does not report the failure of a ReportAfterSuite node", func() {
+					Ω(reporter.Did.Find("Report A")).Should(HavePassed(types.NodeTypeReportAfterSuite))
+					Ω(reporter.Did.Find("Report B")).Should(HavePassed(types.NodeTypeReportAfterSuite))
 				})
 			})
 
@@ -392,7 +402,7 @@ var _ = Describe("Sending reports to ReportBeforeSuite and ReportAfterSuite node
 				BeforeEach(func() {
 					// proc 2 has reported back and exited
 					client.PostSuiteDidEnd(otherNodeReport)
-					server.ProcExited(2)
+					server.ProcExited(2, "", "")
 					failInReportBeforeSuiteA = true
 					success, _ := RunFixture("failure-in-report-before-suite-A", fixture)
 					Ω(success).Should(BeFalse())
@@ -457,7 +467,7 @@ var _ = Describe("Sending reports to ReportBeforeSuite and ReportAfterSuite node
 			Context("when proc1 exits before reporting", func() {
 				BeforeEach(func() {
 					// proc1 signals that its ReportBeforeSuites failed
-					server.ProcExited(1)
+					server.ProcExited(1, "", "")
 					Eventually(done).Should(BeClosed())
 				})
 

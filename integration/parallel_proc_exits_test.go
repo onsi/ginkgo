@@ -1,11 +1,16 @@
 package integration_test
 
 import (
+	"encoding/json"
+	"encoding/xml"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/ginkgo/v2/reporters"
+	"github.com/onsi/ginkgo/v2/types"
 	. "github.com/onsi/gomega"
 	"github.com/onsi/gomega/gexec"
 )
@@ -50,7 +55,7 @@ var _ = Describe("When a parallel process exits without reporting back", func() 
 			out, errOut := string(session.Out.Contents()), string(session.Err.Contents())
 
 			Ω(regexp.MustCompile(`The Ginkgo specs passes`).FindAllString(out, -1)).Should(HaveLen(4))
-			Ω(out).Should(ContainSubstring("Parallel process 2 exited before reporting its results"))
+			Ω(out).Should(ContainSubstring("Parallel process 2 exited before it began the suite (exit status 4)"))
 			Ω(errOut).Should(ContainSubstring("Ginkgo parallel process 2 exited before reporting its results.\n  Exit: exit status 4\n  Running: (it had not started the suite)\n"))
 			Ω(errOut).ShouldNot(ContainSubstring("Ginkgo parallel process 1"))
 			Ω(errOut).ShouldNot(ContainSubstring("Ginkgo parallel process 3"))
@@ -124,4 +129,106 @@ var _ = Describe("When parallel processes build their specs from a map", func() 
 		Entry("with --randomize-all and seed 2", "--randomize-all", "--seed=2"),
 		Entry("with --randomize-all and seed 3", "--randomize-all", "--seed=3"),
 	)
+})
+
+var _ = Describe("When a parallel process vanishes while reports are being written", func() {
+	var recordDir, outputDir string
+
+	BeforeEach(func() {
+		fm.MountFixture("parallel_proc_vanishes")
+		recordDir, outputDir = GinkgoT().TempDir(), GinkgoT().TempDir()
+		GinkgoT().Setenv("PROC_VANISHES_RECORD_DIR", recordDir)
+	})
+
+	runAndLoadReports := func(vanishingProc string) (string, types.Report, reporters.JUnitTestSuites) {
+		GinkgoHelper()
+		GinkgoT().Setenv("PROC_VANISHES_PROC", vanishingProc)
+		session := startGinkgo(fm.PathTo("parallel_proc_vanishes"), "--no-color", "--procs=2", "--json-report=report.json", "--junit-report=report.xml", "--output-dir="+outputDir)
+		Eventually(session).Should(gexec.Exit(1))
+		output := string(session.Out.Contents()) + string(session.Err.Contents())
+		Ω(output).ShouldNot(ContainSubstring("Could not open"))
+
+		var jsonReports []types.Report
+		contents, err := os.ReadFile(filepath.Join(outputDir, "report.json"))
+		Ω(err).ShouldNot(HaveOccurred())
+		Ω(json.Unmarshal(contents, &jsonReports)).Should(Succeed())
+		Ω(jsonReports).Should(HaveLen(1))
+
+		var junitReports reporters.JUnitTestSuites
+		contents, err = os.ReadFile(filepath.Join(outputDir, "report.xml"))
+		Ω(err).ShouldNot(HaveOccurred())
+		Ω(xml.Unmarshal(contents, &junitReports)).Should(Succeed())
+		return output, jsonReports[0], junitReports
+	}
+
+	specWithText := func(report types.Report, text string) types.SpecReport {
+		GinkgoHelper()
+		for _, spec := range report.SpecReports {
+			if spec.LeafNodeType == types.NodeTypeIt && spec.LeafNodeText == text {
+				return spec
+			}
+		}
+		Fail("no spec named " + text)
+		return types.SpecReport{}
+	}
+
+	Context("when process 1 vanishes in the middle of a spec", func() {
+		It("still writes the reports, with the reason, the specs both processes finished, and a failed spec holding the process's output", func() {
+			_, report, junit := runAndLoadReports("1")
+
+			Ω(report.SuiteSucceeded).Should(BeFalse())
+			Ω(report.SpecialSuiteFailureReasons).Should(ConsistOf(MatchRegexp(`^Parallel process 1 exited before reporting its results \(exit status 2\), while running \[It\] Clusters vanishes on the chosen process \(\d\) \(.*parallel_proc_vanishes_suite_test.go:\d+\)$`)))
+
+			for _, text := range []string{"meets another process (1)", "meets another process (2)", "passes at the end (1)", "passes at the end (2)"} {
+				Ω(specWithText(report, text).State).Should(Equal(types.SpecStatePassed), text)
+			}
+			meetings := []types.SpecReport{specWithText(report, "meets another process (1)"), specWithText(report, "meets another process (2)")}
+			Ω([]int{meetings[0].ParallelProcess, meetings[1].ParallelProcess}).Should(ConsistOf(1, 2))
+
+			failed := types.SpecReports(report.SpecReports).WithState(types.SpecStateFailed)
+			Ω(failed).Should(HaveLen(1))
+			Ω(failed[0].LeafNodeText).Should(MatchRegexp(`^vanishes on the chosen process \(\d\)$`))
+			Ω(failed[0].ContainerHierarchyTexts).Should(Equal([]string{"Clusters"}))
+			Ω(failed[0].ParallelProcess).Should(Equal(1))
+			Ω(failed[0].Failure.Message).Should(Equal("Parallel process 1 exited before this spec finished (exit status 2)"))
+			Ω(failed[0].CapturedStdOutErr).Should(ContainSubstring("boom-from-proc-1"))
+
+			Ω(junit.Failures).Should(BeNumerically(">=", 1))
+			Ω(junit.TestSuites).Should(HaveLen(1))
+			var failures []string
+			for _, testCase := range junit.TestSuites[0].TestCases {
+				if testCase.Failure != nil {
+					failures = append(failures, testCase.Failure.Message)
+				}
+			}
+			Ω(failures).Should(ConsistOf(ContainSubstring("Parallel process 1 exited before this spec finished")))
+			Ω(junit.Tests).Should(BeNumerically(">=", 6))
+		})
+	})
+
+	Context("when a non-primary process vanishes in the middle of a spec", func() {
+		It("runs the user's ReportAfterSuite with a partial report, and writes the reports", func() {
+			_, report, junit := runAndLoadReports("2")
+
+			var received struct {
+				SuiteSucceeded             bool
+				SpecialSuiteFailureReasons []string
+				NumSpecReports             int
+			}
+			contents, err := os.ReadFile(filepath.Join(recordDir, "report-after-suite.json"))
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(json.Unmarshal(contents, &received)).Should(Succeed())
+			Ω(received.SuiteSucceeded).Should(BeFalse())
+			Ω(received.SpecialSuiteFailureReasons).Should(ConsistOf(MatchRegexp(`^Parallel process 2 exited before reporting its results \(exit status 2\), while running \[It\] Clusters vanishes on the chosen process`)))
+			Ω(received.NumSpecReports).Should(BeNumerically(">=", 6))
+
+			Ω(report.SuiteSucceeded).Should(BeFalse())
+			Ω(report.SpecialSuiteFailureReasons).Should(Equal(received.SpecialSuiteFailureReasons))
+			failed := types.SpecReports(report.SpecReports).WithState(types.SpecStateFailed)
+			Ω(failed).Should(HaveLen(1))
+			Ω(failed[0].ParallelProcess).Should(Equal(2))
+			Ω(failed[0].CapturedStdOutErr).Should(ContainSubstring("boom-from-proc-2"))
+			Ω(junit.Failures).Should(BeNumerically(">=", 1))
+		})
+	})
 })

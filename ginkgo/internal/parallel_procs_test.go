@@ -12,6 +12,7 @@ import (
 	"github.com/onsi/ginkgo/v2/ginkgo/internal"
 	"github.com/onsi/ginkgo/v2/internal/parallel_support"
 	"github.com/onsi/ginkgo/v2/reporters"
+	"github.com/onsi/ginkgo/v2/types"
 )
 
 var _ = Describe("a supervised parallel process", func() {
@@ -51,6 +52,26 @@ var _ = Describe("a supervised parallel process", func() {
 		Eventually(client.Connect).Should(BeTrue())
 		DeferCleanup(client.Close)
 		Ω(client.BlockUntilNonprimaryProcsHaveFinished()).Should(Succeed())
+	})
+
+	It("tells the server how it exited and what it printed, so the server can report a spec it was running", func() {
+		dying := parallel_support.NewClient(server.Address())
+		Eventually(dying.Connect).Should(BeTrue())
+		Ω(dying.PostSuiteWillBegin(types.Report{SuiteConfig: types.SuiteConfig{ParallelProcess: 2}}, nil)).Should(Succeed())
+		dying.PostSpecWillRun(parallel_support.SpecWillRun{Proc: 2, Seq: 1, LeafNodeType: types.NodeTypeIt, LeafNodeText: "creates a cluster"})
+		Ω(dying.Close()).Should(Succeed())
+
+		proc := startScript("echo 'panic: boom'; exit 3")
+		Eventually(proc.Exited(), 10*time.Second).Should(BeClosed())
+
+		client := parallel_support.NewClient(server.Address())
+		Eventually(client.Connect).Should(BeTrue())
+		DeferCleanup(client.Close)
+		report, err := client.BlockUntilAggregatedNonprimaryProcsReport()
+		Ω(err).ShouldNot(HaveOccurred())
+		Ω(report.SpecialSuiteFailureReasons).Should(ConsistOf(HavePrefix("Parallel process 2 exited before reporting its results (exit status 3), while running [It] creates a cluster")))
+		Ω(report.SpecReports).Should(HaveLen(1))
+		Ω(report.SpecReports[0].CapturedStdOutErr).Should(Equal("panic: boom"))
 	})
 
 	It("does not wait forever on a child that inherited its stdout", func() {

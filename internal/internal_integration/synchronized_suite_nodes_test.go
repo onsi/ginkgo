@@ -183,7 +183,7 @@ var _ = Describe("Synchronized Suite Nodes", func() {
 
 			Describe("happy path", func() {
 				BeforeEach(func() {
-					server.ProcExited(2) //trigger proc 2 exiting so the proc1 after suite runs
+					server.ProcExited(2, "", "") //trigger proc 2 exiting so the proc1 after suite runs
 					success, _ := RunFixture("happy-path", fixture)
 					Ω(success).Should(BeTrue())
 				})
@@ -218,7 +218,7 @@ var _ = Describe("Synchronized Suite Nodes", func() {
 
 			Describe("when the BeforeSuite proc1 function fails", func() {
 				BeforeEach(func() {
-					server.ProcExited(2) //trigger proc 2 exiting so the proc1 after suite runs
+					server.ProcExited(2, "", "") //trigger proc 2 exiting so the proc1 after suite runs
 					failInBeforeSuiteProc1 = true
 					success, _ := RunFixture("happy-path", fixture)
 					Ω(success).Should(BeFalse())
@@ -242,7 +242,7 @@ var _ = Describe("Synchronized Suite Nodes", func() {
 						close(done)
 					}()
 					Consistently(done).ShouldNot(BeClosed())
-					server.ProcExited(2)
+					server.ProcExited(2, "", "")
 					Eventually(done).Should(BeClosed())
 				})
 			})
@@ -342,7 +342,7 @@ var _ = Describe("Synchronized Suite Nodes", func() {
 						close(done)
 					}()
 					Consistently(done).ShouldNot(BeClosed())
-					server.ProcExited(1)
+					server.ProcExited(1, "", "")
 					Eventually(done).Should(BeClosed())
 
 					Ω(rt).Should(HaveTracked("after-suite-all-procs"))

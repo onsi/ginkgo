@@ -56,7 +56,7 @@ func (proc *parallelProc) wait(server parallel_support.Server) {
 	proc.hasProgrammaticFocus = exitStatus == types.GINKGO_FOCUS_EXIT_CODE
 
 	// the server learns of the exit first so anything waiting on this process sees it gone before the CLI acts on the result
-	server.ProcExited(proc.number)
+	server.ProcExited(proc.number, proc.exitResult, proc.output.String())
 	close(proc.exited)
 }
 
@@ -85,7 +85,7 @@ func describeRunning(m parallel_support.MissingProc) string {
 	case !m.Began:
 		return "(it had not started the suite)"
 	case m.Running != nil:
-		return fmt.Sprintf("%s  %s", m.Running.Text, m.Running.Location)
+		return fmt.Sprintf("%s  %s", m.Running.Description(), m.Running.LeafNodeLocation)
 	default:
 		return fmt.Sprintf("(no spec or suite node was running; it had finished %d)", m.SpecsDone)
 	}

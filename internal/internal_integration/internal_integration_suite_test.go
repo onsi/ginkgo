@@ -158,7 +158,7 @@ func RunFixtureInParallel(description string, callback func(proc int)) bool {
 			defer interruptHandler.Stop()
 
 			success, _ := suite.Run(fmt.Sprintf("%s - %d", description, proc), Label("TopLevelLabel"), SemVerConstraints{}, ComponentSemVerConstraints{}, nil, "/path/to/suite", failer, reporter, writer, outputInterceptor, interruptHandler, client, noopProgressSignalRegistrar, c)
-			server.ProcExited(proc)
+			server.ProcExited(proc, "", "")
 			finished <- success
 		}()
 	}

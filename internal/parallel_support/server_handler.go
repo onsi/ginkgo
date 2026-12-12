@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,74 +35,142 @@ type procState struct {
 	ended  bool
 	exited bool
 
-	doneCount int
-	inFlight  *SpecWillRun
+	// how the process exited, what it printed, and when; recorded only for a process that exited without ending its suite
+	exitResult string
+	output     string
+	exitedAt   time.Time
+
+	doneCount     int
+	inFlight      *SpecWillRun
+	inFlightSince time.Time
 
 	specIdentities []string
 
-	// just enough of each finished spec to count it in the summary should this process vanish; dropped once the process reports its end
+	// each spec the process finished, without its output, so a process that vanishes can still be reported; dropped once the process reports its end
 	finishedSpecs []finishedSpec
 }
 
-// finishedSpec holds what the summary reads to count a spec: its state, node type and attempts.
-// A failed spec also keeps what the summary reads to describe it: its names, labels and locations, and where it failed.
+// finishedSpec keeps what identifies a finished spec and how it went, and drops what makes a report bulky:
+// captured output, report entries, progress reports, spec events, and the message and stack trace of a failure.
+// It is a struct of its own, rather than a SpecReport with fields cleared, because a SpecReport is over a kilobyte even when empty.
 type finishedSpec struct {
-	state                 types.SpecState
-	leafNodeType          types.NodeType
+	containerTexts                      []string
+	containerLocations                  []types.CodeLocation
+	containerLabels                     [][]string
+	containerSemVerConstraints          [][]string
+	containerComponentSemVerConstraints []map[string][]string
+
+	leafType                       types.NodeType
+	leafText                       string
+	leafLocation                   types.CodeLocation
+	leafLabels                     []string
+	leafSemVerConstraints          []string
+	leafComponentSemVerConstraints map[string][]string
+
+	specPriority         int
+	state                types.SpecState
+	isSerial             bool
+	isInOrderedContainer bool
+	startTime, endTime   time.Time
+	runTime              time.Duration
+	parallelProcess      int
+	runningInParallel    bool
+
 	numAttempts           int
 	maxFlakeAttempts      int
 	maxMustPassRepeatedly int
-	failed                *types.SpecReport
+
+	// where it failed, for a spec that failed
+	failure *finishedSpecFailure
+}
+
+type finishedSpecFailure struct {
+	location                  types.CodeLocation
+	failureNodeContext        types.FailureNodeContext
+	failureNodeType           types.NodeType
+	failureNodeLocation       types.CodeLocation
+	failureNodeContainerIndex int
 }
 
 func summarizeFinishedSpec(report types.SpecReport) finishedSpec {
-	summary := finishedSpec{
-		state:                 report.State,
-		leafNodeType:          report.LeafNodeType,
-		numAttempts:           report.NumAttempts,
-		maxFlakeAttempts:      report.MaxFlakeAttempts,
-		maxMustPassRepeatedly: report.MaxMustPassRepeatedly,
+	spec := finishedSpec{
+		containerTexts:                      report.ContainerHierarchyTexts,
+		containerLocations:                  report.ContainerHierarchyLocations,
+		containerLabels:                     report.ContainerHierarchyLabels,
+		containerSemVerConstraints:          report.ContainerHierarchySemVerConstraints,
+		containerComponentSemVerConstraints: report.ContainerHierarchyComponentSemVerConstraints,
+		leafType:                            report.LeafNodeType,
+		leafText:                            report.LeafNodeText,
+		leafLocation:                        withoutStackTrace(report.LeafNodeLocation),
+		leafLabels:                          report.LeafNodeLabels,
+		leafSemVerConstraints:               report.LeafNodeSemVerConstraints,
+		leafComponentSemVerConstraints:      report.LeafNodeComponentSemVerConstraints,
+		specPriority:                        report.SpecPriority,
+		state:                               report.State,
+		isSerial:                            report.IsSerial,
+		isInOrderedContainer:                report.IsInOrderedContainer,
+		startTime:                           report.StartTime,
+		endTime:                             report.EndTime,
+		runTime:                             report.RunTime,
+		parallelProcess:                     report.ParallelProcess,
+		runningInParallel:                   report.RunningInParallel,
+		numAttempts:                         report.NumAttempts,
+		maxFlakeAttempts:                    report.MaxFlakeAttempts,
+		maxMustPassRepeatedly:               report.MaxMustPassRepeatedly,
 	}
 	if report.Failed() {
-		summary.failed = &types.SpecReport{
-			ContainerHierarchyTexts:                      report.ContainerHierarchyTexts,
-			ContainerHierarchyLocations:                  report.ContainerHierarchyLocations,
-			ContainerHierarchyLabels:                     report.ContainerHierarchyLabels,
-			ContainerHierarchySemVerConstraints:          report.ContainerHierarchySemVerConstraints,
-			ContainerHierarchyComponentSemVerConstraints: report.ContainerHierarchyComponentSemVerConstraints,
-			LeafNodeType:                                 report.LeafNodeType,
-			LeafNodeText:                                 report.LeafNodeText,
-			LeafNodeLocation:                             report.LeafNodeLocation,
-			LeafNodeLabels:                               report.LeafNodeLabels,
-			LeafNodeSemVerConstraints:                    report.LeafNodeSemVerConstraints,
-			LeafNodeComponentSemVerConstraints:           report.LeafNodeComponentSemVerConstraints,
-			State:                                        report.State,
-			NumAttempts:                                  report.NumAttempts,
-			MaxFlakeAttempts:                             report.MaxFlakeAttempts,
-			MaxMustPassRepeatedly:                        report.MaxMustPassRepeatedly,
-			Failure: types.Failure{
-				FailureNodeContext:        report.Failure.FailureNodeContext,
-				FailureNodeType:           report.Failure.FailureNodeType,
-				FailureNodeLocation:       report.Failure.FailureNodeLocation,
-				FailureNodeContainerIndex: report.Failure.FailureNodeContainerIndex,
-				Location:                  report.Failure.Location,
-			},
+		spec.failure = &finishedSpecFailure{
+			location:                  withoutStackTrace(report.Failure.Location),
+			failureNodeContext:        report.Failure.FailureNodeContext,
+			failureNodeType:           report.Failure.FailureNodeType,
+			failureNodeLocation:       withoutStackTrace(report.Failure.FailureNodeLocation),
+			failureNodeContainerIndex: report.Failure.FailureNodeContainerIndex,
 		}
 	}
-	return summary
+	return spec
 }
 
 func (spec finishedSpec) specReport() types.SpecReport {
-	if spec.failed != nil {
-		return *spec.failed
+	report := types.SpecReport{
+		ContainerHierarchyTexts:                      spec.containerTexts,
+		ContainerHierarchyLocations:                  spec.containerLocations,
+		ContainerHierarchyLabels:                     spec.containerLabels,
+		ContainerHierarchySemVerConstraints:          spec.containerSemVerConstraints,
+		ContainerHierarchyComponentSemVerConstraints: spec.containerComponentSemVerConstraints,
+		LeafNodeType:                                 spec.leafType,
+		LeafNodeText:                                 spec.leafText,
+		LeafNodeLocation:                             spec.leafLocation,
+		LeafNodeLabels:                               spec.leafLabels,
+		LeafNodeSemVerConstraints:                    spec.leafSemVerConstraints,
+		LeafNodeComponentSemVerConstraints:           spec.leafComponentSemVerConstraints,
+		SpecPriority:                                 spec.specPriority,
+		State:                                        spec.state,
+		IsSerial:                                     spec.isSerial,
+		IsInOrderedContainer:                         spec.isInOrderedContainer,
+		StartTime:                                    spec.startTime,
+		EndTime:                                      spec.endTime,
+		RunTime:                                      spec.runTime,
+		ParallelProcess:                              spec.parallelProcess,
+		RunningInParallel:                            spec.runningInParallel,
+		NumAttempts:                                  spec.numAttempts,
+		MaxFlakeAttempts:                             spec.maxFlakeAttempts,
+		MaxMustPassRepeatedly:                        spec.maxMustPassRepeatedly,
 	}
-	return types.SpecReport{
-		State:                 spec.state,
-		LeafNodeType:          spec.leafNodeType,
-		NumAttempts:           spec.numAttempts,
-		MaxFlakeAttempts:      spec.maxFlakeAttempts,
-		MaxMustPassRepeatedly: spec.maxMustPassRepeatedly,
+	if spec.failure != nil {
+		report.Failure = types.Failure{
+			Location:                  spec.failure.location,
+			FailureNodeContext:        spec.failure.failureNodeContext,
+			FailureNodeType:           spec.failure.failureNodeType,
+			FailureNodeLocation:       spec.failure.failureNodeLocation,
+			FailureNodeContainerIndex: spec.failure.failureNodeContainerIndex,
+		}
 	}
+	return report
+}
+
+func withoutStackTrace(location types.CodeLocation) types.CodeLocation {
+	location.FullStackTrace = ""
+	return location
 }
 
 // ServerHandler is an RPC-compatible handler that is shared between the http server and the rpc server.
@@ -127,6 +196,10 @@ type ServerHandler struct {
 	beginReport       types.Report
 	aggregatedReport  types.Report
 	reportHoldingArea []types.SpecReport
+
+	// conns, when set, lets the handler tell whether a process that exited may still have unread messages
+	conns         *connTracker
+	drainDeadline time.Time
 }
 
 func newServerHandler(parallelTotal int, reporter reporters.Reporter) *ServerHandler {
@@ -211,6 +284,7 @@ func (handler *ServerHandler) SpecWillRun(msg SpecWillRun, _ *Void) error {
 	proc := &handler.procs[msg.Proc-1]
 	if msg.Seq > proc.doneCount && (proc.inFlight == nil || msg.Seq > proc.inFlight.Seq) {
 		proc.inFlight = &msg
+		proc.inFlightSince = time.Now()
 	}
 	return nil
 }
@@ -266,11 +340,16 @@ func (handler *ServerHandler) SpecSuiteDidEnd(report types.Report, _ *Void) erro
 	return nil
 }
 
-func (handler *ServerHandler) ProcExited(proc int) {
+func (handler *ServerHandler) ProcExited(proc int, exit string, output string) {
 	handler.lock.Lock()
 	defer handler.lock.Unlock()
 	if handler.validProc(proc) {
-		handler.procs[proc-1].exited = true
+		state := &handler.procs[proc-1]
+		state.exited = true
+		state.exitedAt = time.Now()
+		if !state.ended {
+			state.exitResult, state.output = exit, output
+		}
 		handler.cond.Broadcast()
 	}
 }
@@ -285,9 +364,11 @@ func (handler *ServerHandler) FinishWithMissingProcs() []MissingProc {
 	}
 
 	missing := []MissingProc{}
+	missingProcs := []int{}
 	for i, proc := range handler.procs {
 		if !proc.ended {
 			missing = append(missing, MissingProc{Proc: i + 1, Began: proc.began, SpecsDone: proc.doneCount, Running: proc.inFlight})
+			missingProcs = append(missingProcs, i+1)
 		}
 	}
 	if len(missing) == 0 || handler.numBegan() == 0 {
@@ -296,24 +377,89 @@ func (handler *ServerHandler) FinishWithMissingProcs() []MissingProc {
 
 	handler.forwardBeginAndHeldReports()
 
+	handler.finished = true
+	handler.reporter.SuiteDidEnd(handler.reportWithMissingProcs(missingProcs))
+	close(handler.done)
+	return missing
+}
+
+// reportWithMissingProcs is the aggregated report of the processes that ended, as failed, together with what is known of each of the missing processes:
+// the specs it finished, a failed spec for the one it was running, and the reason it is missing
+func (handler *ServerHandler) reportWithMissingProcs(missingProcs []int) types.Report {
 	report := handler.aggregatedReport
 	if handler.numEnded() == 0 {
 		report = handler.beginReport
-		report.EndTime = time.Now()
-		report.RunTime = report.EndTime.Sub(report.StartTime)
+		report.EndTime = time.Time{}
 	}
 	report.SuiteSucceeded = false
-	for _, m := range missing {
-		for _, spec := range handler.procs[m.Proc-1].finishedSpecs {
+	report.SpecReports = slices.Clone(report.SpecReports)
+	report.SpecialSuiteFailureReasons = slices.Clone(report.SpecialSuiteFailureReasons)
+
+	for _, proc := range missingProcs {
+		state := handler.procs[proc-1]
+		for _, spec := range state.finishedSpecs {
 			report.SpecReports = append(report.SpecReports, spec.specReport())
 		}
-		report.SpecialSuiteFailureReasons = append(report.SpecialSuiteFailureReasons, fmt.Sprintf("Parallel process %d exited before reporting its results", m.Proc))
+		if state.inFlight != nil {
+			report.SpecReports = append(report.SpecReports, handler.runningSpecReport(proc))
+		}
+		report.SpecialSuiteFailureReasons = append(report.SpecialSuiteFailureReasons, handler.failureReason(proc))
+		if state.exitedAt.After(report.EndTime) {
+			report.EndTime = state.exitedAt
+		}
 	}
+	if report.EndTime.IsZero() {
+		report.EndTime = time.Now()
+	}
+	report.RunTime = report.EndTime.Sub(report.StartTime)
+	return report
+}
 
-	handler.finished = true
-	handler.reporter.SuiteDidEnd(report)
-	close(handler.done)
-	return missing
+func (handler *ServerHandler) describeExit(proc int) string {
+	if exit := handler.procs[proc-1].exitResult; exit != "" {
+		return " (" + exit + ")"
+	}
+	return ""
+}
+
+func (handler *ServerHandler) failureReason(proc int) string {
+	state := handler.procs[proc-1]
+	if !state.began {
+		return fmt.Sprintf("Parallel process %d exited before it began the suite%s", proc, handler.describeExit(proc))
+	}
+	reason := fmt.Sprintf("Parallel process %d exited before reporting its results%s", proc, handler.describeExit(proc))
+	if state.inFlight != nil {
+		reason += fmt.Sprintf(", while running %s (%s)", state.inFlight.Description(), state.inFlight.LeafNodeLocation)
+	}
+	return reason
+}
+
+// runningSpecReport reports, as failed, the spec that proc was running when it vanished
+func (handler *ServerHandler) runningSpecReport(proc int) types.SpecReport {
+	state := handler.procs[proc-1]
+	running := state.inFlight
+	return types.SpecReport{
+		ContainerHierarchyTexts:     running.ContainerHierarchyTexts,
+		ContainerHierarchyLocations: running.ContainerHierarchyLocations,
+		LeafNodeType:                running.LeafNodeType,
+		LeafNodeText:                running.LeafNodeText,
+		LeafNodeLocation:            running.LeafNodeLocation,
+		LeafNodeLabels:              running.LeafNodeLabels,
+		State:                       types.SpecStateFailed,
+		StartTime:                   state.inFlightSince,
+		EndTime:                     state.exitedAt,
+		RunTime:                     state.exitedAt.Sub(state.inFlightSince),
+		ParallelProcess:             proc,
+		RunningInParallel:           true,
+		NumAttempts:                 1,
+		Failure: types.Failure{
+			Message:            fmt.Sprintf("Parallel process %d exited before this spec finished%s", proc, handler.describeExit(proc)),
+			Location:           running.LeafNodeLocation,
+			FailureNodeContext: types.FailureNodeIsLeafNode,
+			FailureNodeType:    running.LeafNodeType,
+		},
+		CapturedStdOutErr: strings.TrimSpace(state.output),
+	}
 }
 
 func (handler *ServerHandler) EmitOutput(output []byte, n *int) error {
@@ -397,18 +543,35 @@ func (handler *ServerHandler) HaveNonprimaryProcsFinished(_ Void, _ *Void) error
 	}
 }
 
+// AggregatedNonprimaryProcsReport is what process 1 reads once the other processes have finished.  A process that exited without ending its suite
+// is part of it: the report says the suite failed and why, and includes the specs the process finished and the one it was running.
 func (handler *ServerHandler) AggregatedNonprimaryProcsReport(_ Void, report *types.Report) error {
 	handler.lock.Lock()
 	defer handler.lock.Unlock()
 	if !handler.haveNonprimaryProcsFinished() {
 		return ErrorEarly
 	}
+	vanished := []int{}
 	for proc := 2; proc <= len(handler.procs); proc++ {
 		if !handler.procs[proc-1].ended {
-			return ErrorGone
+			vanished = append(vanished, proc)
 		}
 	}
-	*report = handler.aggregatedReport
+	if len(vanished) == 0 {
+		*report = handler.aggregatedReport
+		return nil
+	}
+
+	// a process's last SpecWillRun can still be unread on its connection, and it is the only record of the spec the process was running
+	if handler.conns != nil {
+		if handler.drainDeadline.IsZero() {
+			handler.drainDeadline = time.Now().Add(CONNECTION_DRAIN_TIMEOUT)
+		}
+		if handler.conns.mayHoldUnreadMessagesFrom(vanished) && time.Now().Before(handler.drainDeadline) {
+			return ErrorEarly
+		}
+	}
+	*report = handler.reportWithMissingProcs(vanished)
 	return nil
 }
 

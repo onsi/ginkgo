@@ -171,10 +171,12 @@ func runSerial(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig t
 type parallelSuiteReporter struct {
 	reporters.Reporter
 	suiteSucceeded bool
+	finalReport    types.Report
 }
 
 func (reporter *parallelSuiteReporter) SuiteDidEnd(report types.Report) {
 	reporter.suiteSucceeded = report.SuiteSucceeded
+	reporter.finalReport = report
 	reporter.Reporter.SuiteDidEnd(report)
 }
 
@@ -273,6 +275,7 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 		// every process has exited, so any process that was going to report back already has
 		if missing := server.FinishWithMissingProcs(); missing != nil {
 			suite.State = TestSuiteStateFailed
+			suite.ReportOfVanishedProcs = &reporter.finalReport
 			for _, m := range missing {
 				procNeverReachedRunSpecs = procNeverReachedRunSpecs || (m.Proc > 1 && !m.Began)
 			}

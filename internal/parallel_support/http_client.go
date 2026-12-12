@@ -139,9 +139,6 @@ func (client *httpClient) BlockUntilNonprimaryProcsHaveFinished() error {
 func (client *httpClient) BlockUntilAggregatedNonprimaryProcsReport() (types.Report, error) {
 	var report types.Report
 	err := client.poll("/aggregated-nonprimary-procs-report", &report)
-	if err == ErrorGone {
-		return types.Report{}, types.GinkgoErrors.AggregatedReportUnavailableDueToNodeDisappearing()
-	}
 	return report, err
 }
 

@@ -9,6 +9,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/onsi/gomega/gbytes"
+	. "github.com/onsi/gomega/gstruct"
 
 	"github.com/onsi/ginkgo/v2/internal"
 	"github.com/onsi/ginkgo/v2/internal/parallel_support"
@@ -23,6 +24,15 @@ func endReportForProc(proc int) types.Report {
 func reportForProc(report types.Report, proc int) types.Report {
 	report.SuiteConfig.ParallelProcess = proc
 	return report
+}
+
+func findSpec(reports types.SpecReports, text string) *types.SpecReport {
+	for i := range reports {
+		if reports[i].LeafNodeText == text {
+			return &reports[i]
+		}
+	}
+	return nil
 }
 
 type ColorableStringerStruct struct {
@@ -92,9 +102,9 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 				Context("when no process ever began the suite", func() {
 					It("does nothing", func() {
-						server.ProcExited(1)
-						server.ProcExited(2)
-						server.ProcExited(3)
+						server.ProcExited(1, "", "")
+						server.ProcExited(2, "", "")
+						server.ProcExited(3, "", "")
 						Ω(server.FinishWithMissingProcs()).Should(BeEmpty())
 						Ω(reporter.numEnds.Load()).Should(BeZero())
 						Ω(server.GetSuiteDone()).ShouldNot(BeClosed())
@@ -109,9 +119,9 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 						Ω(client.PostDidRun(specReportA)).Should(Succeed())
 						Ω(client.PostSuiteDidEnd(reportForProc(types.Report{SuiteSucceeded: true, SpecReports: types.SpecReports{specReportA}}, 1))).Should(Succeed())
 						Ω(client.PostSuiteDidEnd(reportForProc(types.Report{SuiteSucceeded: true, SpecReports: types.SpecReports{specReportB}}, 2))).Should(Succeed())
-						server.ProcExited(1)
-						server.ProcExited(2)
-						server.ProcExited(3)
+						server.ProcExited(1, "", "")
+						server.ProcExited(2, "", "")
+						server.ProcExited(3, "", "")
 					})
 
 					It("reports the suite once, as failed, with a reason for the missing process", func() {
@@ -147,6 +157,96 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 						for _, report := range reports {
 							Ω(report.CapturedStdOutErr).Should(BeEmpty())
 						}
+					})
+
+					It("rebuilds each spec the missing process finished with its identity and outcome, but none of its bulk", func() {
+						entry, err := internal.NewReportEntry("an entry", types.NewCodeLocation(0), "value")
+						Ω(err).ShouldNot(HaveOccurred())
+						start := time.Now().Add(-time.Minute).Round(0)
+						location := types.CodeLocation{FileName: "a_test.go", LineNumber: 7}
+						failed := types.SpecReport{
+							ContainerHierarchyTexts:     []string{"outer", "inner"},
+							ContainerHierarchyLocations: []types.CodeLocation{{FileName: "a_test.go", LineNumber: 3}, {FileName: "a_test.go", LineNumber: 5}},
+							ContainerHierarchyLabels:    [][]string{{"outer-label"}, {"inner-label"}},
+							LeafNodeType:                types.NodeTypeIt, LeafNodeText: "fails", LeafNodeLocation: location, LeafNodeLabels: []string{"leaf-label"},
+							State: types.SpecStateFailed, IsSerial: true, IsInOrderedContainer: true, SpecPriority: 3,
+							StartTime: start, EndTime: start.Add(time.Second), RunTime: time.Second, ParallelProcess: 3, RunningInParallel: true,
+							NumAttempts: 3, MaxFlakeAttempts: 3, MaxMustPassRepeatedly: 1,
+							Failure: types.Failure{
+								Message: "boom", Location: types.CodeLocation{FileName: "a_test.go", LineNumber: 9, FullStackTrace: "stack"}, ForwardedPanic: "panic",
+								FailureNodeContext: types.FailureNodeInContainer, FailureNodeType: types.NodeTypeBeforeEach, FailureNodeLocation: types.CodeLocation{FileName: "a_test.go", LineNumber: 4}, FailureNodeContainerIndex: 1,
+							},
+							CapturedGinkgoWriterOutput: "writer", CapturedStdOutErr: "stdout", ReportEntries: types.ReportEntries{entry},
+							ProgressReports: []types.ProgressReport{{Message: "progress"}}, SpecEvents: types.SpecEvents{{Message: "event"}},
+							AdditionalFailures: []types.AdditionalFailure{{State: types.SpecStateFailed}},
+						}
+						passed := types.SpecReport{
+							ContainerHierarchyTexts: []string{"outer"}, LeafNodeType: types.NodeTypeIt, LeafNodeText: "passes", LeafNodeLocation: types.CodeLocation{FileName: "a_test.go", LineNumber: 11},
+							State: types.SpecStatePassed, StartTime: start, EndTime: start.Add(time.Second), RunTime: time.Second, ParallelProcess: 3, NumAttempts: 1, CapturedStdOutErr: "stdout",
+						}
+						Ω(client.PostDidRun(failed)).Should(Succeed())
+						Ω(client.PostDidRun(passed)).Should(Succeed())
+
+						server.FinishWithMissingProcs()
+						rebuilt := reporter.End.SpecReports
+
+						Ω(findSpec(rebuilt, "fails")).Should(PointTo(MatchFields(IgnoreExtras, Fields{
+							"ContainerHierarchyTexts":     Equal(failed.ContainerHierarchyTexts),
+							"ContainerHierarchyLocations": Equal(failed.ContainerHierarchyLocations),
+							"ContainerHierarchyLabels":    Equal(failed.ContainerHierarchyLabels),
+							"LeafNodeType":                Equal(types.NodeTypeIt),
+							"LeafNodeLocation":            Equal(location),
+							"LeafNodeLabels":              Equal([]string{"leaf-label"}),
+							"State":                       Equal(types.SpecStateFailed),
+							"IsSerial":                    BeTrue(),
+							"IsInOrderedContainer":        BeTrue(),
+							"SpecPriority":                Equal(3),
+							"ParallelProcess":             Equal(3),
+							"RunningInParallel":           BeTrue(),
+							"NumAttempts":                 Equal(3),
+							"MaxFlakeAttempts":            Equal(3),
+							"MaxMustPassRepeatedly":       Equal(1),
+							"RunTime":                     Equal(time.Second),
+							"StartTime":                   BeTemporally("==", start),
+							"EndTime":                     BeTemporally("==", start.Add(time.Second)),
+							"Failure": Equal(types.Failure{
+								Location:           types.CodeLocation{FileName: "a_test.go", LineNumber: 9},
+								FailureNodeContext: types.FailureNodeInContainer, FailureNodeType: types.NodeTypeBeforeEach, FailureNodeLocation: types.CodeLocation{FileName: "a_test.go", LineNumber: 4}, FailureNodeContainerIndex: 1,
+							}),
+							"CapturedGinkgoWriterOutput": BeEmpty(),
+							"CapturedStdOutErr":          BeEmpty(),
+							"ReportEntries":              BeEmpty(),
+							"ProgressReports":            BeEmpty(),
+							"SpecEvents":                 BeEmpty(),
+							"AdditionalFailures":         BeEmpty(),
+						})))
+						Ω(findSpec(rebuilt, "passes")).Should(PointTo(MatchFields(IgnoreExtras, Fields{
+							"ContainerHierarchyTexts": Equal([]string{"outer"}),
+							"LeafNodeLocation":        Equal(types.CodeLocation{FileName: "a_test.go", LineNumber: 11}),
+							"State":                   Equal(types.SpecStatePassed),
+							"RunTime":                 Equal(time.Second),
+							"NumAttempts":             Equal(1),
+							"CapturedStdOutErr":       BeEmpty(),
+						})))
+					})
+
+					It("reports the spec each missing process was running as failed, with the process's exit and output, and names it in the reason", func() {
+						running := parallel_support.SpecWillRun{
+							Proc: 3, Seq: 1, ContainerHierarchyTexts: []string{"clusters"}, LeafNodeType: types.NodeTypeIt, LeafNodeText: "creates a cluster",
+							LeafNodeLocation: types.CodeLocation{FileName: "cluster_test.go", LineNumber: 93},
+						}
+						client.PostSpecWillRun(running)
+						Eventually(func() *parallel_support.SpecWillRun { return parallel_support.HandlerForServer(server).RunningOn(3) }).ShouldNot(BeNil())
+						server.ProcExited(3, "exit status 2", "panic: boom\n")
+
+						server.FinishWithMissingProcs()
+						Ω(reporter.End.SpecialSuiteFailureReasons).Should(ConsistOf("Parallel process 3 exited before reporting its results (exit status 2), while running [It] clusters creates a cluster (cluster_test.go:93)"))
+						spec := findSpec(reporter.End.SpecReports, "creates a cluster")
+						Ω(spec).ShouldNot(BeNil())
+						Ω(spec.State).Should(Equal(types.SpecStateFailed))
+						Ω(spec.Failure.Message).Should(Equal("Parallel process 3 exited before this spec finished (exit status 2)"))
+						Ω(spec.CapturedStdOutErr).Should(Equal("panic: boom"))
+						Ω(reporter.End.SpecReports.WithState(types.SpecStateFailed)).Should(HaveLen(1))
 					})
 
 					It("does nothing the second time", func() {
@@ -202,7 +302,14 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 				BeforeEach(func() {
 					handler = parallel_support.HandlerForServer(server)
-					msg = parallel_support.SpecWillRun{Proc: 2, Seq: 1, Text: "[It] creates a cluster", Location: types.CodeLocation{FileName: "cluster_test.go", LineNumber: 93}}
+					msg = parallel_support.SpecWillRun{
+						Proc: 2, Seq: 1,
+						ContainerHierarchyTexts:     []string{"clusters"},
+						ContainerHierarchyLocations: []types.CodeLocation{{FileName: "cluster_test.go", LineNumber: 12}},
+						LeafNodeType:                types.NodeTypeIt, LeafNodeText: "creates a cluster",
+						LeafNodeLocation: types.CodeLocation{FileName: "cluster_test.go", LineNumber: 93},
+						LeafNodeLabels:   []string{"slow"},
+					}
 				})
 
 				It("learns what a process is running without the process waiting for it, and forgets once the process reports the spec done", func() {
@@ -221,9 +328,9 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 					msg.Seq = 2
 					client.PostSpecWillRun(msg)
 					Eventually(func() *parallel_support.SpecWillRun { return handler.RunningOn(2) }).ShouldNot(BeNil())
-					server.ProcExited(1)
-					server.ProcExited(2)
-					server.ProcExited(3)
+					server.ProcExited(1, "", "")
+					server.ProcExited(2, "", "")
+					server.ProcExited(3, "", "")
 
 					missing := server.FinishWithMissingProcs()
 					Ω(missing).Should(Equal([]parallel_support.MissingProc{
@@ -246,7 +353,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 						Ω(dying.PostSuiteWillBegin(endReportForProc(2), nil)).Should(Succeed())
 						dying.PostSpecWillRun(msg)
 						Ω(dying.Close()).Should(Succeed())
-						soloServer.ProcExited(2)
+						soloServer.ProcExited(2, "", "")
 
 						missing := soloServer.FinishWithMissingProcs()
 						Ω(missing).Should(ContainElement(parallel_support.MissingProc{Proc: 2, Began: true, Running: &msg}))
@@ -442,7 +549,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 					Context("when proc 1 disappears before reporting back", func() {
 						It("returns a meaningful error", func() {
-							server.ProcExited(1)
+							server.ProcExited(1, "", "")
 							state, err := client.BlockUntilReportBeforeSuiteCompleted()
 							Ω(state).Should(Equal(types.SpecStateFailed))
 							Ω(err).ShouldNot(HaveOccurred())
@@ -470,7 +577,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 					Context("when proc 1 reports back and then exits", func() {
 						It("still passes along what it reported", func() {
 							Ω(client.PostSynchronizedBeforeSuiteCompleted(types.SpecStatePassed, []byte("hello there"))).Should(Succeed())
-							server.ProcExited(1)
+							server.ProcExited(1, "", "")
 							state, data, err := client.BlockUntilSynchronizedBeforeSuiteData()
 							Ω(state).Should(Equal(types.SpecStatePassed))
 							Ω(data).Should(Equal([]byte("hello there")))
@@ -520,7 +627,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 
 					Context("when proc 1 disappears before reporting back", func() {
 						It("returns a meaningful error", func() {
-							server.ProcExited(1)
+							server.ProcExited(1, "", "")
 							state, data, err := client.BlockUntilSynchronizedBeforeSuiteData()
 							Ω(state).Should(Equal(types.SpecStateInvalid))
 							Ω(data).Should(BeNil())
@@ -555,9 +662,9 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 							close(done)
 						}()
 						Consistently(done).ShouldNot(BeClosed())
-						server.ProcExited(2)
+						server.ProcExited(2, "", "")
 						Consistently(done).ShouldNot(BeClosed())
-						server.ProcExited(3)
+						server.ProcExited(3, "", "")
 						Eventually(done).Should(BeClosed())
 					})
 
@@ -599,11 +706,11 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 						Consistently(done).ShouldNot(BeClosed())
 
 						Ω(client.PostSuiteDidEnd(endReport2)).Should(Succeed())
-						server.ProcExited(2)
+						server.ProcExited(2, "", "")
 						Consistently(done).ShouldNot(BeClosed())
 
 						Ω(client.PostSuiteDidEnd(endReport3)).Should(Succeed())
-						server.ProcExited(3)
+						server.ProcExited(3, "", "")
 						Eventually(done).Should(BeClosed())
 					})
 
@@ -626,24 +733,182 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 					})
 
 					Context("when a non-primary proc disappears without reporting back", func() {
-						It("blocks returns an appropriate error", func() {
-							done := make(chan any)
+						var running parallel_support.SpecWillRun
+						var finished types.SpecReport
+
+						BeforeEach(func() {
+							running = parallel_support.SpecWillRun{
+								Proc: 3, Seq: 2,
+								ContainerHierarchyTexts:     []string{"clusters"},
+								ContainerHierarchyLocations: []types.CodeLocation{{FileName: "cluster_test.go", LineNumber: 12}},
+								LeafNodeType:                types.NodeTypeIt, LeafNodeText: "creates a cluster",
+								LeafNodeLocation: types.CodeLocation{FileName: "cluster_test.go", LineNumber: 93},
+								LeafNodeLabels:   []string{"slow"},
+							}
+							finished = types.SpecReport{
+								ParallelProcess: 3, ContainerHierarchyTexts: []string{"clusters"}, LeafNodeType: types.NodeTypeIt, LeafNodeText: "deletes a cluster", State: types.SpecStatePassed,
+							}
+						})
+
+						vanish := func(proc int, exit, output string, specs ...any) {
+							GinkgoHelper()
+							Ω(client.PostSuiteWillBegin(endReportForProc(proc), nil)).Should(Succeed())
+							for _, spec := range specs {
+								switch spec := spec.(type) {
+								case parallel_support.SpecWillRun:
+									client.PostSpecWillRun(spec)
+								case types.SpecReport:
+									Ω(client.PostDidRun(spec)).Should(Succeed())
+								}
+							}
+							server.ProcExited(proc, exit, output)
+						}
+
+						It("returns a partial report, once every non-primary proc has ended or exited", func() {
+							done := make(chan types.Report, 1)
 							go func() {
 								defer GinkgoRecover()
 								report, err := client.BlockUntilAggregatedNonprimaryProcsReport()
-								Ω(err).Should(Equal(types.GinkgoErrors.AggregatedReportUnavailableDueToNodeDisappearing()))
-								Ω(report).Should(BeZero())
-								close(done)
+								Ω(err).ShouldNot(HaveOccurred())
+								done <- report
 							}()
-							Consistently(done).ShouldNot(BeClosed())
+							Consistently(done).ShouldNot(Receive())
 
-							Ω(client.PostSuiteDidEnd(endReport2)).Should(Succeed())
-							server.ProcExited(2)
-							Consistently(done).ShouldNot(BeClosed())
+							Ω(client.PostSuiteDidEnd(reportForProc(types.Report{SuiteSucceeded: true, SpecReports: types.SpecReports{specReportA}}, 2))).Should(Succeed())
+							server.ProcExited(2, "exit status 0", "")
+							Consistently(done).ShouldNot(Receive())
 
-							server.ProcExited(3)
-							Eventually(done).Should(BeClosed())
+							finished.ParallelProcess = 3
+							vanish(3, "exit status 2", "panic: boom\n\ngoroutine 7 [running]:\n", finished, running)
+							var report types.Report
+							Eventually(done).Should(Receive(&report))
+
+							Ω(report.SuiteSucceeded).Should(BeFalse())
+							Ω(report.SpecialSuiteFailureReasons).Should(ConsistOf("Parallel process 3 exited before reporting its results (exit status 2), while running [It] clusters creates a cluster (cluster_test.go:93)"))
+							Ω(report.SpecReports).Should(HaveLen(3))
+							Ω(report.SpecReports).Should(ContainElement(specReportA))
+							Ω(findSpec(report.SpecReports, "deletes a cluster")).ShouldNot(BeNil())
 						})
+
+						It("includes a failed spec for what the vanished proc was running, with everything the proc printed", func() {
+							Ω(client.PostSuiteDidEnd(endReport2)).Should(Succeed())
+							vanish(3, "exit status 2", "panic: boom\n\ngoroutine 7 [running]:\n", running)
+							report, err := client.BlockUntilAggregatedNonprimaryProcsReport()
+							Ω(err).ShouldNot(HaveOccurred())
+
+							spec := findSpec(report.SpecReports, "creates a cluster")
+							Ω(spec).ShouldNot(BeNil())
+							Ω(spec.State).Should(Equal(types.SpecStateFailed))
+							Ω(spec.ContainerHierarchyTexts).Should(Equal([]string{"clusters"}))
+							Ω(spec.ContainerHierarchyLocations).Should(Equal(running.ContainerHierarchyLocations))
+							Ω(spec.LeafNodeType).Should(Equal(types.NodeTypeIt))
+							Ω(spec.LeafNodeLocation).Should(Equal(running.LeafNodeLocation))
+							Ω(spec.LeafNodeLabels).Should(Equal([]string{"slow"}))
+							Ω(spec.ParallelProcess).Should(Equal(3))
+							Ω(spec.Failure.Message).Should(Equal("Parallel process 3 exited before this spec finished (exit status 2)"))
+							Ω(spec.Failure.Location).Should(Equal(running.LeafNodeLocation))
+							Ω(spec.Failure.FailureNodeContext).Should(Equal(types.FailureNodeIsLeafNode))
+							Ω(spec.Failure.FailureNodeType).Should(Equal(types.NodeTypeIt))
+							Ω(spec.CapturedStdOutErr).Should(Equal("panic: boom\n\ngoroutine 7 [running]:"))
+							Ω(spec.StartTime).ShouldNot(BeZero())
+							Ω(spec.EndTime).ShouldNot(BeZero())
+						})
+
+						It("synthesizes no spec for a proc that was between specs, and says so in its reason", func() {
+							Ω(client.PostSuiteDidEnd(endReport2)).Should(Succeed())
+							vanish(3, "exit status 7", "", finished)
+							report, err := client.BlockUntilAggregatedNonprimaryProcsReport()
+							Ω(err).ShouldNot(HaveOccurred())
+
+							Ω(report.SpecReports.WithState(types.SpecStateFailed)).Should(BeEmpty())
+							Ω(report.SpecialSuiteFailureReasons).Should(ConsistOf("Parallel process 3 exited before reporting its results (exit status 7)"))
+						})
+
+						It("says when a proc never began the suite", func() {
+							Ω(client.PostSuiteDidEnd(endReport2)).Should(Succeed())
+							server.ProcExited(3, "exit status 4", "")
+							report, err := client.BlockUntilAggregatedNonprimaryProcsReport()
+							Ω(err).ShouldNot(HaveOccurred())
+							Ω(report.SuiteSucceeded).Should(BeFalse())
+							Ω(report.SpecialSuiteFailureReasons).Should(ConsistOf("Parallel process 3 exited before it began the suite (exit status 4)"))
+							Ω(report.SpecReports).Should(ConsistOf(specReportA))
+						})
+
+						It("builds the report from what began when no other proc ended", func() {
+							begin := types.Report{SuiteDescription: "my suite", StartTime: time.Now().Add(-time.Minute)}
+							Ω(client.PostSuiteWillBegin(reportForProc(begin, 1), nil)).Should(Succeed())
+							Ω(client.PostSuiteWillBegin(reportForProc(begin, 3), nil)).Should(Succeed())
+							client.PostSpecWillRun(running)
+							server.ProcExited(2, "exit status 4", "")
+							server.ProcExited(3, "exit status 2", "")
+							report, err := client.BlockUntilAggregatedNonprimaryProcsReport()
+							Ω(err).ShouldNot(HaveOccurred())
+							Ω(report.SuiteDescription).Should(Equal("my suite"))
+							Ω(report.SuiteSucceeded).Should(BeFalse())
+							Ω(report.StartTime).ShouldNot(BeZero())
+							Ω(report.RunTime).Should(BeNumerically(">=", 59*time.Second))
+							Ω(report.SpecialSuiteFailureReasons).Should(HaveLen(2))
+						})
+
+						It("does not change what the suite finally reports, so nothing is counted twice", func() {
+							Ω(client.PostSuiteWillBegin(endReportForProc(1), nil)).Should(Succeed())
+							Ω(client.PostSuiteDidEnd(endReport2)).Should(Succeed())
+							vanish(3, "exit status 2", "boom", finished, running)
+							partial, err := client.BlockUntilAggregatedNonprimaryProcsReport()
+							Ω(err).ShouldNot(HaveOccurred())
+							again, err := client.BlockUntilAggregatedNonprimaryProcsReport()
+							Ω(err).ShouldNot(HaveOccurred())
+							Ω(again.SpecReports).Should(Equal(partial.SpecReports))
+
+							Ω(client.PostSuiteDidEnd(reportForProc(types.Report{SuiteSucceeded: true, SpecReports: types.SpecReports{specReportB}}, 1))).Should(Succeed())
+							server.FinishWithMissingProcs()
+
+							Ω(reporter.End.SpecReports).Should(HaveLen(4))
+							Ω(reporter.End.SpecReports.WithState(types.SpecStateFailed)).Should(HaveLen(1))
+							Ω(reporter.End.SpecialSuiteFailureReasons).Should(HaveLen(1))
+							Ω(reporter.End.SpecialSuiteFailureReasons[0]).Should(HavePrefix("Parallel process 3 exited before reporting its results (exit status 2), while running"))
+						})
+
+						It("gives up waiting for the vanished proc's connection after the drain timeout", func() {
+							dying := parallel_support.NewClient(server.Address())
+							Ω(dying.Connect()).Should(BeTrue())
+							Ω(dying.PostSuiteWillBegin(endReportForProc(3), nil)).Should(Succeed())
+							Ω(client.PostSuiteDidEnd(endReport2)).Should(Succeed())
+							server.ProcExited(3, "exit status 2", "")
+
+							start := time.Now()
+							report, err := client.BlockUntilAggregatedNonprimaryProcsReport()
+							Ω(err).ShouldNot(HaveOccurred())
+							Ω(time.Since(start)).Should(BeNumerically(">=", parallel_support.CONNECTION_DRAIN_TIMEOUT))
+							Ω(report.SpecialSuiteFailureReasons).Should(HaveLen(1))
+						})
+
+						if protocol == "RPC" {
+							It("waits until the vanished proc's connection has been read to its end, so a SpecWillRun it left behind is not missed", func() {
+								parallel_support.CONNECTION_DRAIN_TIMEOUT = 10 * time.Second
+								dying := parallel_support.NewClient(server.Address())
+								Ω(dying.Connect()).Should(BeTrue())
+								Ω(dying.PostSuiteWillBegin(endReportForProc(3), nil)).Should(Succeed())
+								Ω(client.PostSuiteDidEnd(endReport2)).Should(Succeed())
+								server.ProcExited(3, "exit status 2", "")
+
+								done := make(chan types.Report, 1)
+								go func() {
+									defer GinkgoRecover()
+									report, err := client.BlockUntilAggregatedNonprimaryProcsReport()
+									Ω(err).ShouldNot(HaveOccurred())
+									done <- report
+								}()
+								Consistently(done, "300ms").ShouldNot(Receive())
+
+								dying.PostSpecWillRun(running)
+								Ω(dying.Close()).Should(Succeed())
+								var report types.Report
+								Eventually(done).Should(Receive(&report))
+								Ω(report.SpecReports.WithState(types.SpecStateFailed)).Should(HaveLen(1))
+								Ω(report.SpecialSuiteFailureReasons[0]).Should(ContainSubstring("while running [It] clusters creates a cluster"))
+							})
+						}
 					})
 				})
 
@@ -701,14 +966,14 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 							begin(2, tree)
 							errs := fetchNextCounterInBackground()
 							Consistently(errs).ShouldNot(Receive())
-							server.ProcExited(3)
+							server.ProcExited(3, "", "")
 							Eventually(errs).Should(Receive(BeNil()))
 						})
 
 						It("does not wait for, or compare, a process that exited without beginning", func() {
 							begin(1, tree)
 							begin(3, tree)
-							server.ProcExited(2)
+							server.ProcExited(2, "", "")
 							Ω(client.FetchNextCounter()).Should(Equal(0))
 							Ω(server.TreeMismatch()).Should(BeEmpty())
 						})
@@ -736,7 +1001,7 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 						It("compares against the lowest numbered process that began", func() {
 							begin(2, tree)
 							begin(3, []string{"A  (a_test.go:1)"})
-							server.ProcExited(1)
+							server.ProcExited(1, "", "")
 
 							_, err := client.FetchNextCounter()
 							Ω(err).Should(MatchError(parallel_support.ErrorTreeMismatch))
@@ -783,7 +1048,7 @@ var _ = Describe("The Parallel Support Server's handling of messages that can ar
 	var handler *parallel_support.ServerHandler
 
 	willRun := func(proc, seq int) parallel_support.SpecWillRun {
-		return parallel_support.SpecWillRun{Proc: proc, Seq: seq, Text: fmt.Sprintf("spec %d", seq)}
+		return parallel_support.SpecWillRun{Proc: proc, Seq: seq, LeafNodeType: types.NodeTypeIt, LeafNodeText: fmt.Sprintf("spec %d", seq)}
 	}
 
 	BeforeEach(func() {

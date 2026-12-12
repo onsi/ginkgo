@@ -34,9 +34,11 @@ func newHttpServer(parallelTotal int, reporter reporters.Reporter) (*httpServer,
 		return nil, err
 	}
 	conns := &connTracker{}
+	handler := newServerHandler(parallelTotal, reporter)
+	handler.conns = conns
 	return &httpServer{
 		listener: conns.track(listener),
-		handler:  newServerHandler(parallelTotal, reporter),
+		handler:  handler,
 		conns:    conns,
 	}, nil
 }
@@ -100,8 +102,8 @@ func (server *httpServer) TreeMismatch() string {
 	return server.handler.treeMismatch()
 }
 
-func (server *httpServer) ProcExited(proc int) {
-	server.handler.ProcExited(proc)
+func (server *httpServer) ProcExited(proc int, exit string, output string) {
+	server.handler.ProcExited(proc, exit, output)
 }
 
 //
@@ -141,6 +143,7 @@ func (server *httpServer) specSuiteWillBegin(writer http.ResponseWriter, request
 		return
 	}
 
+	server.conns.attribute(request.RemoteAddr, msg.Report.SuiteConfig.ParallelProcess)
 	server.handleError(server.handler.SpecSuiteWillBegin(msg, voidReceiver), writer)
 }
 
@@ -150,6 +153,7 @@ func (server *httpServer) specWillRun(writer http.ResponseWriter, request *http.
 		return
 	}
 
+	server.conns.attribute(request.RemoteAddr, msg.Proc)
 	server.handleError(server.handler.SpecWillRun(msg, voidReceiver), writer)
 }
 
@@ -159,6 +163,7 @@ func (server *httpServer) didRun(writer http.ResponseWriter, request *http.Reque
 		return
 	}
 
+	server.conns.attribute(request.RemoteAddr, report.ParallelProcess)
 	server.handleError(server.handler.DidRun(report, voidReceiver), writer)
 }
 
@@ -167,6 +172,7 @@ func (server *httpServer) specSuiteDidEnd(writer http.ResponseWriter, request *h
 	if !server.decode(writer, request, &report) {
 		return
 	}
+	server.conns.attribute(request.RemoteAddr, report.SuiteConfig.ParallelProcess)
 	server.handleError(server.handler.SpecSuiteDidEnd(report, voidReceiver), writer)
 }
 
