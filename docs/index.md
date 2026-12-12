@@ -1449,6 +1449,8 @@ Finally - when running in verbose mode via `ginkgo -v` anything written to `Gink
 
 Ginkgo intercepts output written directly to `os.Stdout`/`os.Stderr` (and attaches it to the spec's report) only when running in parallel, controlled by `--output-interceptor-mode=dup|swap|none`.  In a serial run that output goes straight to the terminal, nothing is captured, and the JUnit report's `<system-out>` is empty; Ginkgo prints a note to stderr if you set `--output-interceptor-mode` in a serial run.  To get output into the reports, write to `GinkgoWriter` (captured in both serial and parallel runs) or run in parallel with `-p` or `--procs=N`.
 
+If a parallel process dies from an unrecovered panic (say, in a goroutine your spec started) the crash text would otherwise die with it, trapped in the interceptor's pipe.  Under the default `dup` interceptor Ginkgo asks the runtime to also write its crash report to the process's real stderr, so the text now shows up under "Output from proc N" in the CLI's report.  A runtime `fatal error:` (a stack overflow or concurrent map writes, say) loses its one-line `fatal error: ...` header, though the stack is still printed.  A call to `os.Exit` prints nothing, and `--output-interceptor-mode=none` remains the tool for debugging that.  Ginkgo does this with `runtime/debug.SetCrashOutput` while it is intercepting, so a suite that calls `SetCrashOutput` itself will find its setting replaced while specs run in parallel, and cleared afterwards.
+
 If [logr](https://github.com/go-logr/logr) is used for logging in a project the globally available `GinkgoLogr` provides a logger implementation. Any logging on `GinkgoLogr` is forwarded to `GinkgoWriter`.
 
 ### Documenting Complex Specs: By

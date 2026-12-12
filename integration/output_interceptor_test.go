@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -65,6 +66,27 @@ var _ = Describe("OutputInterceptor", MarkSlow, func() {
 			Ω(sess).Should(gbytes.Say("Some STDERR output"))
 			Ω(sess).Should(gbytes.Say("<< Captured StdOut/StdErr Output"))
 		})
+	})
+
+	Context("when a parallel process dies from a panic in a background goroutine", func() {
+		BeforeEach(func() {
+			if runtime.GOOS == "windows" {
+				Skip("Windows uses the swap interceptor, which does not hide the crash")
+			}
+			fm.MountFixture("interceptor_crash")
+		})
+
+		for _, mode := range []string{"dup", "swap"} {
+			It("shows the crash text in the CLI's output under --output-interceptor-mode="+mode, func() {
+				sess := startGinkgo(fm.PathTo("interceptor_crash"), "--no-color", "--procs=2", "--output-interceptor-mode="+mode)
+				Eventually(sess).WithTimeout(time.Second * 30).Should(gexec.Exit())
+				Ω(sess.ExitCode()).ShouldNot(BeZero())
+
+				output := string(sess.Out.Contents()) + string(sess.Err.Contents())
+				Ω(output).Should(ContainSubstring("panic: boom from a background goroutine"))
+				Ω(output).Should(ContainSubstring("goroutine "))
+			})
+		}
 	})
 })
 

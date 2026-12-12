@@ -4,6 +4,7 @@
 - Set `GINKGO_GOBINARY` to use a different Go executable when compiling test suites. (#1400)
 
 ### Fixes
+- A parallel process that dies from an unrecovered panic or another runtime crash now shows the crash text in the CLI's "Output from proc N" under the default output interceptor, so you no longer need `--output-interceptor-mode=none` to see it.  A runtime `fatal error:` still loses its one-line header, and `os.Exit` prints nothing. (#1710)
 
 ### Maintenance
 
