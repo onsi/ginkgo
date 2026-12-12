@@ -90,7 +90,7 @@ var _ = Describe("When parallel processes build different spec trees", func() {
 		Ω(out).Should(ContainSubstring("FAIL! - Parallel processes built different spec trees"))
 		Ω(errOut).Should(ContainSubstring("Ginkgo's parallel processes built different spec trees, so specs cannot be shared between them."))
 		Ω(strings.Count(out+errOut, "built different spec trees, so specs")).Should(Equal(1))
-		Ω(errOut).Should(ContainSubstring("The first difference is at spec 4 of 6:"))
+		Ω(errOut).Should(ContainSubstring("The first difference is at spec 6 of 6:"))
 		Ω(errOut).Should(MatchRegexp(`proc 1:  The Ginkgo specs passes on proc 1  \(.*parallel_tree_mismatch_suite_test.go:\d+\)`))
 		Ω(errOut).Should(MatchRegexp(`proc 2:  The Ginkgo specs passes on proc 2  \(.*parallel_tree_mismatch_suite_test.go:\d+\)`))
 		Ω(errOut).Should(ContainSubstring("GinkgoParallelProcess()"))

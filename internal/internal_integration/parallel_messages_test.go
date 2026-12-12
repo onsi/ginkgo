@@ -116,6 +116,23 @@ var _ = Describe("Checking that parallel procs built the same spec tree", func()
 		Ω(server.TreeMismatch()).Should(BeEmpty())
 	})
 
+	It("treats trees as the same when specs were merely added in a different order, as when iterating over a map", func() {
+		success := RunFixtureInParallel("same specs, different order", func(proc int) {
+			names := []string{"A", "B", "C", "D"}
+			if proc == 2 {
+				names = []string{"D", "C", "B", "A"}
+			}
+			for _, name := range names {
+				It(name, rt.T(name))
+			}
+		})
+		Ω(success).Should(BeTrue())
+		Ω(server.TreeMismatch()).Should(BeEmpty())
+		for _, name := range []string{"A", "B", "C", "D"} {
+			Ω(rt).Should(HaveRun(name))
+		}
+	})
+
 	It("fails every proc without running any spec when the trees differ", func() {
 		success := RunFixtureInParallel("different trees", func(proc int) {
 			It("A", rt.T("A"))
