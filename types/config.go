@@ -556,7 +556,7 @@ var GinkgoCLIRunAndWatchFlags = GinkgoFlags{
 	{KeyPath: "C.AfterRunHook", Name: "after-run-hook", SectionKey: "misc", DeprecatedName: "afterSuiteHook", DeprecatedDocLink: "changed-command-line-flags",
 		Usage: "Command to run when a test suite completes."},
 	{KeyPath: "C.OutputDir", Name: "output-dir", SectionKey: "output", UsageArgument: "directory", DeprecatedName: "outputdir", DeprecatedDocLink: "improved-profiling-support",
-		Usage: "A location to place all generated profiles and reports."},
+		Usage: "Directory for generated profiles and reports. Pass only the filename to each report flag, e.g. --junit-report=report.xml --output-dir=/tmp/reports."},
 	{KeyPath: "C.KeepSeparateCoverprofiles", Name: "keep-separate-coverprofiles", SectionKey: "code-and-coverage-analysis",
 		Usage: "If set, Ginkgo does not merge coverprofiles into one monolithic coverprofile.  The coverprofiles will remain in their respective package directories or in -output-dir if set."},
 	{KeyPath: "C.KeepSeparateReports", Name: "keep-separate-reports", SectionKey: "output",
