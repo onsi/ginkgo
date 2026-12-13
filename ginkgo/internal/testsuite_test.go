@@ -1,6 +1,7 @@
 package internal_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -296,6 +297,28 @@ var _ = Describe("TestSuite", func() {
 					Ω(suites).Should(BeEmpty())
 				})
 			})
+		})
+
+		Describe("VerifyPackagePathsExist", func() {
+			It("accepts paths that exist, with or without a trailing /..., including directories without tests and precompiled suites", func() {
+				Ω(func() {
+					VerifyPackagePathsExist([]string{})
+					VerifyPackagePathsExist([]string{"colonelmustard", "./colonelmustard/library", "colonelmustard/...", "./...", "redherring", "precompiled-dir/precompiled.test"})
+				}).ShouldNot(Panic())
+			})
+
+			DescribeTable("aborts, naming the argument, when a path does not exist", func(arg string) {
+				Ω(func() {
+					VerifyPackagePathsExist([]string{"colonelmustard", arg})
+				}).Should(PanicWith(SatisfyAll(
+					HaveField("ExitCode", 1),
+					HaveField("Error", MatchError(ContainSubstring(fmt.Sprintf("Could not find package %q", arg)))),
+				)))
+			},
+				Entry("a stray flag value", "2"),
+				Entry("a missing directory", "colonelmustard/missing"),
+				Entry("a missing directory with a trailing /...", "missing/..."),
+			)
 		})
 	})
 

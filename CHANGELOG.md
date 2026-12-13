@@ -3,6 +3,7 @@
 ### Features
 
 ### Fixes
+- `ginkgo`, `ginkgo build`, `ginkgo watch` and `ginkgo labels` now fail with an error naming a package argument that doesn't exist.  They used to skip it without a word, so `ginkgo -p 2 ./pkg` (`-p` takes no value) ran `./pkg` and passed. (#1397)
 
 ### Maintenance
 

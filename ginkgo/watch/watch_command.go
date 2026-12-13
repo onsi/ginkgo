@@ -68,6 +68,7 @@ type SpecWatcher struct {
 }
 
 func (w *SpecWatcher) WatchSpecs(args []string, additionalArgs []string) {
+	internal.VerifyPackagePathsExist(args)
 	suites := internal.FindSuites(args, w.cliConfig, false).WithoutState(internal.TestSuiteStateSkippedByFilter)
 
 	internal.VerifyCLIAndFrameworkVersion(suites)

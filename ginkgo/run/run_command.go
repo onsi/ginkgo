@@ -70,6 +70,7 @@ type SpecRunner struct {
 }
 
 func (r *SpecRunner) RunSpecs(args []string, additionalArgs []string) {
+	internal.VerifyPackagePathsExist(args)
 	suites := internal.FindSuites(args, r.cliConfig, true)
 	skippedSuites := suites.WithState(internal.TestSuiteStateSkippedByFilter)
 	suites = suites.WithoutState(internal.TestSuiteStateSkippedByFilter)
