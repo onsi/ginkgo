@@ -311,15 +311,24 @@ cmd_check() {
   done
 
   section "govulncheck"
-  for m in $(go_modules); do
-    echo "-- $m"
-    (cd "$ROOT/$m" && go run golang.org/x/vuln/cmd/govulncheck@latest ./...); rc=$?
-    case $rc in
-      0) ;;
-      3) problem "govulncheck reports vulnerabilities in $m" ;;
-      *) problem "govulncheck could not run in $m (exit $rc): it failed to download or run, so $m was not checked" ;;
-    esac
-  done
+  # Installed and run as a binary: `go run` replaces the program's exit code with 1, losing govulncheck's exit 3.
+  local vulndir
+  if ! vulndir=$(mktemp -d); then
+    problem "govulncheck could not run: mktemp failed, so no module was checked"
+  elif ! GOBIN="$vulndir" go install golang.org/x/vuln/cmd/govulncheck@latest; then
+    problem "govulncheck could not run: it failed to install, so no module was checked"
+  else
+    for m in $(go_modules); do
+      echo "-- $m"
+      (cd "$ROOT/$m" && "$vulndir/govulncheck" ./...); rc=$?
+      case $rc in
+        0) ;;
+        3) problem "govulncheck reports vulnerabilities in $m" ;;
+        *) problem "govulncheck could not run in $m (exit $rc): it failed to run, so $m was not checked" ;;
+      esac
+    done
+  fi
+  [ -z "${vulndir:-}" ] || rm -rf "${vulndir:?}"
 
   section "GitHub Actions"
   scan_actions report_action
