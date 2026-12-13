@@ -6029,6 +6029,8 @@ to monitor all packages, recursively, for changes and run them in parallel when 
 
 For each monitored package, Ginkgo also monitors that package's dependencies.  By default `ginkgo watch` monitors a package's immediate dependencies.  You can adjust this using the `-depth` flag.  Set `-depth` to `0` to disable monitoring dependencies and set `-depth` to something greater than `1` to monitor deeper down the dependency graph.
 
+If your suite or its dependencies require build tags, use `ginkgo watch --tags=e2e,db`.  Ginkgo uses the same tags to find dependencies and compile the suite.  If you omit `--tags`, Ginkgo picks up build tags from `GOFLAGS`.
+
 
 ### Generators
 

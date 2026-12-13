@@ -72,6 +72,27 @@ var _ = Describe("Watch", MarkSlow, func() {
 	})
 
 	Context("when watching just one test suite", func() {
+		It("honors build tags when discovering and refreshing dependencies", func() {
+			for _, file := range []string{"A/A.go", "A/A_suite_test.go", "A/A_test.go", "B/B.go", "C/C.go"} {
+				fm.WriteFile("watch", file, "//go:build e2e && db\n\n"+fm.ContentOf("watch", file))
+			}
+			// Start with A -> B, then add the dependency on C while watching.
+			b := fm.ContentOf("watch", "B/B.go")
+			fm.WriteFile("watch", "B/B.go", "//go:build db\n\npackage B\nfunc DoIt() string { return \"done!\" }\n")
+
+			session = startGinkgo(fm.PathTo("watch"), "watch", "-succinct", "--tags=e2e,db", "--depth=2", "A")
+			Eventually(session).Should(gbytes.Say("A Suite"))
+			Ω(session.Out.Contents()).Should(ContainSubstring("Watching 1 suite:"))
+
+			createFile(fm.PathTo("watch", "B", "B.go"), []byte(b))
+			Eventually(session).Should(gbytes.Say("Detected changes in"))
+			Eventually(session).Should(gbytes.Say("A Suite"))
+
+			modifyCode("C")
+			Eventually(session).Should(gbytes.Say("Detected changes in"))
+			Eventually(session).Should(gbytes.Say("A Suite"))
+		})
+
 		It("should immediately run, and should rerun when the test suite changes", func() {
 			session = startGinkgo(fm.PathTo("watch"), "watch", "-succinct", "A")
 			Eventually(session).Should(gbytes.Say("A Suite"))

@@ -78,6 +78,9 @@ func (w *SpecWatcher) WatchSpecs(args []string, additionalArgs []string) {
 
 	fmt.Printf("Identified %d test %s.  Locating dependencies to a depth of %d (this may take a while)...\n", len(suites), internal.PluralizedWord("suite", "suites", len(suites)), w.cliConfig.Depth)
 	deltaTracker := NewDeltaTracker(w.cliConfig.Depth, regexp.MustCompile(w.cliConfig.WatchRegExp))
+	if w.cliConfig.Depth > 0 {
+		deltaTracker.buildConfig = internal.BuildContextForTags(w.goFlagsConfig.Tags)
+	}
 	delta, errors := deltaTracker.Delta(suites)
 
 	fmt.Printf("Watching %d %s:\n", len(delta.NewSuites), internal.PluralizedWord("suite", "suites", len(delta.NewSuites)))
