@@ -4042,15 +4042,18 @@ Of course, you can generate multiple formats simultaneously by passing in multip
 ginkgo --json-report=report.json --junit-report=report.xml --gojson-report=report.go.json
 ```
 
-By default, when any of these command-line report flags are provided Ginkgo will generate a single report file, per format, at the passed-in file name.  If Ginkgo is running multiple suites (e.g. `ginkgo -r --json-report=report.json`) then _all_ the suite reports will be encoded in the single report file.
+Pass just the filename to each report flag and use `--output-dir` to choose the directory.  For example, if your CI system expects `/tmp/reports/report.xml`, split the path between the two flags.
 
-If you'd rather generate separate reports for each suite, you can pass in the `--keep-separate-reports` flag like so: `ginkgo -r --json-report=report.json --keep-separate-reports`.  This will generate an individual report named `report.json` in each suite/package directory,
+```bash
+ginkgo -r --junit-report=report.xml --output-dir=/tmp/reports
+```
 
-If you'd like to have all reports end up in a single directory.  Set `--output-dir=<dir>`:
+Ginkgo creates the directory if needed.  By default it combines all suites into one file per format in the current working directory or in `--output-dir` if set.
 
-When generating combined reports with: `ginkgo -r --json-report=report.json --output-dir=<dir>` Ginkgo will create the `<dir>` directory (if necessary), and place `report.json` there.
+Use `--keep-separate-reports` to keep one file per suite and format.  Consider two suites in `api` and `nested/db`.
 
-When generating separate reports with: `ginkgo -r --json-report=report.json --output-dir=<dir> --keep-separate-reports` Ginkgo will create the `<dir>` directory (if necessary), and place a report file per package in the directory.  These reports will be namespaced with the name of the package: `PACKAGE_NAME_report.json`.
+- `ginkgo -r --json-report=report.json --keep-separate-reports` writes `api/report.json` and `nested/db/report.json`.
+- Adding `--output-dir=reports` puts both files in the same directory and prefixes each filename with the suite's relative path, producing `reports/api_report.json` and `reports/nested_db_report.json`.
 
 
 ### Generating reports programmatically
