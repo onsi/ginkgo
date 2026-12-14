@@ -3,6 +3,7 @@
 ### Features
 
 ### Fixes
+- When `Skip()` is called in the `BeforeAll` of a container nested in an `Ordered` container, and that nested container holds the last spec, the outer `AfterAll` nodes and the `DeferCleanup` callbacks registered in the outer `BeforeAll` nodes now run.  They used to never run.  The same goes for a `Skip()` in a `OncePerOrdered` `BeforeEach` that runs once for the nested container. (#980)
 - `ginkgo`, `ginkgo build`, `ginkgo watch` and `ginkgo labels` now fail with an error naming a package argument that doesn't exist.  They used to skip it without a word, so `ginkgo -p 2 ./pkg` (`-p` takes no value) ran `./pkg` and passed. (#1397)
 
 ### Maintenance

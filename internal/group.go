@@ -184,17 +184,25 @@ func (g *group) evaluateSkipStatus(spec Spec) (types.SpecState, types.Failure) {
 		return types.SpecStateSkipped, g.suite.failureForLeafNodeWithMessage(spec.FirstNodeWithType(types.NodeTypeIt),
 			"Spec skipped because a BeforeAll node failed")
 	}
-	beforeOncePairs := g.runOncePairs[spec.SubjectID()].withType(types.NodeTypeBeforeAll | types.NodeTypeBeforeEach | types.NodeTypeJustBeforeEach)
-	for _, pair := range beforeOncePairs {
-		if g.runOnceTracker[pair].Is(types.SpecStateSkipped) {
-			return types.SpecStateSkipped, g.suite.failureForLeafNodeWithMessage(spec.FirstNodeWithType(types.NodeTypeIt),
-				fmt.Sprintf("Spec skipped because Skip() was called in %s", pair.nodeType))
-		}
+	if pair := g.skippedRunOnceBeforePair(spec.SubjectID()); !pair.isZero() {
+		return types.SpecStateSkipped, g.suite.failureForLeafNodeWithMessage(spec.FirstNodeWithType(types.NodeTypeIt),
+			fmt.Sprintf("Spec skipped because Skip() was called in %s", pair.nodeType))
 	}
 	if g.suite.config.DryRun {
 		return types.SpecStatePassed, types.Failure{}
 	}
 	return g.suite.currentSpecReport.State, g.suite.currentSpecReport.Failure
+}
+
+// skippedRunOnceBeforePair returns the spec's first run-once setup pair (BeforeAll, or OncePerOrdered BeforeEach/JustBeforeEach)
+// in which Skip() was called.  A spec with such a pair is skipped without running.
+func (g *group) skippedRunOnceBeforePair(specID uint) runOncePair {
+	for _, pair := range g.runOncePairs[specID].withType(types.NodeTypeBeforeAll | types.NodeTypeBeforeEach | types.NodeTypeJustBeforeEach) {
+		if g.runOnceTracker[pair].Is(types.SpecStateSkipped) {
+			return pair
+		}
+	}
+	return runOncePair{}
 }
 
 func (g *group) isLastSpecWithPair(specID uint, pair runOncePair) bool {
@@ -204,9 +212,15 @@ func (g *group) isLastSpecWithPair(specID uint, pair runOncePair) bool {
 			continue
 		}
 		sID := g.specs[idx].SubjectID()
-		if g.runOncePairs[sID].hasRunOncePair(pair) {
-			lastSpecID = sID
+		if !g.runOncePairs[sID].hasRunOncePair(pair) {
+			continue
 		}
+		if sID != specID && !g.skippedRunOnceBeforePair(sID).isZero() {
+			// this spec will be skipped without running, so it can't run the pair's after nodes.  The current spec
+			// is exempt: it may be the one whose setup node was just skipped
+			continue
+		}
+		lastSpecID = sID
 	}
 	return lastSpecID == specID
 }
