@@ -3,6 +3,7 @@
 ### Features
 
 ### Fixes
+- When `Skip()` is called in the `BeforeAll` of a container nested in an `Ordered` container, and that nested container holds the last spec, the outer `AfterAll` nodes and the `DeferCleanup` callbacks registered in the outer `BeforeAll` nodes now run.  They used to never run.  The same goes for a `Skip()` in a `OncePerOrdered` `BeforeEach` that runs once for the nested container. (#980)
 
 ### Maintenance
 

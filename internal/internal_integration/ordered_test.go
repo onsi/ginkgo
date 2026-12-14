@@ -768,6 +768,63 @@ var _ = DescribeTable("Ordered Containers",
 		"C", HaveBeenSkippedWithMessage("skip"),
 		"D", HaveBeenSkippedWithMessage(SKIP_DUE_TO_BEFORE_ALL_SKIP),
 	),
+	Entry("when an inner BeforeAll is skipped and the inner container holds the last spec", true, func() {
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA-O", DC("DC-O")))
+			It("A", rt.T("A"))
+			It("B", rt.T("B"))
+			Context("inner", func() {
+				BeforeAll(rt.T("BA-I", func() { DeferCleanup(rt.T("DC-I")); Skip("skip") }))
+				It("C", rt.T("C"))
+				It("D", rt.T("D"))
+				AfterAll(rt.T("AA-I"))
+			})
+			AfterAll(rt.T("AA-O"))
+		})
+	}, []string{"BA-O", "A", "B", "BA-I", "AA-I", "AA-O", "DC-I", "DC-O"},
+		"A", "B", HavePassed(),
+		"C", HaveBeenSkippedWithMessage("skip"),
+		"D", HaveBeenSkippedWithMessage(SKIP_DUE_TO_BEFORE_ALL_SKIP),
+	),
+	Entry("when an inner BeforeAll is skipped and the last spec is in a container nested inside it", true, func() {
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA-O", DC("DC-O")))
+			It("A", rt.T("A"))
+			Context("inner", func() {
+				BeforeAll(rt.T("BA-I", func() { Skip("skip") }))
+				It("C", rt.T("C"))
+				Context("innermost", func() {
+					BeforeAll(rt.T("BA-II", DC("DC-II")))
+					It("D", rt.T("D"))
+					AfterAll(rt.T("AA-II"))
+				})
+				AfterAll(rt.T("AA-I"))
+			})
+			AfterAll(rt.T("AA-O"))
+		})
+	}, []string{"BA-O", "A", "BA-I", "AA-I", "AA-O", "DC-O"},
+		"A", HavePassed(),
+		"C", HaveBeenSkippedWithMessage("skip"),
+		"D", HaveBeenSkippedWithMessage(SKIP_DUE_TO_BEFORE_ALL_SKIP),
+	),
+	Entry("when a OncePerOrdered BeforeEach is skipped and the container it runs once for holds the last spec", true, func() {
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA-O", DC("DC-O")))
+			It("A", rt.T("A"))
+			Context("inner", func() {
+				BeforeEach(rt.T("BE-I", func() { DeferCleanup(rt.T("DC-BE-I")); Skip("skip") }), OncePerOrdered)
+				Context("innermost", func() {
+					It("C", rt.T("C"))
+					It("D", rt.T("D"))
+				})
+			})
+			AfterAll(rt.T("AA-O"))
+		})
+	}, []string{"BA-O", "A", "BE-I", "AA-O", "DC-BE-I", "DC-O"},
+		"A", HavePassed(),
+		"C", HaveBeenSkippedWithMessage("skip"),
+		"D", HaveBeenSkippedWithMessage(SKIP_DUE_TO_BEFORE_EACH_SKIP),
+	),
 	Entry("when the last spec is marked as pending", true, func() {
 		Context("container", Ordered, func() {
 			BeforeAll(rt.T("BA-O", DC("DC-O")))
