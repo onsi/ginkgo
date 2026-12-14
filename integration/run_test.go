@@ -83,6 +83,7 @@ var _ = Describe("Running Specs", func() {
 			Eventually(session).Should(gexec.Exit(1))
 
 			Ω(session.Err).Should(gbytes.Say(`Could not find package "2"`))
+			Ω(session.Err).Should(gbytes.Say(`-p takes no value; to set the number of parallel processes use --procs=2`))
 			Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("Passing_ginkgo_tests Suite"))
 		})
 

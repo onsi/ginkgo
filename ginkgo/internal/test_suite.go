@@ -190,10 +190,16 @@ func FindSuites(args []string, cliConfig types.CLIConfig, allowPrecompiled bool)
 func VerifyPackagePathsExist(args []string) {
 	for _, arg := range args {
 		if _, err := os.Stat(strings.TrimSuffix(arg, "/...")); err != nil {
+			// -p takes no value, so `-p 2` leaves 2 as a package argument
+			if bareNumber.MatchString(arg) {
+				command.AbortWith("Could not find package %q: %s\n-p takes no value; to set the number of parallel processes use --procs=%s", arg, err, arg)
+			}
 			command.AbortWith("Could not find package %q: %s", arg, err)
 		}
 	}
 }
+
+var bareNumber = regexp.MustCompile(`^[0-9]+$`)
 
 // SplitSkipPackage splits a --skip-package value on commas, trimming each entry and dropping empty ones:
 // an empty filter would match every package.

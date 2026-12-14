@@ -319,6 +319,29 @@ var _ = Describe("TestSuite", func() {
 				Entry("a missing directory", "colonelmustard/missing"),
 				Entry("a missing directory with a trailing /...", "missing/..."),
 			)
+
+			It("hints at --procs when the missing path is a bare number", func() {
+				Ω(func() {
+					VerifyPackagePathsExist([]string{"colonelmustard", "16"})
+				}).Should(PanicWith(SatisfyAll(
+					HaveField("ExitCode", 1),
+					HaveField("Error", MatchError(ContainSubstring("Could not find package \"16\""))),
+					HaveField("Error", MatchError(ContainSubstring("-p takes no value; to set the number of parallel processes use --procs=16"))),
+				)))
+			})
+
+			DescribeTable("does not hint when the missing path is not a bare number", func(arg string) {
+				Ω(func() {
+					VerifyPackagePathsExist([]string{arg})
+				}).Should(PanicWith(HaveField("Error", MatchError(And(
+					ContainSubstring("Could not find package"),
+					Not(ContainSubstring("--procs")),
+				)))))
+			},
+				Entry("a missing directory", "colonelmustard/missing"),
+				Entry("digits inside a name", "2a"),
+				Entry("digits with a trailing /...", "2/..."),
+			)
 		})
 	})
 
