@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/onsi/ginkgo/v2/ginkgo/command"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
@@ -182,6 +183,16 @@ func FindSuites(args []string, cliConfig types.CLIConfig, allowPrecompiled bool)
 	}
 
 	return suites
+}
+
+// VerifyPackagePathsExist aborts when a package argument does not exist; FindSuites would skip it without a word.
+// It is not part of FindSuites because watch calls that every second, and a package may come and go while it watches.
+func VerifyPackagePathsExist(args []string) {
+	for _, arg := range args {
+		if _, err := os.Stat(strings.TrimSuffix(arg, "/...")); err != nil {
+			command.AbortWith("Could not find package %q: %s", arg, err)
+		}
+	}
 }
 
 // SplitSkipPackage splits a --skip-package value on commas, trimming each entry and dropping empty ones:

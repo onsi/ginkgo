@@ -3901,7 +3901,7 @@ You can have `ginkgo` run multiple spec suites by pointing it at multiple packag
 ginkgo <flags> path/to/package-1 path/to/package-2 ...
 ```
 
-Ginkgo will enter each of these directories and look for a spec suite.  If it finds one, it will compile the suite and run it.  Note that you need to include any `ginkgo` flags **before** the list of packages.
+Ginkgo will enter each of these directories and look for a spec suite.  If it finds one, it will compile the suite and run it.  If a directory doesn't exist, Ginkgo stops with an error before running anything.  Note that you need to include any `ginkgo` flags **before** the list of packages.
 
 You can also have `ginkgo` recursively find and run all spec suites within the current directory:
 

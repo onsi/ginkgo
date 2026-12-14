@@ -73,6 +73,33 @@ var _ = Describe("Running Specs", func() {
 		})
 	})
 
+	Context("when one of the packages does not exist", func() {
+		BeforeEach(func() {
+			fm.MountFixture("passing_ginkgo_tests")
+		})
+
+		It("should fail without running anything, so a stray flag value is not mistaken for a package", func() {
+			session := startGinkgo(fm.TmpDir, "--no-color", "-p", "2", "passing_ginkgo_tests")
+			Eventually(session).Should(gexec.Exit(1))
+
+			Ω(session.Err).Should(gbytes.Say(`Could not find package "2"`))
+			Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("Passing_ginkgo_tests Suite"))
+		})
+
+		DescribeTable("should fail for every command that takes packages", func(args ...string) {
+			session := startGinkgo(fm.TmpDir, args...)
+			DeferCleanup(func() { session.Kill().Wait() })
+			Eventually(session).Should(gexec.Exit(1))
+
+			Ω(session.Err).Should(gbytes.Say(`Could not find package "missing/..."`))
+		},
+			Entry("run", "run", "missing/...", "passing_ginkgo_tests"),
+			Entry("build", "build", "missing/...", "passing_ginkgo_tests"),
+			Entry("watch", "watch", "missing/...", "passing_ginkgo_tests"),
+			Entry("labels", "labels", "missing/...", "passing_ginkgo_tests"),
+		)
+	})
+
 	Context("when passed a number of packages to run, some of which have focused tests", func() {
 		BeforeEach(func() {
 			fm.MountFixture("passing_ginkgo_tests")
