@@ -3,6 +3,7 @@ package internal
 import (
 	"fmt"
 	"math"
+	"sort"
 	"time"
 
 	"github.com/onsi/ginkgo/v2/types"
@@ -112,6 +113,14 @@ type group struct {
 	runOnceNodeOrder []uint
 	// by pair, the index of a later spec found to run with the pair, or len(specs) when none will.  It holds until a spec runs.
 	nextSpecToTearDown map[runOncePair]int
+	// each spec's index in specs, by subject ID
+	specIndex map[uint]int
+	// by pair, the index of the last spec that runs with it and won't be skipped without running, or -1.  It holds until runOnceTracker changes.
+	lastRunnableSpecIdx map[runOncePair]int
+	// by pair, the index of the spec on which its run-once setup node last ran
+	runOnceSetupSpecIdx map[runOncePair]int
+	// by container ID, the index of the first spec in it that isn't filtered out or pending
+	firstRunnableSpecIdx map[uint]int
 
 	succeeded              bool
 	failedInARunOnceBefore bool
@@ -126,6 +135,10 @@ func newGroup(suite *Suite) *group {
 		openRunOnceAfterPairs:  map[runOncePair]bool{},
 		runOncePairByNodeID:    map[uint]runOncePair{},
 		nextSpecToTearDown:     map[runOncePair]int{},
+		specIndex:              map[uint]int{},
+		lastRunnableSpecIdx:    map[runOncePair]int{},
+		runOnceSetupSpecIdx:    map[runOncePair]int{},
+		firstRunnableSpecIdx:   map[uint]int{},
 		succeeded:              true,
 		failedInARunOnceBefore: false,
 		continueOnFailure:      false,
@@ -258,24 +271,33 @@ func (g *group) skippedRunOnceBeforePair(specID uint) runOncePair {
 	return runOncePair{}
 }
 
+// isLastSpecWithPair is true when no spec after specID will run with pair.  A spec that will be skipped without running
+// (a run-once setup node it shares was skipped) can't run the pair's after nodes, so it doesn't count; the current spec
+// is exempt from that rule: it may be the one whose setup node was just skipped.
 func (g *group) isLastSpecWithPair(specID uint, pair runOncePair) bool {
-	lastSpecID := uint(0)
-	for idx := range g.specs {
-		if g.specs[idx].Skip {
-			continue
-		}
-		sID := g.specs[idx].SubjectID()
-		if !g.runOncePairs[sID].hasRunOncePair(pair) {
-			continue
-		}
-		if sID != specID && !g.skippedRunOnceBeforePair(sID).isZero() {
-			// this spec will be skipped without running, so it can't run the pair's after nodes.  The current spec
-			// is exempt: it may be the one whose setup node was just skipped
-			continue
-		}
-		lastSpecID = sID
+	idx, ok := g.specIndex[specID]
+	if !ok || g.specs[idx].Skip || !g.runOncePairs[specID].hasRunOncePair(pair) {
+		return false
 	}
-	return lastSpecID == specID
+	return idx >= g.lastRunnableSpecWithPair(pair)
+}
+
+// lastRunnableSpecWithPair returns the index of the last spec that runs with pair and won't be skipped without running,
+// or -1.  It is cached until runOnceTracker next changes.
+func (g *group) lastRunnableSpecWithPair(pair runOncePair) int {
+	if last, ok := g.lastRunnableSpecIdx[pair]; ok {
+		return last
+	}
+	last := -1
+	for idx := len(g.specs) - 1; idx >= 0; idx-- {
+		sID := g.specs[idx].SubjectID()
+		if !g.specs[idx].Skip && g.runOncePairs[sID].hasRunOncePair(pair) && g.skippedRunOnceBeforePair(sID).isZero() {
+			last = idx
+			break
+		}
+	}
+	g.lastRunnableSpecIdx[pair] = last
+	return last
 }
 
 // openRunOnceAfterPairsFor marks the run-once after nodes paired with a run-once setup node that has just run:
@@ -306,6 +328,177 @@ func (g *group) willRunAnotherAttempt(isFinalAttempt bool, state types.SpecState
 	}
 
 	return false
+}
+
+// setupRank places a node in a spec's setup chain: its section (0 for BeforeAll and BeforeEach, 1 for JustBeforeEach,
+// 2 for the It), its nesting level, and its place among that level's nodes in the section.  A greater rank is set up later,
+// so it is torn down sooner.  The last three entries place a scope set up earlier than the chain says (see
+// hoistedScopes) right before the node it was set up before: -1, then the scope's own level and place.
+type setupRank [6]int
+
+func (r setupRank) deeperThan(o setupRank) bool {
+	for i := range r {
+		if r[i] != o[i] {
+			return r[i] > o[i]
+		}
+	}
+	return false
+}
+
+// setupLayers says where each of a spec's nodes sits in its setup chain, so that teardown can unwind that chain.
+//
+// A run-once node (BeforeAll, AfterAll, and BeforeEach, JustBeforeEach, AfterEach or JustAfterEach marked OncePerOrdered)
+// is ranked where its scope is set up: a container's BeforeAll and AfterAll nodes before the container's BeforeEach nodes,
+// and a OncePerOrdered BeforeEach or JustBeforeEach where it is declared.  An AfterEach or JustAfterEach unwinds with the
+// last BeforeEach or JustBeforeEach of its own kind declared at its level: a OncePerOrdered one with the last OncePerOrdered
+// one that runs around the same container, any other with the last that isn't run-once.  With none of its kind at its
+// level, a OncePerOrdered one is ranked before, and any other after, every BeforeEach or JustBeforeEach at its level.  A
+// DeferCleanup or DeferOnFailure registration is ranked with the node that registered it.
+type setupLayers struct {
+	rank    map[uint]setupRank
+	runOnce map[uint]bool
+}
+
+func newSetupLayers(spec Spec, pairs runOncePairs) setupLayers {
+	l := setupLayers{rank: map[uint]setupRank{}, runOnce: map[uint]bool{}}
+	type levelAndContainer struct{ level, containerID int }
+	sections := []Nodes{
+		append(spec.Nodes.WithType(types.NodeTypeBeforeAll), spec.Nodes.WithType(types.NodeTypeBeforeEach)...).SortedByAscendingNestingLevel(),
+		spec.Nodes.WithType(types.NodeTypeJustBeforeEach).SortedByAscendingNestingLevel(),
+	}
+	afterTypes := []types.NodeType{types.NodeTypeAfterEach | types.NodeTypeAfterAll, types.NodeTypeJustAfterEach}
+	for section, chain := range sections {
+		placesAtLevel := map[int]int{}
+		lastOncePerOrdered := map[levelAndContainer]setupRank{}
+		lastPerSpec := map[int]setupRank{}
+		for _, node := range chain {
+			pair := pairs.runOncePairFor(node.ID)
+			l.runOnce[node.ID] = !pair.isZero()
+			if node.NodeType.Is(types.NodeTypeBeforeAll) {
+				l.rank[node.ID] = setupRank{section, node.NestingLevel, 0}
+				continue
+			}
+			placesAtLevel[node.NestingLevel]++
+			rank := setupRank{section, node.NestingLevel, 2 * placesAtLevel[node.NestingLevel]}
+			l.rank[node.ID] = rank
+			if pair.isZero() {
+				lastPerSpec[node.NestingLevel] = rank
+			} else {
+				lastOncePerOrdered[levelAndContainer{node.NestingLevel, int(pair.containerID)}] = rank
+			}
+		}
+		for _, node := range spec.Nodes.WithType(afterTypes[section]) {
+			pair := pairs.runOncePairFor(node.ID)
+			l.runOnce[node.ID] = !pair.isZero()
+			switch {
+			case node.NodeType.Is(types.NodeTypeAfterAll):
+				l.rank[node.ID] = setupRank{section, node.NestingLevel, 0}
+			case !pair.isZero():
+				rank, ok := lastOncePerOrdered[levelAndContainer{node.NestingLevel, int(pair.containerID)}]
+				if !ok {
+					rank = setupRank{section, node.NestingLevel, 1}
+				}
+				l.rank[node.ID] = rank
+			default:
+				rank, ok := lastPerSpec[node.NestingLevel]
+				if !ok {
+					rank = setupRank{section, node.NestingLevel, math.MaxInt}
+				}
+				l.rank[node.ID] = rank
+			}
+		}
+	}
+	return l
+}
+
+// runOnceSetup is a run-once setup node (a BeforeAll, or a BeforeEach or JustBeforeEach marked OncePerOrdered) with
+// where its scope sits in the setup chain of a spec that holds it
+type runOnceSetup struct {
+	rank setupRank
+	pair runOncePair
+}
+
+// hoistedScopes finds the OncePerOrdered JustBeforeEach scopes that were set up before nodes the setup chain places
+// outside them.  The chain runs every JustBeforeEach after every BeforeAll and BeforeEach, as they run on a single spec,
+// but a OncePerOrdered JustBeforeEach runs once, on the first spec of the container it runs once for.  The nodes of a
+// container nested inside that one whose specs all run later (its BeforeAll and BeforeEach nodes, their cleanups and
+// the AfterEach nodes that unwind with them) only ever run after it, so they sit inside it.  Such a scope is moved right
+// outside the outermost of those containers' nodes, in any of chains, so teardown mirrors the order they ran in.  It
+// returns the new rank of each moved scope, by its old rank.
+func (g *group) hoistedScopes(setups []runOnceSetup, chains []Nodes) map[setupRank]setupRank {
+	hoisted := map[setupRank]setupRank{}
+	for _, x := range setups {
+		xIdx, ran := g.runOnceSetupSpecIdx[x.pair]
+		if x.rank[0] != 1 || !ran {
+			continue
+		}
+		found, target := false, setupRank{}
+		for _, chain := range chains {
+			insideX := false
+			for _, container := range chain {
+				if container.ID == x.pair.containerID {
+					insideX = true
+					continue
+				}
+				if first, ok := g.firstRunnableSpecIdx[container.ID]; insideX && ok && first > xIdx {
+					// the container's own nodes sit one level down; this ranks before all of them
+					rank := setupRank{0, container.NestingLevel + 1, 0, -1, x.rank[1], x.rank[2]}
+					if !found || target.deeperThan(rank) {
+						found, target = true, rank
+					}
+					break
+				}
+			}
+		}
+		if found {
+			hoisted[x.rank] = target
+		}
+	}
+	return hoisted
+}
+
+// hoist applies hoistedScopes to every node ranked with a moved scope
+func (l setupLayers) hoist(hoisted map[setupRank]setupRank) {
+	if len(hoisted) == 0 {
+		return
+	}
+	for id, rank := range l.rank {
+		if moved, ok := hoisted[rank]; ok && l.runOnce[id] {
+			l.rank[id] = moved
+		}
+	}
+}
+
+// of returns where node sits in the setup chain, and whether it belongs to a run-once scope.  The It, and anything
+// registered by a node the spec does not hold, sits innermost.
+func (l setupLayers) of(node Node) (setupRank, bool) {
+	id := node.ID
+	if node.NodeType.Is(types.NodeTypeCleanupAfterEach | types.NodeTypeCleanupAfterAll | types.NodeTypeOnFailureEach | types.NodeTypeOnFailureAll) {
+		id = node.NodeIDWhereCleanupWasGenerated
+	}
+	rank, ok := l.rank[id]
+	if !ok {
+		return setupRank{2, 0, 0}, false
+	}
+	return rank, l.runOnce[id]
+}
+
+// layer numbers the teardown layers of a spec whose ending run-once scopes sit at boundaries (sorted outermost first):
+// 2i+1 for the scope at boundaries[i], and 2i for the nodes between boundaries[i-1] and boundaries[i].  Teardown runs the
+// highest layer first.
+func (l setupLayers) layer(node Node, boundaries []setupRank) int {
+	rank, runOnce := l.of(node)
+	layer := 0
+	for _, boundary := range boundaries {
+		if runOnce && boundary == rank {
+			return layer + 1
+		}
+		if !rank.deeperThan(boundary) {
+			break
+		}
+		layer += 2
+	}
+	return layer
 }
 
 // attemptSpec runs one attempt at spec.  It reports whether a run-once setup node failed, and whether the spec skipped:
@@ -344,6 +537,8 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) (failedInARunOnceBef
 		g.suite.currentSpecReport.RunTime = time.Since(g.suite.currentSpecReport.StartTime)
 		if !oncePair.isZero() {
 			g.runOnceTracker[oncePair] = g.suite.currentSpecReport.State
+			clear(g.lastRunnableSpecIdx)
+			g.runOnceSetupSpecIdx[oncePair] = g.specIndex[spec.SubjectID()]
 			g.openRunOnceAfterPairsFor(pairs, oncePair)
 		}
 		if g.suite.currentSpecReport.State != types.SpecStatePassed {
@@ -445,22 +640,22 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) (failedInARunOnceBef
 		return nodes.Filter(func(node Node) bool { return !afterNodeWasRun[node.ID] })
 	}
 
-	// Teardown runs scope by scope: the spec's own scope first (its JustAfterEach and AfterEach nodes, then its
-	// DeferCleanups), then each run-once scope that ends now, innermost container first (its AfterAll and
-	// OncePerOrdered after nodes, then its DeferCleanups).  DeferCleanups run newest first within a scope.
+	// Teardown unwinds the setup chain from the inside out.  When no run-once scope ends on this attempt, that is Ginkgo's
+	// usual order: every JustAfterEach and AfterEach, innermost first, then every DeferCleanup, newest first.  Each run-once
+	// scope that ends now (an Ordered container's BeforeAll/AfterAll scope, a OncePerOrdered BeforeEach/JustBeforeEach and its
+	// after nodes) is a boundary in that chain.  The nodes set up inside the innermost boundary are torn down first (their
+	// after nodes, then their DeferCleanups, newest first), then that scope (its after nodes, then the DeferCleanups registered
+	// by its nodes, newest first), then the nodes between it and the next boundary out, and so on.
+	layers := newSetupLayers(spec, pairs)
 	containers := spec.Nodes.WithType(types.NodeTypeContainer)
-	scopeDepth := func(node Node) int {
-		// a DeferCleanup or DeferOnFailure belongs to the scope of the node that registered it, so one registered by an after node runs after it, with its scope
-		id := node.ID
-		if node.NodeType.Is(types.NodeTypeCleanupAfterEach | types.NodeTypeCleanupAfterAll | types.NodeTypeOnFailureEach | types.NodeTypeOnFailureAll) {
-			id = node.NodeIDWhereCleanupWasGenerated
+	setups := []runOnceSetup{}
+	for _, node := range spec.Nodes.WithType(types.NodeTypeBeforeAll | types.NodeTypeBeforeEach | types.NodeTypeJustBeforeEach) {
+		if layers.runOnce[node.ID] {
+			setups = append(setups, runOnceSetup{rank: layers.rank[node.ID], pair: pairs.runOncePairFor(node.ID)})
 		}
-		pair := pairs.runOncePairFor(id)
-		if pair.isZero() {
-			return math.MaxInt
-		}
-		return containers.FirstSatisfying(func(container Node) bool { return container.ID == pair.containerID }).NestingLevel
 	}
+	layers.hoist(g.hoistedScopes(setups, []Nodes{containers}))
+	ranRunOnceScopes := map[setupRank]bool{}
 
 	// A run-once scope that ends as teardown starts runs its after nodes on this attempt whatever teardown does next, and its
 	// DeferCleanups and DeferOnFailure registrations end with it.  Only a failing after node can still defer those to the
@@ -482,7 +677,7 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) (failedInARunOnceBef
 			current := g.suite.currentSpecReport.State
 			// a failure in the teardown of an Ordered container's scope fails a spec that skipped, as it would a passing one,
 			// and keeps why it skipped.  Any other teardown node leaves a skipped spec as it was, unless it aborts the suite.
-			inOrderedScope := scopeDepth(node) != math.MaxInt
+			_, inOrderedScope := layers.of(node)
 			failsSkippedSpec := current == types.SpecStateSkipped && state.Is(types.SpecStateFailureStates) && inOrderedScope
 			if overridesState(current, state) || failsSkippedSpec {
 				if current == types.SpecStateSkipped && inOrderedScope {
@@ -499,23 +694,49 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) (failedInARunOnceBef
 			if !node.NodeType.Is(types.NodeTypeCleanupAfterEach|types.NodeTypeCleanupAfterAll) && overridesState(afterNodeState, state) {
 				afterNodeState = state
 			}
+			if rank, runOnce := layers.of(node); runOnce {
+				ranRunOnceScopes[rank] = true
+			}
 			// if this teardown node recorded the attempt's first failure, run the DeferOnFailure callbacks before the rest of teardown
 			fireOnFailureIfNeeded()
 		}
 	}
 
 	endedAtTeardownStart := map[uint]bool{}
-	specAfterNodes := Nodes{}
 	for _, node := range afterNodes() {
 		if scopeEndsNow(node) {
 			endedAtTeardownStart[node.ID] = true
-			if scopeDepth(node) == math.MaxInt {
-				specAfterNodes = append(specAfterNodes, node)
+		}
+	}
+
+	// the run-once setup nodes that have run, in this spec or an earlier one: their scope is a boundary when it ends now,
+	// even if it has nothing left to tear down
+	runOnceSetupNodes := spec.Nodes.WithType(types.NodeTypeBeforeAll | types.NodeTypeBeforeEach | types.NodeTypeJustBeforeEach).Filter(func(node Node) bool {
+		_, ran := g.runOnceTracker[pairs.runOncePairFor(node.ID)]
+		return layers.runOnce[node.ID] && ran
+	})
+
+	// runLayer runs a layer's nodes in order.  It stops early when a node changes what decides which scopes end now (the
+	// spec's state, or whether the remaining specs will be skipped), so that the layers are decided again first.
+	type teardownState struct {
+		state, afterNodeState types.SpecState
+		skipsRemaining        bool
+	}
+	currentTeardownState := func() teardownState {
+		return teardownState{g.suite.currentSpecReport.State, afterNodeState, g.suiteWillSkipRemainingSpecs()}
+	}
+	runLayer := func(nodes Nodes) {
+		for _, node := range nodes {
+			before := currentTeardownState()
+			runTeardownNodes(Nodes{node})
+			if currentTeardownState() != before {
+				return
 			}
 		}
 	}
-	runTeardownNodes(specAfterNodes)
 
+	// the layers are decided again after each layer's after nodes and after its cleanups, and whenever a node changes
+	// which scopes end now
 	for {
 		nodes := afterNodes().Filter(func(node Node) bool {
 			return endedAtTeardownStart[node.ID] || scopeEndsNow(node)
@@ -533,18 +754,38 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) (failedInARunOnceBef
 			break
 		}
 
-		deepestScope := -1
-		for _, node := range append(append(nodes.Clone(), cleanupNodes...), onFailureNodes...) {
-			deepestScope = max(deepestScope, scopeDepth(node))
+		boundarySet := map[setupRank]bool{}
+		for rank := range ranRunOnceScopes {
+			boundarySet[rank] = true
 		}
-		inDeepestScope := func(node Node) bool { return scopeDepth(node) == deepestScope }
-		if scopeNodes := nodes.Filter(inDeepestScope); len(scopeNodes) > 0 {
-			runTeardownNodes(scopeNodes)
+		for _, node := range append(append(nodes.Clone(), cleanupNodes...), onFailureNodes...) {
+			if rank, runOnce := layers.of(node); runOnce {
+				boundarySet[rank] = true
+			}
+		}
+		for _, node := range runOnceSetupNodes {
+			if rank, _ := layers.of(node); !boundarySet[rank] && scopeEndsNow(node) {
+				boundarySet[rank] = true
+			}
+		}
+		boundaries := make([]setupRank, 0, len(boundarySet))
+		for rank := range boundarySet {
+			boundaries = append(boundaries, rank)
+		}
+		sort.Slice(boundaries, func(i, j int) bool { return boundaries[j].deeperThan(boundaries[i]) })
+
+		innermost := -1
+		for _, node := range append(append(nodes.Clone(), cleanupNodes...), onFailureNodes...) {
+			innermost = max(innermost, layers.layer(node, boundaries))
+		}
+		inInnermostLayer := func(node Node) bool { return layers.layer(node, boundaries) == innermost }
+		if layerNodes := nodes.Filter(inInnermostLayer); len(layerNodes) > 0 {
+			runLayer(layerNodes)
 		} else {
-			for _, node := range onFailureNodes.Filter(inDeepestScope) {
+			for _, node := range onFailureNodes.Filter(inInnermostLayer) {
 				onFailureScopeEnded[node.ID] = true
 			}
-			runTeardownNodes(cleanupNodes.Filter(inDeepestScope))
+			runLayer(cleanupNodes.Filter(inInnermostLayer))
 		}
 	}
 
@@ -561,10 +802,11 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) (failedInARunOnceBef
 }
 
 type runOnceNode struct {
-	node  Node
-	pair  runOncePair
-	spec  Spec
-	depth int
+	node Node
+	pair runOncePair
+	spec Spec
+	// where its scope sits in its spec's setup chain
+	rank setupRank
 }
 
 // noLaterSpecWillTearDown is true when no spec after the one at idx will run, and so tear down pair's scope
@@ -625,19 +867,42 @@ func (g *group) tearDownScopesEndingAt(idx int) {
 		g.runOnceNodes = map[uint]runOnceNode{}
 		for _, s := range g.specs {
 			pairs := g.runOncePairs[s.SubjectID()]
-			containers := s.Nodes.WithType(types.NodeTypeContainer)
+			var layers setupLayers
 			for _, node := range s.Nodes {
 				pair := pairs.runOncePairFor(node.ID)
 				if _, seen := g.runOnceNodes[node.ID]; seen || pair.isZero() {
 					continue
 				}
-				depth := containers.FirstSatisfying(func(container Node) bool { return container.ID == pair.containerID }).NestingLevel
-				g.runOnceNodes[node.ID] = runOnceNode{node: node, pair: pair, spec: s, depth: depth}
+				if layers.rank == nil {
+					layers = newSetupLayers(s, pairs)
+				}
+				rank, _ := layers.of(node)
+				g.runOnceNodes[node.ID] = runOnceNode{node: node, pair: pair, spec: s, rank: rank}
 				g.runOnceNodeOrder = append(g.runOnceNodeOrder, node.ID)
 			}
 		}
 	}
 	runOnceNodes := g.runOnceNodes
+	setups := []runOnceSetup{}
+	for _, id := range g.runOnceNodeOrder {
+		if owner := runOnceNodes[id]; owner.node.NodeType.Is(types.NodeTypeBeforeAll | types.NodeTypeBeforeEach | types.NodeTypeJustBeforeEach) {
+			setups = append(setups, runOnceSetup{rank: owner.rank, pair: owner.pair})
+		}
+	}
+	chains, seenSpec := []Nodes{}, map[uint]bool{}
+	for _, id := range g.runOnceNodeOrder {
+		if owner := runOnceNodes[id]; !seenSpec[owner.spec.SubjectID()] {
+			seenSpec[owner.spec.SubjectID()] = true
+			chains = append(chains, owner.spec.Nodes.WithType(types.NodeTypeContainer))
+		}
+	}
+	hoisted := g.hoistedScopes(setups, chains)
+	scopeRank := func(owner runOnceNode) setupRank {
+		if moved, ok := hoisted[owner.rank]; ok {
+			return moved
+		}
+		return owner.rank
+	}
 	afterNodes := Nodes{}
 	for _, id := range g.runOnceNodeOrder {
 		// every scope's fate is settled before any teardown runs: an interrupt during it must not end more scopes
@@ -720,14 +985,16 @@ func (g *group) tearDownScopesEndingAt(idx int) {
 		if len(afterNodes) == 0 && len(cleanupNodes) == 0 && len(onFailureNodes) == 0 {
 			break
 		}
-		deepestScope := -1
+		// the scopes are torn down from the inside out, as attemptSpec unwinds them
+		deepestScope := setupRank{-1}
 		for _, node := range append(append(afterNodes.Clone(), cleanupNodes...), onFailureNodes...) {
-			owner, _ := ownerOf(node)
-			deepestScope = max(deepestScope, owner.depth)
+			if owner, _ := ownerOf(node); scopeRank(owner).deeperThan(deepestScope) {
+				deepestScope = scopeRank(owner)
+			}
 		}
 		inDeepestScope := func(node Node) bool {
 			owner, _ := ownerOf(node)
-			return owner.depth == deepestScope
+			return scopeRank(owner) == deepestScope
 		}
 		if scopeNodes := afterNodes.Filter(inDeepestScope); len(scopeNodes) > 0 {
 			afterNodes = afterNodes.Filter(func(node Node) bool { return !inDeepestScope(node) })
@@ -752,7 +1019,15 @@ func (g *group) tearDownScopesEndingAt(idx int) {
 func (g *group) run(specs Specs) {
 	g.specs = specs
 	g.continueOnFailure = specs[0].Nodes.FirstNodeMarkedOrdered().MarkedContinueOnFailure
-	for _, spec := range g.specs {
+	for idx, spec := range g.specs {
+		g.specIndex[spec.SubjectID()] = idx
+		if !spec.Skip && !spec.Nodes.HasNodeMarkedPending() {
+			for _, container := range spec.Nodes.WithType(types.NodeTypeContainer) {
+				if _, ok := g.firstRunnableSpecIdx[container.ID]; !ok {
+					g.firstRunnableSpecIdx[container.ID] = idx
+				}
+			}
+		}
 		g.runOncePairs[spec.SubjectID()] = runOncePairsForSpec(spec)
 		for _, pair := range g.runOncePairs[spec.SubjectID()] {
 			if _, seen := g.runOncePairByNodeID[pair.nodeID]; !seen {

@@ -1057,7 +1057,7 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 			Ω(success).Should(BeFalse())
 			Ω(rt).Should(HaveTracked(
 				"BE-O", "BA-O", "BA-I", "A", "AE", "RAE-A",
-				"AA-I", "DC-AA-I", "DC-BA-I", "AA-O", "AE-O", "DC-BA-O", "DC-BE-O", "RAE-B",
+				"AA-I", "DC-AA-I", "DC-BA-I", "AA-O", "DC-BA-O", "AE-O", "DC-BE-O", "RAE-B",
 				"RAE-C",
 			))
 			Ω(reporter.Did.Find("B")).Should(HaveBeenSkipped())

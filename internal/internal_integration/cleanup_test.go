@@ -60,7 +60,7 @@ var _ = Describe("Cleanup", func() {
 				//ordered container
 				"BE-outer", "BA", "BE-inner", "B", "AE-inner", "AE-outer", "C-AE-outer", "C-AE-inner", "C-B", "C-BE-inner", "C-BE-outer",
 				"BE-outer", "BE-inner", "C", "AE-inner", "AE-outer", "C-AE-outer", "C-AE-inner", "C-C", "C-BE-inner", "C-BE-outer",
-				"BE-outer", "BE-inner", "D", "AE-inner", "AE-outer", "C-AE-outer", "C-AE-inner", "C-D", "C-BE-inner", "C-BE-outer", "AA", "C-AA", "C-BA",
+				"BE-outer", "BE-inner", "D", "AE-inner", "C-AE-inner", "C-D", "C-BE-inner", "AA", "C-AA", "C-BA", "AE-outer", "C-AE-outer", "C-BE-outer",
 
 				//after suite
 				"AS",

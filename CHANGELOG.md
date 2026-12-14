@@ -11,7 +11,45 @@
 - When a late teardown node of an `Ordered` container (an `AfterAll`, a `DeferCleanup` registered in a `BeforeAll`, or a `OncePerOrdered` `AfterEach` or `JustAfterEach`) fails after the spec running it called `Skip()`, the spec is now reported as failed with that failure, and the `Skip()` message is kept in a report entry named `Skipped`.  The spec used to stay skipped with the failure hidden in its additional failures, and the suite passed.  As with any failed spec, the rest of the container's specs are then skipped unless it is decorated with `ContinueOnFailure`; after a `Skip()` in a `BeforeAll`, they now report "an earlier spec in an ordered container failed" rather than "Skip() was called in BeforeAll".  A spec with `FlakeAttempts` is not retried in that case.
 - When a `BeforeEach` or `JustBeforeEach` from an enclosing container skips, fails or is interrupted on a spec after a nested `Ordered` container's `BeforeAll` has run, that container's `AfterAll` nodes now run whenever the spec ends the container's specs (it is the last one, or the rest will be skipped).  The same goes for `OncePerOrdered` `AfterEach` and `JustAfterEach` nodes once their `OncePerOrdered` `BeforeEach` or `JustBeforeEach` has run.  They used to be dropped while the setup node's `DeferCleanup` callbacks still ran.
 - Suites that share a name (e.g. `foo` and `nested/foo` when run from `nested`) no longer overwrite each other's reports when `--output-dir` or `--keep-separate-reports` is set, and the merged report no longer loses one of them.  The later suite's report is prefixed `foo_2_`, `foo_3_` and so on.
-- This release fixes a long-standing bug in `Ordered` containers. On the last spec of an `Ordered` container, the spec's own teardown - its `AfterEach` nodes and its `DeferCleanup` callbacks - now completes before the container's `AfterAll` nodes, which used to run first and could tear down what the spec's cleanup still needed.  Nested containers are then torn down innermost first: each container's `AfterAll` nodes, then the `DeferCleanup` callbacks registered in that container's setup, newest first.  `OncePerOrdered` nodes belong to the container they run around: a `OncePerOrdered` `AfterEach` runs after its `AfterAll`, and a `OncePerOrdered` `BeforeEach`'s cleanup now runs after the `BeforeAll`'s.  **This may be a breaking change:** suites that relied on the old order (an `AfterEach` declared outside the container, or a spec's `DeferCleanup`, running after the container's `AfterAll`; cleanups from `OncePerOrdered` setup running before `BeforeAll` cleanups) will see a different order, and when several teardown nodes fail, the one reported as the spec's failure may differ.  This brings Ginkgo in line with what the docs already promised, and the docs section "Setup in Ordered Containers: BeforeAll and AfterAll" now spells out the full order. **If this breaks your suite, please open an issue describing your setup so we can consider what to do. (#1284)**
+- This release fixes a long-standing bug in `Ordered` containers. On the spec that ends an `Ordered` container (its last spec, or one that ends it early by failing, being interrupted or skipping the rest), Ginkgo now tears things down in the reverse of the order it set them up, one layer at a time from the inside out.  Each layer runs its `AfterEach` nodes, then the `DeferCleanup` callbacks its setup registered, newest first:
+  1. what was set up inside the container for the spec, including the spec's own `DeferCleanup` callbacks;
+  2. the container itself: its `AfterAll` nodes, then the `DeferCleanup` callbacks registered in its `BeforeAll` and `AfterAll` nodes;
+  3. what was set up outside it (the per-spec nodes declared outside the container, and the `OncePerOrdered` nodes around it), in the reverse of the order it ran, each `AfterEach` unwinding with the last `BeforeEach` of its own kind (plain or `OncePerOrdered`) declared at its level.
+
+  For example:
+
+  ```go
+  Describe("outer", func() {
+      BeforeEach(func() { DeferCleanup(opoBECleanup) }, OncePerOrdered) // OPO-BE
+      AfterEach(opoAE, OncePerOrdered)                                  // OPO-AE
+      BeforeEach(func() { DeferCleanup(beCleanup) })                    // BE
+      AfterEach(ae)                                                     // AE
+
+      Context("container", Ordered, func() {
+          BeforeAll(func() { DeferCleanup(baCleanup) }) // BA
+          AfterAll(aa)                                  // AA
+          AfterEach(iae)                                // IAE
+
+          It("first", ...)
+          It("last", func() { DeferCleanup(itCleanup) })
+      })
+  })
+  ```
+
+  Setup runs `OPO-BE`, `BE`, `BA`.  Teardown of the last spec:
+
+  - **Before:** `IAE`, `AA`, `OPO-AE`, `AE`, `itCleanup`, `beCleanup`, `opoBECleanup`, `baCleanup`
+  - **After:** `IAE`, `itCleanup`, `AA`, `baCleanup`, `AE`, `beCleanup`, `OPO-AE`, `opoBECleanup`
+
+  Every other spec is torn down as before.
+
+  **This may be a breaking change.** Compared with v2.37.0, on the spec that ends the container:
+  - the spec's own `DeferCleanup` callbacks, and those registered by `BeforeEach`, `JustBeforeEach`, `AfterEach` and `JustAfterEach` nodes inside the container, now run before the `AfterAll` instead of after it; so do the `DeferCleanup` callbacks of `JustBeforeEach` and `JustAfterEach` nodes declared outside the container, and those of a `OncePerOrdered` `JustBeforeEach` or `JustAfterEach` set up after the `BeforeAll`;
+  - the `DeferCleanup` callbacks registered in the `BeforeAll` and `AfterAll` now run right after the `AfterAll`, before the outer `AfterEach` nodes and the outer `BeforeEach` nodes' cleanups, instead of last;
+  - `OncePerOrdered` `AfterEach` nodes now run just before the cleanups of their `OncePerOrdered` `BeforeEach` (after the outer per-spec nodes declared after it) instead of right after the `AfterAll`, and `OncePerOrdered` `BeforeEach` cleanups run after the `BeforeAll`'s instead of before them;
+  - when several teardown nodes fail, the one reported as the spec's failure may differ.
+
+  The docs section "Tearing down an Ordered Container" spells out the full order. **If this breaks your suite, please open an issue describing your setup so we can consider what to do. (#1284)**
 - When a teardown node aborts the suite after an earlier teardown node failed, the earlier failure is now kept in the spec's additional failures.  It used to be lost.
 
 ### Maintenance

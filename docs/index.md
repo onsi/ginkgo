@@ -1157,7 +1157,7 @@ The `JustAfterEach` pattern works well when the spec and its diagnostics live in
 
 - `JustAfterEach` is a node, so it must be declared in a container when the spec tree is constructed.  A helper or library that sets up resources inside a `BeforeEach` (a database client, a browser, a cluster namespace) can't add one.
 - It runs whether or not the spec failed, so it has to check `CurrentSpecReport().Failed()` - and it can't see failures that happen _after_ it runs, such as a failing `AfterEach`.
-- `DeferCleanup` callbacks run at the end of the spec's teardown, so diagnostics registered with `DeferCleanup` run after every `AfterEach` and after every cleanup registered later (and before the enclosing `Ordered` container's `AfterAll`) - by which point the evidence may be gone.
+- `DeferCleanup` callbacks run late in the spec's teardown, so diagnostics registered with `DeferCleanup` run after the `AfterEach` nodes around them and after every cleanup registered later - by which point the evidence may be gone.
 
 `DeferOnFailure` solves for this.  It registers a callback that Ginkgo runs only if the spec fails.  The callback runs as soon as the failing node returns - _before_ any of the spec's teardown nodes:
 
@@ -2684,11 +2684,11 @@ The `Ordered` decorator can only appear on a container node.  Any container node
 
 #### Setup in Ordered Containers: BeforeAll and AfterAll
 
-You can include all the usual setup nodes in an `Ordered` container however and they continue to operate in the same way.  `BeforeEach` will run before every spec and `AfterEach` will run after every spec.  This applies to all setup nodes in a spec's hierarchy.  So `BeforeEach`/`AfterEach` nodes that are present outside the `Ordered` container will still run before and after each spec in the container - including the last one, whose `AfterEach` nodes run before the container's `AfterAll` (an `AfterEach` decorated with [`OncePerOrdered`](#setup-around-ordered-containers-the-onceperordered-decorator) is the exception: it runs once, after the `AfterAll`).
+You can include all the usual setup nodes in an `Ordered` container however and they continue to operate in the same way.  `BeforeEach` will run before every spec and `AfterEach` will run after every spec.  This applies to all setup nodes in a spec's hierarchy.  So `BeforeEach`/`AfterEach` nodes that are present outside the `Ordered` container will still run before and after each spec in the container - including the last one, which tears things down in the reverse of the order they were set up: an `AfterEach` declared outside the `Ordered` container runs after the container's `AfterAll` (the full order is [below](#tearing-down-an-ordered-container)).
 
 There are, however, two new setup node variants that can be used within `Ordered` containers: `BeforeAll` and `AfterAll`.
 
-`BeforeAll` closures will run exactly once before any of the specs within the `Ordered` container.  `AfterAll` closures will run exactly once after the last spec has finished running - that is, after that spec's `AfterEach` nodes and `DeferCleanup` callbacks have run.  Here's an extension of our earlier example that illustrates how these nodes might be used:
+`BeforeAll` closures will run exactly once before any of the specs within the `Ordered` container.  `AfterAll` closures will run exactly once after the last spec has finished running - that is, after the `AfterEach` nodes inside the container and the spec's own `DeferCleanup` callbacks have run, and before the `AfterEach` nodes and `BeforeEach` cleanups from outside the container.  Here's an extension of our earlier example that illustrates how these nodes might be used:
 
 ```go
 Describe("checking out a book", Ordered, func() {
@@ -2737,9 +2737,55 @@ BeforeAll(func() {
 })
 ```
 
-When the last spec in an `Ordered` container finishes, Ginkgo tears things down from the inside out.  First the spec's own teardown completes, exactly as it does for every other spec: its `JustAfterEach` and `AfterEach` nodes (including those declared outside the `Ordered` container, unless they are decorated with `OncePerOrdered`), then its `DeferCleanup` callbacks.  Then each container whose specs are done is torn down, innermost first: its `AfterAll` nodes run, followed by the `DeferCleanup` callbacks registered in its `BeforeAll` and `AfterAll` nodes, newest first.  Nodes decorated with [`OncePerOrdered`](#setup-around-ordered-containers-the-onceperordered-decorator) are torn down with the `Ordered` container they run around: a `OncePerOrdered` `AfterEach` runs after that container's `AfterAll` nodes, and the `DeferCleanup` callbacks registered in a `OncePerOrdered` `BeforeEach` run with the container's other cleanups, newest first.
-
 [`DeferOnFailure`](#capturing-failure-state-deferonfailure) is context aware in the same way: called in a `BeforeAll` it covers every spec in the ordered container.
+
+#### Tearing down an Ordered Container
+
+Ginkgo tears an `Ordered` container down in the reverse of the order it set it up.  Consider this suite:
+
+```go
+Describe("outer", func() {
+  BeforeEach(OncePerOrdered, func() { /* OPO-BE */ DeferCleanup(func() { /* OPO-BE-DC */ }) })
+  AfterEach(OncePerOrdered, func() { /* OPO-AE */ })
+  BeforeEach(func() { /* BE */ DeferCleanup(func() { /* BE-DC */ }) })
+  AfterEach(func() { /* AE */ })
+
+  Context("ordered", Ordered, func() {
+    BeforeAll(func() { /* BA */ DeferCleanup(func() { /* BA-DC */ }) })
+    AfterAll(func() { /* AA */ })
+    AfterEach(func() { /* IAE */ })
+
+    It("first", func() { DeferCleanup(func() { /* IT-DC */ }) })
+    It("middle", func() { DeferCleanup(func() { /* IT-DC */ }) })
+    It("last", func() { DeferCleanup(func() { /* IT-DC */ }) })
+  })
+})
+```
+
+The first spec sets things up from the outside in: `OPO-BE`, `BE`, `BA`, then the `It`.  The first and middle specs are torn down like any other spec: every `AfterEach`, innermost first, then every `DeferCleanup` callback, newest first - `IAE`, `AE`, `IT-DC`, `BE-DC`.
+
+The last spec ends the container, so its teardown unwinds the whole setup chain from the inside out, one layer at a time.  Each layer runs its `AfterEach` (and `JustAfterEach`) nodes, then the `DeferCleanup` callbacks registered by its own setup nodes, newest first:
+
+| layer (innermost first) | mirrors the setup of | runs |
+|---|---|---|
+| inside the `Ordered` container | the `It` (and any `BeforeEach` inside the container) | `IAE`, `IT-DC` |
+| the `Ordered` container | `BA` | `AA`, `BA-DC` |
+| the outer per-spec nodes | `BE` | `AE`, `BE-DC` |
+| the `OncePerOrdered` nodes | `OPO-BE` | `OPO-AE`, `OPO-BE-DC` |
+
+So the last spec runs `IAE`, `IT-DC`, `AA`, `BA-DC`, `AE`, `BE-DC`, `OPO-AE`, `OPO-BE-DC`.  Whatever a `BeforeEach` outside the container set up for the last spec is still there when the `AfterAll` and the `BeforeAll`'s cleanups run - an `AfterAll` can write to a logger that an outer `BeforeEach` opened and an outer `AfterEach` closes, or use a namespace that an outer `BeforeEach` created and deletes with `DeferCleanup`.  And whatever the last spec's own `DeferCleanup` callbacks need from the `BeforeAll` is still there when they run.
+
+The same rule covers other shapes of setup:
+
+- Nested `Ordered` containers whose specs end together are each a layer, the inner one first, and the per-spec nodes declared between the two containers unwind between them.  A container that still has specs to run is not torn down, so the nodes around it unwind as usual.
+- On any one spec, `JustBeforeEach` nodes run after every `BeforeEach` and `BeforeAll`, so `JustAfterEach` nodes, the cleanups of `JustBeforeEach` nodes, and the layer of a `OncePerOrdered` `JustBeforeEach`, unwind before the `AfterAll` of a container set up on that same spec.  A `OncePerOrdered` `JustBeforeEach`, though, runs only on the first spec of the container it runs once for.  Whatever a container nested inside that one sets up, if all of its specs run later - its `BeforeAll`, its `BeforeEach` nodes and their cleanups - is set up after the `OncePerOrdered` `JustBeforeEach`, and so is torn down before it: that container's layers unwind first, then the `OncePerOrdered` `JustBeforeEach` layer.
+- The order in which `BeforeEach` nodes at the same level are declared decides their layers.  A `BeforeEach` declared before a `OncePerOrdered` `BeforeEach` runs before it, so its `DeferCleanup` callbacks run after the `OncePerOrdered` layer.  Each `AfterEach` unwinds with the last `BeforeEach` of its own kind declared at its level: a plain `AfterEach` with the last plain `BeforeEach`, and a `OncePerOrdered` `AfterEach` with the last `OncePerOrdered` `BeforeEach`.  So if the outer `BeforeEach` (`BE`) in the example above were declared before the `OncePerOrdered` one (`OPO-BE`), the last spec would end with `AA`, `BA-DC`, `OPO-AE`, `OPO-BE-DC`, `AE`, `BE-DC`.  `JustAfterEach` nodes follow the same rule with `JustBeforeEach` nodes.  With no `BeforeEach` of its kind at its level, a plain `AfterEach` unwinds inside every `BeforeEach` at its level, and a `OncePerOrdered` one outside them.
+
+A spec that ends the container early - one that fails (in a container without `ContinueOnFailure`), is interrupted, or skips the remaining specs - is torn down the same way when that is known as its teardown starts, because its `It` or a setup node failed, say.  When it is a teardown node that fails (or the suite is interrupted during teardown), the teardown that has already run stays in the usual order, and only the scopes that failure ends are unwound layer by layer from that point on.  For example, if the outer `AfterEach` fails on the middle spec of the suite above, that spec runs `IAE`, `AE` (which fails), `IT-DC`, `AA`, `BA-DC`, `BE-DC`, `OPO-AE`, `OPO-BE-DC`.
+
+When teardown nodes fail, the rest of the teardown still runs.  The spec is reported with the first failure it recorded - its `It`'s or a setup node's if one failed before teardown began, otherwise the first teardown node to fail - unless a later node aborts the suite, in which case the abort is reported.  The other failures are kept as additional failures.
+
+`FlakeAttempts` on the last spec of an `Ordered` container needs care.  If the `It` fails, the attempt is torn down like a middle spec and the retry runs inside the still-open container.  But if the `It` passes and one of its teardown nodes then fails, the attempt is still retried - and by then some or all of the container's teardown may already have run on it: the `AfterAll`, the `BeforeAll`'s cleanups, the outer per-spec layers and the `OncePerOrdered` layers.  The retry does not re-run the `BeforeAll` or the `OncePerOrdered` setup, so it can run without those resources, and the `AfterAll` and other teardown nodes can run again.  So put `FlakeAttempts` on the spec that is actually flaky, and avoid it on the last spec of an `Ordered` container whose teardown can fail.  `MustPassRepeatedly` doesn't leave the container half torn down: a passing attempt that will be repeated is torn down like a middle spec, and an attempt that fails is not repeated, so it ends the container - torn down layer by layer if its `It` failed, or, if a teardown node failed, unwound from that point as described above.
 
 #### Setup around Ordered Containers: the OncePerOrdered Decorator
 
@@ -2806,7 +2852,7 @@ BeforeEach(OncePerOrdered, func() {
 })
 ```
 
-we retain the existing behavior for the entire suite _and_ get the `BeforeAll`-like behavior we need for our `Ordered` container.
+we retain the existing behavior for the entire suite _and_ get the `BeforeAll`-like behavior we need for our `Ordered` container.  Since it is set up before the container's `BeforeAll`, a `OncePerOrdered` `BeforeEach` is torn down after it: on the container's last spec, the `OncePerOrdered` `AfterEach` nodes and the `DeferCleanup` callbacks registered in the `OncePerOrdered` `BeforeEach` run after the `AfterAll`, the `BeforeAll`'s cleanups, and the layers of the plain `BeforeEach` nodes declared after it at its level (see [Tearing down an Ordered Container](#tearing-down-an-ordered-container)).
 
 The `OncePerOrdered` decorator modifies the behavior of the `BeforeEach` setup node _only_ for Ordered containers at the same or lower nesting level as the setup node.  Adding a `OncePerOrdered` `BeforeEach` setup node _inside_ an `Ordered` container results in a setup node that behaves like a normal `BeforeEach` - it will run for every spec in the container.  However a container nested _within_ the container will trigger the `OncePerOrdered` behavior and the `BeforeEach` will run just once for the specs within the nested container.
 
@@ -3324,7 +3370,7 @@ Describe("Storing books", func() {
 })
 ```
 
-Ginkgo's retry behavior generally works as you'd expect with most specs, however, there is some complexity when `FlakeAttempts` is applied to `Ordered` containers.  In brief, Ginkgo generally guarantees that `BeforeAll` and `AfterAll` node closures only run once - but `FlakeAttempts` can modify this behavior.  If a failure occurs within a subject node in an `Ordered` container (i.e. in an `It`) then Ginkgo will rerun that `It` but not the `BeforeAll` or `AfterAll`.  However, if a failure occurs in a `BeforeAll`, Ginkgo will immediately run the `AfterAll` (to clean up) and then rerun the `BeforeAll`.
+Ginkgo's retry behavior generally works as you'd expect with most specs, however, there is some complexity when `FlakeAttempts` is applied to `Ordered` containers.  In brief, Ginkgo generally guarantees that `BeforeAll` and `AfterAll` node closures only run once - but `FlakeAttempts` can modify this behavior.  If a failure occurs within a subject node in an `Ordered` container (i.e. in an `It`) then Ginkgo will rerun that `It` but not the `BeforeAll` or `AfterAll`.  However, if a failure occurs in a `BeforeAll`, Ginkgo will immediately run the `AfterAll` (to clean up) and then rerun the `BeforeAll`.  And if the last spec in an `Ordered` container passes but one of its teardown nodes fails, Ginkgo retries it after some of the container's teardown has already run - see [Tearing down an Ordered Container](#tearing-down-an-ordered-container).
 
 Stepping back - it bears repeating: you should use `FlakeAttempts` judiciously.  The best approach to managing flaky spec suites is to debug flakes early and resolve them.  More often than not they are telling you something important about your architecture.  In a world of competing priorities and finite resources, however, `FlakeAttempts` provides a means to explicitly accept the technical debt of flaky specs and move on.
 
