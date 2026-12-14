@@ -70,6 +70,15 @@ func (pairs runOncePairs) hasRunOncePair(pair runOncePair) bool {
 	return false
 }
 
+func (pairs runOncePairs) hasBeforeAllFor(containerID uint) bool {
+	for _, pair := range pairs.withType(types.NodeTypeBeforeAll) {
+		if pair.containerID == containerID {
+			return true
+		}
+	}
+	return false
+}
+
 func (pairs runOncePairs) withType(nodeTypes types.NodeType) runOncePairs {
 	count := 0
 	for i := range pairs {
@@ -93,6 +102,8 @@ type group struct {
 	specs          Specs
 	runOncePairs   map[uint]runOncePairs
 	runOnceTracker map[runOncePair]types.SpecState
+	// run-once after nodes whose paired setup has run and that have not run since
+	openRunOnceAfterPairs map[runOncePair]bool
 
 	succeeded              bool
 	failedInARunOnceBefore bool
@@ -104,6 +115,7 @@ func newGroup(suite *Suite) *group {
 		suite:                  suite,
 		runOncePairs:           map[uint]runOncePairs{},
 		runOnceTracker:         map[runOncePair]types.SpecState{},
+		openRunOnceAfterPairs:  map[runOncePair]bool{},
 		succeeded:              true,
 		failedInARunOnceBefore: false,
 		continueOnFailure:      false,
@@ -170,10 +182,7 @@ func (g *group) evaluateSkipStatus(spec Spec) (types.SpecState, types.Failure) {
 	if spec.Skip {
 		return types.SpecStateSkipped, types.Failure{}
 	}
-	if g.suite.interruptHandler.Status().Interrupted() || g.suite.skipAll {
-		return types.SpecStateSkipped, types.Failure{}
-	}
-	if !g.suite.deadline.IsZero() && g.suite.deadline.Before(time.Now()) {
+	if g.suiteWillSkipRemainingSpecs() {
 		return types.SpecStateSkipped, types.Failure{}
 	}
 	if !g.succeeded && !g.continueOnFailure {
@@ -192,6 +201,11 @@ func (g *group) evaluateSkipStatus(spec Spec) (types.SpecState, types.Failure) {
 		return types.SpecStatePassed, types.Failure{}
 	}
 	return g.suite.currentSpecReport.State, g.suite.currentSpecReport.Failure
+}
+
+// suiteWillSkipRemainingSpecs is true once an interrupt, an abort, an earlier spec's failure under fail-fast or the suite timeout means no further spec will run
+func (g *group) suiteWillSkipRemainingSpecs() bool {
+	return g.suite.interruptHandler.Status().Interrupted() || g.suite.skipAll || (!g.suite.deadline.IsZero() && g.suite.deadline.Before(time.Now()))
 }
 
 // skippedRunOnceBeforePair returns the spec's first run-once setup pair (BeforeAll, or OncePerOrdered BeforeEach/JustBeforeEach)
@@ -223,6 +237,21 @@ func (g *group) isLastSpecWithPair(specID uint, pair runOncePair) bool {
 		lastSpecID = sID
 	}
 	return lastSpecID == specID
+}
+
+// openRunOnceAfterPairsFor marks the run-once after nodes paired with a run-once setup node that has just run:
+// AfterAll with BeforeAll, and OncePerOrdered AfterEach and JustAfterEach with OncePerOrdered BeforeEach and JustBeforeEach, for the same container
+func (g *group) openRunOnceAfterPairsFor(pairs runOncePairs, beforePair runOncePair) {
+	afterType := map[types.NodeType]types.NodeType{
+		types.NodeTypeBeforeAll:      types.NodeTypeAfterAll,
+		types.NodeTypeBeforeEach:     types.NodeTypeAfterEach,
+		types.NodeTypeJustBeforeEach: types.NodeTypeJustAfterEach,
+	}[beforePair.nodeType]
+	for _, pair := range pairs.withType(afterType) {
+		if pair.containerID == beforePair.containerID {
+			g.openRunOnceAfterPairs[pair] = true
+		}
+	}
 }
 
 func (g *group) willRunAnotherAttempt(isFinalAttempt bool) bool {
@@ -275,6 +304,7 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) bool {
 		g.suite.currentSpecReport.RunTime = time.Since(g.suite.currentSpecReport.StartTime)
 		if !oncePair.isZero() {
 			g.runOnceTracker[oncePair] = g.suite.currentSpecReport.State
+			g.openRunOnceAfterPairsFor(pairs, oncePair)
 		}
 		if g.suite.currentSpecReport.State != types.SpecStatePassed {
 			terminatingNode, terminatingPair = node, oncePair
@@ -312,6 +342,12 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) bool {
 		isLastSpecWithPair := g.isLastSpecWithPair(spec.SubjectID(), pair)
 		willRunAnotherAttempt := g.willRunAnotherAttempt(isFinalAttempt)
 
+		failFastWillSkipRemainingSpecs := g.suite.config.FailFast && g.suite.currentSpecReport.State.Is(types.SpecStateFailureStates)
+		if !willRunAnotherAttempt && (failFastWillSkipRemainingSpecs || g.suiteWillSkipRemainingSpecs()) {
+			// the remaining specs will be skipped without running any teardown, so this is the scope's last chance
+			return true
+		}
+
 		switch g.suite.currentSpecReport.State {
 		case types.SpecStatePassed: //this attempt is passing...
 			return isLastSpecWithPair && !willRunAnotherAttempt //...we should run-once if this is our last chance
@@ -343,13 +379,24 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) bool {
 		return false
 	}
 
+	// an AfterAll with no BeforeAll to pair with opens when setup enters its container: setup was not ended by a shallower BeforeAll or BeforeEach
+	setupStoppedShallower := terminatingNode.NodeType.Is(types.NodeTypeBeforeAll | types.NodeTypeBeforeEach)
+	for _, node := range spec.Nodes.WithType(types.NodeTypeAfterAll) {
+		if pair := pairs.runOncePairFor(node.ID); !pairs.hasBeforeAllFor(pair.containerID) && !(setupStoppedShallower && node.NestingLevel > terminatingNode.NestingLevel) {
+			g.openRunOnceAfterPairs[pair] = true
+		}
+	}
+
 	includeDeferCleanups := false
 	for {
 		nodes := spec.Nodes.WithType(types.NodeTypeAfterEach)
 		nodes = append(nodes, spec.Nodes.WithType(types.NodeTypeAfterAll)...).SortedByDescendingNestingLevel()
 		nodes = append(spec.Nodes.WithType(types.NodeTypeJustAfterEach).SortedByDescendingNestingLevel(), nodes...)
 		if !terminatingNode.IsZero() {
-			nodes = nodes.WithinNestingLevel(terminatingNode.NestingLevel)
+			nodes = nodes.Filter(func(node Node) bool {
+				// a run-once after node deeper than the node that ended setup still runs if its scope ends now: its paired setup ran, in this or an earlier spec
+				return node.NestingLevel <= terminatingNode.NestingLevel || g.openRunOnceAfterPairs[pairs.runOncePairFor(node.ID)]
+			})
 		}
 		if includeDeferCleanups {
 			nodes = append(nodes, g.suite.cleanupNodes.WithType(types.NodeTypeCleanupAfterEach).Reverse()...)
@@ -380,6 +427,7 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) bool {
 
 		for _, node := range nodes {
 			afterNodeWasRun[node.ID] = true
+			delete(g.openRunOnceAfterPairs, pairs.runOncePairFor(node.ID))
 			state, failure := g.suite.runNode(node, deadline, spec.Nodes.BestTextFor(node))
 			g.suite.currentSpecReport.RunTime = time.Since(g.suite.currentSpecReport.StartTime)
 			if g.suite.currentSpecReport.State == types.SpecStatePassed || state == types.SpecStateAborted {

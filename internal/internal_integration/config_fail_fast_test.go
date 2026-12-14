@@ -48,3 +48,31 @@ var _ = Describe("when config.FailFast is enabled", func() {
 		Ω(client.ShouldAbort()).Should(BeTrue())
 	})
 })
+
+var _ = Describe("when config.FailFast is enabled and a spec fails in an Ordered container with ContinueOnFailure", func() {
+	BeforeEach(func() {
+		conf.FailFast = true
+
+		success, _ := RunFixture("fail fast in an ordered container", func() {
+			Describe("container", Ordered, ContinueOnFailure, func() {
+				BeforeAll(rt.T("BA-O", DC("DC-O")))
+				Describe("inner", func() {
+					BeforeAll(rt.T("BA-I", DC("DC-I")))
+					It("A", rt.T("A", func() { F() }))
+					It("B", rt.T("B"))
+					AfterAll(rt.T("AA-I"))
+				})
+				It("C", rt.T("C"))
+				AfterAll(rt.T("AA-O"))
+			})
+		})
+		Ω(success).Should(BeFalse())
+	})
+
+	It("skips the remaining specs but runs the teardown of every scope whose setup ran", func() {
+		Ω(rt).Should(HaveTracked("BA-O", "BA-I", "A", "AA-I", "AA-O", "DC-I", "DC-O"))
+		Ω(reporter.Did.Find("A")).Should(HaveFailed())
+		Ω(reporter.Did.Find("B")).Should(HaveBeenSkipped())
+		Ω(reporter.Did.Find("C")).Should(HaveBeenSkipped())
+	})
+})

@@ -983,6 +983,27 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 		})
 	})
 
+	Describe("when a suite timeout occurs in an Ordered container with ContinueOnFailure", func() {
+		BeforeEach(func(_ SpecContext) {
+			conf.Timeout = time.Millisecond * 100
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Context("container", Ordered, ContinueOnFailure, func() {
+					BeforeAll(rt.T("BA", DC("DC-BA")))
+					It("A", rt.TSC("A", func(c SpecContext) { <-c.Done() }))
+					It("B", rt.T("B"))
+					AfterAll(rt.T("AA"))
+				})
+			})
+			Ω(success).Should(Equal(false))
+		}, NodeTimeout(time.Second*5))
+
+		It("skips the remaining specs but runs the AfterAll and the BeforeAll's DeferCleanup", func() {
+			Ω(rt).Should(HaveTracked("BA", "A", "AA", "DC-BA"))
+			Ω(reporter.Did.Find("A")).Should(HaveTimedOut())
+			Ω(reporter.Did.Find("B")).Should(HaveBeenSkipped())
+		})
+	})
+
 	Describe("passing contexts to DeferCleanups", func() {
 		var times *TimeMap
 		BeforeEach(func() {
