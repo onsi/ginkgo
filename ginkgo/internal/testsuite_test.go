@@ -33,6 +33,24 @@ func PTS(path string, pkgName string, isGinkgo bool, pathToCompiledTest string, 
 }
 
 var _ = Describe("TestSuite", func() {
+	Describe("AssignReportPrefixes", func() {
+		It("numbers the later suites that share a NamespacedName, in suite order, and ignores suites skipped by a filter", func() {
+			suites := TestSuites{
+				TS("../foo", "foo", true, TestSuiteStateUncompiled),
+				TS("./bar", "bar", true, TestSuiteStateUncompiled),
+				TS("./foo", "foo", true, TestSuiteStateSkippedByFilter),
+				TS("./foo", "foo", true, TestSuiteStateUncompiled),
+				TS("./foo_2", "foo_2", true, TestSuiteStateUncompiled),
+			}
+			AssignReportPrefixes(suites)
+			prefixes := []string{}
+			for _, suite := range suites {
+				prefixes = append(prefixes, suite.ReportPrefix)
+			}
+			Ω(prefixes).Should(Equal([]string{"foo", "bar", "", "foo_2", "foo_2_2"}))
+		})
+	})
+
 	Describe("Finding Suites", func() {
 		var tmpDir string
 		var origWd string

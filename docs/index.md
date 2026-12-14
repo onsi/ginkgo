@@ -4055,6 +4055,8 @@ Use `--keep-separate-reports` to keep one file per suite and format.  Consider t
 - `ginkgo -r --json-report=report.json --keep-separate-reports` writes `api/report.json` and `nested/db/report.json`.
 - Adding `--output-dir=reports` puts both files in the same directory and prefixes each filename with the suite's relative path, producing `reports/api_report.json` and `reports/nested_db_report.json`.
 
+When CI dictates one exact file, pass an absolute path to the report flag instead.  Ginkgo uses it as given and `--output-dir` does not move it, though `--output-dir` still places any other report, profile and coverage file.  `ginkgo -r --junit-report=/ci/out/report.xml` writes exactly `/ci/out/report.xml`.  With `--keep-separate-reports`, each suite's report goes into the absolute path's directory with the same suite prefix, producing `/ci/out/api_report.xml` and `/ci/out/nested_db_report.xml`.  A single suite gets the prefix too, so `ginkgo --junit-report=/ci/out/report.xml --keep-separate-reports` in `api` writes `/ci/out/api_report.xml`.  When two suites would get the same name, Ginkgo numbers the later ones `_2`, `_3` and so on, with or without `--output-dir`.
+
 
 ### Generating reports programmatically
 

@@ -1,12 +1,14 @@
 ## Unreleased
 
 ### Features
+- `--json-report`, `--gojson-report`, `--junit-report` and `--teamcity-report` now honour an absolute path exactly as given, with or without `--output-dir`.  With `--keep-separate-reports`, each suite's report lands in that path's directory prefixed with the suite's name (e.g. `/ci/out/api_report.xml`).
 
 ### Fixes
 - When `Skip()` is called in the `BeforeAll` of a container nested in an `Ordered` container, and that nested container holds the last spec, the outer `AfterAll` nodes and the `DeferCleanup` callbacks registered in the outer `BeforeAll` nodes now run.  They used to never run.  The same goes for a `Skip()` in a `OncePerOrdered` `BeforeEach` that runs once for the nested container. (#980)
 - `ginkgo`, `ginkgo build`, `ginkgo watch` and `ginkgo labels` now fail with an error naming a package argument that doesn't exist.  They used to skip it without a word, so `ginkgo -p 2 ./pkg` (`-p` takes no value) ran `./pkg` and passed.  When the missing argument is a bare number, the error hints to use `--procs=N`. (#1397)
 - With `--fail-fast`, or once the suite timeout elapses, a failing spec in an `Ordered` container decorated with `ContinueOnFailure` now runs the `AfterAll` nodes and the `DeferCleanup` callbacks registered in the `BeforeAll` nodes before the remaining specs are skipped.  They used to never run.
 - When a `BeforeEach` or `JustBeforeEach` from an enclosing container skips, fails or is interrupted on a spec after a nested `Ordered` container's `BeforeAll` has run, that container's `AfterAll` nodes now run whenever the spec ends the container's specs (it is the last one, or the rest will be skipped).  The same goes for `OncePerOrdered` `AfterEach` and `JustAfterEach` nodes once their `OncePerOrdered` `BeforeEach` or `JustBeforeEach` has run.  They used to be dropped while the setup node's `DeferCleanup` callbacks still ran.
+- Suites that share a name (e.g. `foo` and `nested/foo` when run from `nested`) no longer overwrite each other's reports when `--output-dir` or `--keep-separate-reports` is set, and the merged report no longer loses one of them.  The later suite's report is prefixed `foo_2_`, `foo_3_` and so on.
 
 ### Maintenance
 

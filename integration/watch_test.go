@@ -82,6 +82,16 @@ var _ = Describe("Watch", MarkSlow, func() {
 		})
 	})
 
+	Context("when watching just one test suite with an absolute report path", func() {
+		It("writes the report after the first run, without waiting for a rerun", func() {
+			report := filepath.Join(GinkgoT().TempDir(), "ci", "r.json")
+			session = startGinkgo(fm.PathTo("watch"), "watch", "-succinct", "--json-report="+report, "A")
+			Eventually(session).Should(gbytes.Say("A Suite"))
+			Eventually(report).Should(BeAnExistingFile())
+			session.Kill().Wait()
+		})
+	})
+
 	Context("when watching several test suites", func() {
 		It("should not immediately run, but should rerun a test when its code changes", func() {
 			session = startGinkgo(fm.PathTo("watch"), "watch", "-succinct", "-r")

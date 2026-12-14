@@ -1,8 +1,11 @@
 package integration_test
 
 import (
+	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -461,6 +464,264 @@ var _ = Describe("Reporting", func() {
 				checkTeamcityFailedCompilationReport(fm.ContentOf("reporting", "reports/malformed_sub_package_out.tc"))
 
 				Ω(fm.PathTo("reporting", "reports/nonginkgo_sub_package_out.json")).ShouldNot(BeAnExistingFile())
+			})
+		})
+
+		Context("with absolute report paths", func() {
+			var absDir string
+
+			BeforeEach(func() {
+				absDir = filepath.Join(GinkgoT().TempDir(), "ci", "artifacts")
+			})
+
+			run := func(extraArgs ...string) {
+				GinkgoHelper()
+				args := []string{"--no-color", "-r", "--keep-going", "--json-report=" + filepath.Join(absDir, "out.json"), "--gojson-report=out.go.json", "--junit-report=" + filepath.Join(absDir, "out.xml"), "--teamcity-report=" + filepath.Join(absDir, "out.tc"), "-seed=17"}
+				session := startGinkgo(fm.PathTo("reporting"), append(args, extraArgs...)...)
+				Eventually(session).Should(gexec.Exit(1))
+				Ω(session).ShouldNot(gbytes.Say("Could not open"))
+			}
+
+			loadJSON := func(path string) []types.Report {
+				GinkgoHelper()
+				data, err := os.ReadFile(path)
+				Ω(err).ShouldNot(HaveOccurred())
+				reports := []types.Report{}
+				Ω(json.Unmarshal(data, &reports)).Should(Succeed())
+				return reports
+			}
+
+			loadJUnit := func(path string) reporters.JUnitTestSuites {
+				GinkgoHelper()
+				data, err := os.ReadFile(path)
+				Ω(err).ShouldNot(HaveOccurred())
+				reports := reporters.JUnitTestSuites{}
+				Ω(xml.Unmarshal(data, &reports)).Should(Succeed())
+				return reports
+			}
+
+			contentOf := func(path string) string {
+				GinkgoHelper()
+				data, err := os.ReadFile(path)
+				Ω(err).ShouldNot(HaveOccurred())
+				return string(data)
+			}
+
+			namesIn := func(dir string) []string {
+				GinkgoHelper()
+				entries, err := os.ReadDir(dir)
+				Ω(err).ShouldNot(HaveOccurred())
+				names := []string{}
+				for _, entry := range entries {
+					names = append(names, entry.Name())
+				}
+				return names
+			}
+
+			checkUnifiedReportsInAbsDir := func() {
+				GinkgoHelper()
+				Ω(namesIn(absDir)).Should(ConsistOf("out.json", "out.xml", "out.tc"))
+
+				reports := loadJSON(filepath.Join(absDir, "out.json"))
+				Ω(reports).Should(HaveLen(3))
+				checkJSONReport(reports[0])
+				checkJSONFailedCompilationReport(reports[1])
+				checkJSONSubpackageReport(reports[2])
+				checkUnifiedJUnitReport(loadJUnit(filepath.Join(absDir, "out.xml")))
+				checkTeamcityReport(contentOf(filepath.Join(absDir, "out.tc")))
+				checkTeamcitySubpackageReport(contentOf(filepath.Join(absDir, "out.tc")))
+				checkTeamcityFailedCompilationReport(contentOf(filepath.Join(absDir, "out.tc")))
+			}
+
+			checkSeparateReportsInAbsDir := func() {
+				GinkgoHelper()
+				Ω(namesIn(absDir)).Should(ConsistOf(
+					"reporting_out.json", "reporting_out.xml", "reporting_out.tc",
+					"reporting_sub_package_out.json", "reporting_sub_package_out.xml", "reporting_sub_package_out.tc",
+					"malformed_sub_package_out.json", "malformed_sub_package_out.xml", "malformed_sub_package_out.tc",
+				))
+
+				reports := loadJSON(filepath.Join(absDir, "reporting_out.json"))
+				Ω(reports).Should(HaveLen(1))
+				checkJSONReport(reports[0])
+				checkJUnitReport(loadJUnit(filepath.Join(absDir, "reporting_out.xml")).TestSuites[0])
+				checkTeamcityReport(contentOf(filepath.Join(absDir, "reporting_out.tc")))
+
+				reports = loadJSON(filepath.Join(absDir, "reporting_sub_package_out.json"))
+				Ω(reports).Should(HaveLen(1))
+				checkJSONSubpackageReport(reports[0])
+				checkJUnitSubpackageReport(loadJUnit(filepath.Join(absDir, "reporting_sub_package_out.xml")).TestSuites[0])
+				checkTeamcitySubpackageReport(contentOf(filepath.Join(absDir, "reporting_sub_package_out.tc")))
+
+				reports = loadJSON(filepath.Join(absDir, "malformed_sub_package_out.json"))
+				Ω(reports).Should(HaveLen(1))
+				checkJSONFailedCompilationReport(reports[0])
+				checkJUnitFailedCompilationReport(loadJUnit(filepath.Join(absDir, "malformed_sub_package_out.xml")).TestSuites[0])
+				checkTeamcityFailedCompilationReport(contentOf(filepath.Join(absDir, "malformed_sub_package_out.tc")))
+			}
+
+			checkNothingElsewhere := func(outputDir string) {
+				GinkgoHelper()
+				for _, name := range []string{"out.json", "out.xml", "out.tc", "reporting_out.json", "reporting_out.xml", "reporting_out.tc"} {
+					Ω(fm.PathTo("reporting", name)).ShouldNot(BeAnExistingFile())
+					Ω(fm.PathTo("reporting", "reporting_sub_package", name)).ShouldNot(BeAnExistingFile())
+					Ω(fm.PathTo("reporting", "malformed_sub_package", name)).ShouldNot(BeAnExistingFile())
+					if outputDir != "" {
+						Ω(fm.PathTo("reporting", outputDir, name)).ShouldNot(BeAnExistingFile())
+					}
+				}
+				Ω(fm.PathTo("reporting", absDir)).ShouldNot(BeADirectory())
+				if outputDir != "" {
+					Ω(fm.PathTo("reporting", outputDir, absDir)).ShouldNot(BeADirectory())
+				}
+			}
+
+			Context("on its own", func() {
+				It("uses the absolute paths exactly, creating the directory, and leaves the relative report alone", func() {
+					run("--procs=2")
+					checkUnifiedReportsInAbsDir()
+					checkNothingElsewhere("")
+					Ω(fm.PathTo("reporting", "out.go.json")).Should(BeAnExistingFile())
+				})
+
+				It("does the same for a serial run", func() {
+					run("--procs=1")
+					Ω(namesIn(absDir)).Should(ConsistOf("out.json", "out.xml", "out.tc"))
+					reports := loadJSON(filepath.Join(absDir, "out.json"))
+					Ω(reports).Should(HaveLen(3))
+					Ω(reports[0].SuiteConfig.ParallelTotal).Should(Equal(1))
+					Ω(Reports(reports[0].SpecReports).Find("passes")).Should(HavePassed())
+					Ω(loadJUnit(filepath.Join(absDir, "out.xml")).TestSuites).Should(HaveLen(3))
+					checkNothingElsewhere("")
+				})
+			})
+
+			Context("with --output-dir", func() {
+				It("uses the absolute paths exactly while --output-dir keeps placing the relative report", func() {
+					run("--procs=2", "--output-dir=./reports")
+					checkUnifiedReportsInAbsDir()
+					checkNothingElsewhere("reports")
+					Ω(namesIn(fm.PathTo("reporting", "reports"))).Should(ConsistOf("out.go.json"))
+				})
+			})
+
+			Context("with --keep-separate-reports", func() {
+				It("puts each suite's report beside the absolute path, prefixed with the suite", func() {
+					run("--procs=2", "--keep-separate-reports")
+					checkSeparateReportsInAbsDir()
+					checkNothingElsewhere("")
+					Ω(fm.PathTo("reporting", "out.go.json")).Should(BeAnExistingFile())
+					Ω(fm.PathTo("reporting", "reporting_sub_package", "out.go.json")).Should(BeAnExistingFile())
+				})
+
+				It("does the same for a serial run", func() {
+					run("--procs=1", "--keep-separate-reports")
+					Ω(namesIn(absDir)).Should(HaveLen(9))
+					Ω(loadJSON(filepath.Join(absDir, "reporting_sub_package_out.json"))).Should(HaveLen(1))
+					Ω(loadJUnit(filepath.Join(absDir, "malformed_sub_package_out.xml")).TestSuites).Should(HaveLen(1))
+					checkNothingElsewhere("")
+				})
+			})
+
+			Context("with --keep-separate-reports and --output-dir", func() {
+				It("puts each suite's report beside the absolute path, and --output-dir keeps the relative ones", func() {
+					run("--procs=2", "--keep-separate-reports", "--output-dir=./reports")
+					checkSeparateReportsInAbsDir()
+					checkNothingElsewhere("reports")
+					Ω(namesIn(fm.PathTo("reporting", "reports"))).Should(ConsistOf("reporting_out.go.json", "reporting_sub_package_out.go.json", "malformed_sub_package_out.go.json"))
+				})
+			})
+		})
+
+		Context("when two suites share a name", func() {
+			var absDir string
+
+			BeforeEach(func() {
+				absDir = filepath.Join(GinkgoT().TempDir(), "ci")
+				Ω(os.MkdirAll(absDir, 0777)).Should(Succeed())
+				for _, dir := range []string{"foo", "nested/foo"} {
+					Ω(os.MkdirAll(fm.PathTo("same_names", dir), 0777)).Should(Succeed())
+				}
+				suite := func(description string) string {
+					return fmt.Sprintf(`package foo_test
+
+import (
+	"testing"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+func TestFoo(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "%s")
+}
+
+var _ = It("passes", func() {})
+`, description)
+				}
+				fm.WriteFile("same_names", "foo/foo_suite_test.go", suite("Outer Foo Suite"))
+				fm.WriteFile("same_names", "nested/foo/foo_suite_test.go", suite("Nested Foo Suite"))
+			})
+
+			run := func(extraArgs ...string) {
+				GinkgoHelper()
+				args := append([]string{"--no-color", "-r", "-seed=17"}, extraArgs...)
+				session := startGinkgo(fm.PathTo("same_names", "nested"), append(args, "..")...)
+				Eventually(session).Should(gexec.Exit(0))
+				Ω(session).ShouldNot(gbytes.Say("Could not open"))
+			}
+
+			descriptions := func(path string) []string {
+				GinkgoHelper()
+				data, err := os.ReadFile(path)
+				Ω(err).ShouldNot(HaveOccurred())
+				reports := []types.Report{}
+				Ω(json.Unmarshal(data, &reports)).Should(Succeed())
+				out := []string{}
+				for _, report := range reports {
+					out = append(out, report.SuiteDescription)
+				}
+				return out
+			}
+
+			It("merges both suites into an absolute report path and leaves the user's directory with only the merged report", func() {
+				decoy := filepath.Join(absDir, "foo_out.json")
+				Ω(os.WriteFile(decoy, []byte("mine"), 0666)).Should(Succeed())
+				run("--json-report=" + filepath.Join(absDir, "out.json"))
+
+				Ω(descriptions(filepath.Join(absDir, "out.json"))).Should(ConsistOf("Outer Foo Suite", "Nested Foo Suite"))
+				Ω(os.ReadFile(decoy)).Should(Equal([]byte("mine")))
+			})
+
+			It("merges both suites into a report in --output-dir", func() {
+				run("--json-report=out.json", "--output-dir="+filepath.Join(absDir, "reports"))
+				Ω(descriptions(filepath.Join(absDir, "reports", "out.json"))).Should(ConsistOf("Outer Foo Suite", "Nested Foo Suite"))
+			})
+
+			It("keeps both suites' reports beside an absolute path, numbering the second", func() {
+				run("--json-report="+filepath.Join(absDir, "out.json"), "--keep-separate-reports")
+
+				Ω(descriptions(filepath.Join(absDir, "foo_out.json"))).Should(Equal([]string{"Outer Foo Suite"}))
+				Ω(descriptions(filepath.Join(absDir, "foo_2_out.json"))).Should(Equal([]string{"Nested Foo Suite"}))
+			})
+
+			It("keeps both suites' reports in --output-dir, numbering the second", func() {
+				run("--json-report=out.json", "--keep-separate-reports", "--output-dir="+filepath.Join(absDir, "reports"))
+
+				Ω(descriptions(filepath.Join(absDir, "reports", "foo_out.json"))).Should(Equal([]string{"Outer Foo Suite"}))
+				Ω(descriptions(filepath.Join(absDir, "reports", "foo_2_out.json"))).Should(Equal([]string{"Nested Foo Suite"}))
+			})
+		})
+
+		Context("with a relative report path that includes a directory", func() {
+			It("merges the reports at that path relative to where ginkgo ran", func() {
+				session := startGinkgo(fm.PathTo("reporting"), "--no-color", "-r", "--keep-going", "--procs=2", "--junit-report=ci/out.xml", "-seed=17")
+				Eventually(session).Should(gexec.Exit(1))
+				Ω(session).ShouldNot(gbytes.Say("Could not open"))
+
+				checkUnifiedJUnitReport(fm.LoadJUnitReport("reporting", "ci/out.xml"))
+				Ω(fm.PathTo("reporting", "reporting_sub_package", "ci", "out.xml")).ShouldNot(BeAnExistingFile())
 			})
 		})
 

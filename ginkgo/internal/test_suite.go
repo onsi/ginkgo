@@ -2,6 +2,7 @@ package internal
 
 import (
 	"errors"
+	"fmt"
 	"math/rand"
 	"os"
 	"path"
@@ -64,6 +65,9 @@ type TestSuite struct {
 	HasProgrammaticFocus bool
 	State                TestSuiteState
 
+	// ReportPrefix names this suite's reports among the suites of a run; NamespacedName when empty
+	ReportPrefix string
+
 	// ReportOfVanishedPrimaryProc is the report of a parallel run in which process 1 exited without reporting the end of its suite, and so wrote no report
 	ReportOfVanishedPrimaryProc *types.Report
 }
@@ -82,6 +86,29 @@ func (ts TestSuite) NamespacedName() string {
 		return ts.PackageName
 	}
 	return name
+}
+
+func (ts TestSuite) reportPrefix() string {
+	if ts.ReportPrefix != "" {
+		return ts.ReportPrefix
+	}
+	return ts.NamespacedName()
+}
+
+// AssignReportPrefixes gives suites that share a NamespacedName distinct report prefixes: _2, _3 ... in suite order
+func AssignReportPrefixes(suites TestSuites) {
+	taken := map[string]bool{}
+	for idx := range suites {
+		if suites[idx].State.Is(TestSuiteStateSkippedByFilter) {
+			continue
+		}
+		name := suites[idx].NamespacedName()
+		for n := 2; taken[name]; n++ {
+			name = fmt.Sprintf("%s_%d", suites[idx].NamespacedName(), n)
+		}
+		taken[name] = true
+		suites[idx].ReportPrefix = name
+	}
 }
 
 type TestSuites []TestSuite
