@@ -180,6 +180,45 @@ var _ = Describe("handling test aborts", func() {
 		})
 	})
 
+	Describe("when a spec skips and an AfterEach then aborts, outside an Ordered container", func() {
+		BeforeEach(func() {
+			success, _ := RunFixture("skip then after-each aborts", func() {
+				Describe("top-level", func() {
+					It("A", rt.T("A", func() { Skip("plain skip") }))
+					AfterEach(rt.T("AE", func() { AbortSuite("abort-in-AE") }))
+				})
+			})
+			Ω(success).Should(BeFalse())
+		})
+
+		It("reports the abort and records no skip reason", func() {
+			Ω(rt).Should(HaveTracked("A", "AE"))
+			report := reporter.Did.Find("A")
+			Ω(report).Should(HaveAborted("abort-in-AE"))
+			Ω(report.ReportEntries).Should(BeEmpty())
+			Ω(report.AdditionalFailures).Should(BeEmpty())
+		})
+	})
+
+	Describe("when a spec skips and an AfterAll then aborts", func() {
+		BeforeEach(func() {
+			success, _ := RunFixture("skip then after-all aborts", func() {
+				Describe("container", Ordered, func() {
+					It("A", rt.T("A", func() { Skip("ordered skip") }))
+					AfterAll(rt.T("AA", func() { AbortSuite("abort-in-AA") }))
+				})
+			})
+			Ω(success).Should(BeFalse())
+		})
+
+		It("reports the abort and keeps why the spec was skipped", func() {
+			Ω(rt).Should(HaveTracked("A", "AA"))
+			report := reporter.Did.Find("A")
+			Ω(report).Should(HaveAborted("abort-in-AA", FailureNodeType(types.NodeTypeAfterAll)))
+			Ω(report).Should(HaveKeptSkipReason("ordered skip"))
+		})
+	})
+
 	Describe("when running in parallel and a test aborts", func() {
 		var c chan any
 		BeforeEach(func() {
@@ -272,6 +311,40 @@ var _ = Describe("handling test aborts", func() {
 			Ω(success).Should(BeFalse())
 			Ω(rt).Should(HaveTracked("aborting")) //just one aborting and we don't see C
 		}, MustPassRepeatedly(10))
+
+		It("runs an Ordered container's teardown when the abort lands between its specs", func() {
+			success := RunFixtureInParallel("aborting in parallel", func(_ int) {
+				It("A", func() {
+					<-c
+					Abort("abort")
+				})
+
+				Context("container", Ordered, func() {
+					BeforeAll(rt.T("BA"))
+					It("B", rt.T("B"))
+					It("C", rt.T("C"))
+					AfterAll(rt.T("AA"))
+				})
+
+				ReportAfterEach(func(report types.SpecReport) {
+					if report.LeafNodeText != "B" {
+						return
+					}
+					close(c)
+					// hold B's process until its interrupt handler has seen the abort, so it lands after B's teardown and before C
+					for deadline := time.Now().Add(10 * time.Second); !client.ShouldAbort() && time.Now().Before(deadline); {
+						time.Sleep(5 * time.Millisecond)
+					}
+					time.Sleep(interrupt_handler.ABORT_POLLING_INTERVAL * 2)
+				})
+			})
+			Ω(success).Should(BeFalse())
+
+			Ω(rt).Should(HaveTracked("BA", "B", "AA"))
+			Ω(reporter.Did.Find("A")).Should(HaveAborted("abort"))
+			Ω(reporter.Did.Find("B")).Should(HavePassed())
+			Ω(reporter.Did.Find("C")).Should(HaveBeenSkipped())
+		})
 
 	})
 })

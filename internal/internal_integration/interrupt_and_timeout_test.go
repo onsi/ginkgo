@@ -1004,6 +1004,272 @@ var _ = Describe("Interrupts and Timeouts", SpecPriority(10), func() {
 		})
 	})
 
+	Describe("when the remaining specs of an Ordered container are skipped after a spec's teardown has run", func() {
+		// interruptAfter returns a ReportAfterEach body that interrupts once spec's report is in, as an interrupt landing between two specs would
+		interruptAfter := func(spec string, cause interrupt_handler.InterruptCause) func(SpecContext, types.SpecReport) {
+			return func(ctx SpecContext, report types.SpecReport) {
+				rt.Run("RAE-" + report.LeafNodeText)
+				if report.LeafNodeText == spec {
+					interruptHandler.Interrupt(cause)
+					if cause == interrupt_handler.InterruptCauseSignal {
+						<-ctx.Done()
+					}
+				}
+			}
+		}
+
+		It("runs the container's teardown once, with the first skipped spec, when an interrupt lands between specs", func() {
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Context("container", Ordered, func() {
+					BeforeAll(rt.T("BA", DC("DC-BA")))
+					It("A", rt.T("A"))
+					It("B", rt.T("B"))
+					It("C", rt.T("C"))
+					AfterAll(rt.T("AA"))
+				})
+				ReportAfterEach(interruptAfter("A", interrupt_handler.InterruptCauseSignal))
+			})
+			Ω(success).Should(BeFalse())
+			Ω(rt).Should(HaveTracked("BA", "A", "RAE-A", "AA", "DC-BA", "RAE-B", "RAE-C"))
+			Ω(reporter.Did.Find("A")).Should(HaveBeenInterrupted(interrupt_handler.InterruptCauseSignal))
+			Ω(reporter.Did.Find("B")).Should(HaveBeenSkipped())
+			Ω(reporter.Did.Find("C")).Should(HaveBeenSkipped())
+		})
+
+		It("runs the teardown of every open scope, innermost first, OncePerOrdered nodes included", func() {
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				BeforeEach(rt.T("BE-O", DC("DC-BE-O")), OncePerOrdered)
+				AfterEach(rt.T("AE-O"), OncePerOrdered)
+				AfterEach(rt.T("AE"))
+				Context("outer", Ordered, func() {
+					BeforeAll(rt.T("BA-O", DC("DC-BA-O")))
+					Context("inner", func() {
+						BeforeAll(rt.T("BA-I", DC("DC-BA-I")))
+						It("A", rt.T("A"))
+						It("B", rt.T("B"))
+						AfterAll(rt.T("AA-I", DC("DC-AA-I")))
+					})
+					It("C", rt.T("C"))
+					AfterAll(rt.T("AA-O"))
+				})
+				ReportAfterEach(interruptAfter("A", interrupt_handler.InterruptCauseSignal))
+			})
+			Ω(success).Should(BeFalse())
+			Ω(rt).Should(HaveTracked(
+				"BE-O", "BA-O", "BA-I", "A", "AE", "RAE-A",
+				"AA-I", "DC-AA-I", "DC-BA-I", "AA-O", "AE-O", "DC-BA-O", "DC-BE-O", "RAE-B",
+				"RAE-C",
+			))
+			Ω(reporter.Did.Find("B")).Should(HaveBeenSkipped())
+			Ω(reporter.Did.Find("C")).Should(HaveBeenSkipped())
+		})
+
+		It("reports a failure in that teardown on the skipped spec that ran it, and still runs the remaining cleanup", func() {
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Context("container", Ordered, func() {
+					BeforeAll(rt.T("BA", DC("DC-BA")))
+					It("A", rt.T("A"))
+					It("B", rt.T("B"))
+					It("C", rt.T("C"))
+					AfterAll(rt.T("AA", func() { F("aa-fail") }))
+				})
+				ReportAfterEach(interruptAfter("A", interrupt_handler.InterruptCauseSignal))
+			})
+			Ω(success).Should(BeFalse())
+			Ω(rt).Should(HaveTracked("BA", "A", "RAE-A", "AA", "DC-BA", "RAE-B", "RAE-C"))
+			Ω(reporter.Did.Find("A")).Should(HaveBeenInterrupted(interrupt_handler.InterruptCauseSignal))
+			Ω(reporter.Did.Find("B")).Should(HaveFailed("aa-fail", types.FailureNodeInContainer, FailureNodeType(types.NodeTypeAfterAll)))
+			Ω(reporter.Did.Find("C")).Should(HaveBeenSkipped())
+		})
+
+		It("keeps why the spec that ran that teardown was skipped when it fails there", func() {
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Context("container", Ordered, func() {
+					BeforeAll(rt.T("BA", DC("DC-BA")))
+					It("A", rt.T("A"))
+					It("B", rt.T("B"))
+					It("C", rt.T("C"))
+					AfterAll(rt.T("AA", func() { F("aa-fail") }))
+				})
+				ReportAfterEach(interruptAfter("A", interrupt_handler.InterruptCauseSignal))
+			})
+			Ω(success).Should(BeFalse())
+			Ω(rt).Should(HaveTracked("BA", "A", "RAE-A", "AA", "DC-BA", "RAE-B", "RAE-C"))
+			Ω(reporter.Did.Find("B")).Should(HaveFailed("aa-fail", FailureNodeType(types.NodeTypeAfterAll), NumAttempts(0)))
+			Ω(reporter.Did.Find("B")).Should(HaveKeptSkipReason("Spec skipped because the suite was interrupted (Interrupted by User)"))
+			Ω(reporter.Did.Find("C")).Should(HaveBeenSkipped())
+		})
+
+		It("keeps why the spec that ran that teardown was skipped when another process aborted the suite", func() {
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Context("container", Ordered, func() {
+					BeforeAll(rt.T("BA", func() { DeferCleanup(rt.T("DC-BA", func() { F("dc-fail") })) }))
+					It("A", rt.T("A"))
+					It("B", rt.T("B"))
+				})
+				ReportAfterEach(interruptAfter("A", interrupt_handler.InterruptCauseAbortByOtherProcess))
+			})
+			Ω(success).Should(BeFalse())
+			Ω(rt).Should(HaveTracked("BA", "A", "RAE-A", "DC-BA", "RAE-B"))
+			Ω(reporter.Did.Find("A")).Should(HavePassed())
+			Ω(reporter.Did.Find("B")).Should(HaveFailed("dc-fail", FailureNodeType(types.NodeTypeCleanupAfterAll)))
+			Ω(reporter.Did.Find("B")).Should(HaveKeptSkipReason("Spec skipped because the suite was interrupted (Interrupted by Other Ginkgo Process)"))
+		})
+
+		It("runs a BeforeAll's DeferOnFailure callbacks when its DeferCleanup fails in that teardown", func() {
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Context("container", Ordered, func() {
+					BeforeAll(func() {
+						rt.Run("BA")
+						DeferCleanup(func() {
+							rt.Run("DC-BA")
+							F("dc-fail")
+						})
+						DeferOnFailure(rt.Run, "OF-BA")
+					})
+					It("A", rt.T("A"))
+					It("B", rt.T("B"))
+					It("C", rt.T("C"))
+				})
+				ReportAfterEach(interruptAfter("A", interrupt_handler.InterruptCauseSignal))
+			})
+			Ω(success).Should(BeFalse())
+			Ω(rt).Should(HaveTracked("BA", "A", "RAE-A", "DC-BA", "OF-BA", "RAE-B", "RAE-C"))
+			Ω(reporter.Did.Find("B")).Should(HaveFailed("dc-fail"))
+			Ω(reporter.Did.Find("C")).Should(HaveBeenSkipped())
+		})
+
+		It("runs that teardown with a later skipped spec rather than one filtered out of the run", func() {
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Context("container", Ordered, func() {
+					BeforeAll(rt.T("BA", DC("DC-BA")))
+					It("A", rt.T("A"))
+					PIt("B", rt.T("B"))
+					It("C", rt.T("C"))
+					AfterAll(rt.T("AA"))
+				})
+				ReportAfterEach(interruptAfter("A", interrupt_handler.InterruptCauseSignal))
+			})
+			Ω(success).Should(BeFalse())
+			Ω(rt).Should(HaveTracked("BA", "A", "RAE-A", "RAE-B", "AA", "DC-BA", "RAE-C"))
+			Ω(reporter.Did.Find("B")).Should(BePending())
+			Ω(reporter.Did.Find("C")).Should(HaveBeenSkipped())
+		})
+
+		It("runs the teardown when another process aborts the suite between specs", func() {
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Context("container", Ordered, func() {
+					BeforeAll(rt.T("BA", DC("DC-BA")))
+					It("A", rt.T("A"))
+					It("B", rt.T("B"))
+					AfterAll(rt.T("AA"))
+				})
+				ReportAfterEach(interruptAfter("A", interrupt_handler.InterruptCauseAbortByOtherProcess))
+			})
+			Ω(success).Should(BeFalse())
+			Ω(rt).Should(HaveTracked("BA", "A", "RAE-A", "AA", "DC-BA", "RAE-B"))
+			Ω(reporter.Did.Find("A")).Should(HavePassed())
+			Ω(reporter.Did.Find("B")).Should(HaveBeenSkipped())
+		})
+
+		It("treats an interrupt during that teardown as it does one during any teardown", func() {
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Context("container", Ordered, func() {
+					BeforeAll(rt.T("BA", DC("DC-BA")))
+					It("A", rt.T("A"))
+					It("B", rt.T("B"))
+					AfterAll(rt.TSC("AA", func(ctx SpecContext) {
+						interruptHandler.Interrupt(interrupt_handler.InterruptCauseSignal)
+						<-ctx.Done()
+					}))
+				})
+				ReportAfterEach(interruptAfter("A", interrupt_handler.InterruptCauseSignal))
+			})
+			Ω(success).Should(BeFalse())
+			// the second interrupt skips the cleanup that is left
+			Ω(rt).Should(HaveTracked("BA", "A", "RAE-A", "AA", "RAE-B"))
+			Ω(reporter.Did.Find("B")).Should(HaveBeenInterrupted(interrupt_handler.InterruptCauseSignal))
+		})
+
+		It("skips that teardown after a second interrupt", func() {
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Context("container", Ordered, func() {
+					BeforeAll(rt.T("BA", DC("DC-BA")))
+					It("A", rt.T("A"))
+					It("B", rt.T("B"))
+					AfterAll(rt.T("AA"))
+				})
+				ReportAfterEach(func(report types.SpecReport) {
+					rt.Run("RAE-" + report.LeafNodeText)
+					if report.LeafNodeText == "A" {
+						interruptHandler.Interrupt(interrupt_handler.InterruptCauseSignal)
+						interruptHandler.Interrupt(interrupt_handler.InterruptCauseSignal)
+					}
+				})
+			})
+			Ω(success).Should(BeFalse())
+			Ω(rt).Should(HaveTracked("BA", "A", "RAE-A", "RAE-B"))
+			Ω(reporter.Did.Find("B")).Should(HaveBeenSkipped())
+		})
+
+		It("runs the teardown once when a spec needed a retry", func() {
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Context("container", Ordered, func() {
+					BeforeAll(rt.T("BA", DC("DC-BA")))
+					It("A", FlakeAttempts(2), rt.T("A", FlakeyFailer(1)))
+					It("B", rt.T("B"))
+					AfterAll(rt.T("AA"))
+				})
+				ReportAfterEach(interruptAfter("A", interrupt_handler.InterruptCauseSignal))
+			})
+			Ω(success).Should(BeFalse())
+			Ω(rt).Should(HaveTracked("BA", "A", "A", "RAE-A", "AA", "DC-BA", "RAE-B"))
+			Ω(reporter.Did.Find("B")).Should(HaveBeenSkipped())
+		})
+
+		It("runs the teardown when the suite timeout elapses during a ReportAfterEach", func(_ SpecContext) {
+			conf.Timeout = time.Millisecond * 100
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Context("container", Ordered, ContinueOnFailure, func() {
+					BeforeAll(rt.T("BA", DC("DC-BA")))
+					It("A", rt.T("A"))
+					It("B", rt.T("B"))
+					AfterAll(rt.T("AA"))
+				})
+				ReportAfterEach(func(ctx SpecContext, report types.SpecReport) {
+					if report.LeafNodeText == "A" {
+						<-ctx.Done()
+					}
+				})
+			})
+			Ω(success).Should(BeFalse())
+			Ω(rt).Should(HaveTracked("BA", "A", "AA", "DC-BA"))
+			Ω(reporter.Did.Find("A")).Should(HaveTimedOut())
+			Ω(reporter.Did.Find("B")).Should(HaveBeenSkipped())
+		}, NodeTimeout(time.Second*5))
+
+		It("keeps why the spec that ran that teardown was skipped when the suite timeout elapsed", func(_ SpecContext) {
+			conf.Timeout = time.Millisecond * 100
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Context("container", Ordered, ContinueOnFailure, func() {
+					BeforeAll(rt.T("BA", DC("DC-BA")))
+					It("A", rt.T("A"))
+					It("B", rt.T("B"))
+					AfterAll(rt.T("AA", func() { F("aa-fail") }))
+				})
+				ReportAfterEach(func(ctx SpecContext, report types.SpecReport) {
+					if report.LeafNodeText == "A" {
+						<-ctx.Done()
+					}
+				})
+			})
+			Ω(success).Should(BeFalse())
+			Ω(rt).Should(HaveTracked("BA", "A", "AA", "DC-BA"))
+			Ω(reporter.Did.Find("B")).Should(HaveFailed("aa-fail", FailureNodeType(types.NodeTypeAfterAll)))
+			Ω(reporter.Did.Find("B")).Should(HaveKeptSkipReason("Spec skipped because the suite timeout elapsed"))
+		}, NodeTimeout(time.Second*5))
+	})
+
 	Describe("passing contexts to DeferCleanups", func() {
 		var times *TimeMap
 		BeforeEach(func() {

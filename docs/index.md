@@ -2816,7 +2816,7 @@ Lastly, the `OncePerOrdered` container cannot be applied to the `ReportBeforeEac
 
 Normally, when a spec fails, Ginkgo moves on to the next spec.  This is possible because Ginkgo assumes, by default, that all specs are independent.  However, `Ordered` containers explicitly opt in to a different behavior.  Spec independence cannot be guaranteed in `Ordered` containers, so Ginkgo treats failures differently.
 
-When a spec in an `Ordered` container fails, all subsequent specs are skipped. Ginkgo will then run any `AfterAll` node closures to clean up after the specs.
+When a spec in an `Ordered` container fails, all subsequent specs are skipped. Ginkgo will then run any `AfterAll` node closures to clean up after the specs.  The same goes when the remaining specs are skipped after the last spec's teardown was decided - by an interrupt or an abort that lands between two specs, or by a `ReportBeforeEach` or `ReportAfterEach` that fails a spec (including one that trips `--fail-fast` or happens as the suite timeout elapses): the teardown then runs with the first skipped spec, and if an `AfterAll` fails there that spec is reported as failed, with why it was skipped kept in a [Report Entry](#attaching-data-to-reports) named `Skipped`.
 
 You can override this behavior by decorating an `Ordered` container with `ContinueOnFailure`.  This is useful in cases where `Ordered` is being used to provide shared expensive set up for a collection of specs.  When `ContinueOnFailure` is set, Ginkgo will continue running specs even if an earlier spec in the `Ordered` container has failed.  If, however, a `BeforeAll` or `OncePerOrdered` `BeforeEach` node has failed, Ginkgo will skip all subsequent specs as the setup for the collection specs is presumed to have failed.
 
@@ -2874,7 +2874,7 @@ It("should do something, if it can", func() {
 })
 ```
 
-This will cause the current spec to skip.  Ginkgo will immediately end execution (`Skip`, just like `Fail`, throws a panic to halt execution of the current spec) and mark the spec as skipped.  The message passed to `Skip` will be included in the spec report.  Note that `Skip` **does not** fail the suite.  Even skipping all the specs in the suite will not cause the suite to fail.  Only an explicitly failure will do so.
+This will cause the current spec to skip.  Ginkgo will immediately end execution (`Skip`, just like `Fail`, throws a panic to halt execution of the current spec) and mark the spec as skipped.  The message passed to `Skip` will be included in the spec report.  Note that `Skip` **does not** fail the suite.  Even skipping all the specs in the suite will not cause the suite to fail.  Only an explicitly failure will do so.  The one exception is in an `Ordered` container: if a late teardown node (an `AfterAll`, a `DeferCleanup` registered in a `BeforeAll`, or a `OncePerOrdered` `AfterEach` or `JustAfterEach`) fails after the spec running it called `Skip`, the spec is reported as failed, and the message passed to `Skip` is kept in a [Report Entry](#attaching-data-to-reports) named `Skipped`, shown when the spec fails and included in machine-readable reports.
 
 You can call `Skip` in any subject or setup nodes.  If called in a `BeforeEach`, `Skip` will skip the current spec.  If called in a `BeforeAll`, `Skip` will skip all specs in the `Ordered` container (however, skipping an individual spec in an `Ordered` container does not skip subsequent specs).  If called in a `BeforeSuite`, `Skip` will skip the entire suite.
 

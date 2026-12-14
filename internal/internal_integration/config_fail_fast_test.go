@@ -3,6 +3,7 @@ package internal_integration_test
 import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/ginkgo/v2/internal/test_helpers"
+	"github.com/onsi/ginkgo/v2/types"
 	. "github.com/onsi/gomega"
 )
 
@@ -74,5 +75,90 @@ var _ = Describe("when config.FailFast is enabled and a spec fails in an Ordered
 		Ω(reporter.Did.Find("A")).Should(HaveFailed())
 		Ω(reporter.Did.Find("B")).Should(HaveBeenSkipped())
 		Ω(reporter.Did.Find("C")).Should(HaveBeenSkipped())
+	})
+})
+
+var _ = Describe("when config.FailFast is enabled and a ReportAfterEach fails a spec in an Ordered container with ContinueOnFailure", func() {
+	BeforeEach(func() {
+		conf.FailFast = true
+
+		success, _ := RunFixture("fail fast from a ReportAfterEach", func() {
+			Describe("container", Ordered, ContinueOnFailure, func() {
+				BeforeAll(rt.T("BA", DC("DC-BA")))
+				It("A", rt.T("A"))
+				It("B", rt.T("B"))
+				AfterAll(rt.T("AA"))
+			})
+			ReportAfterEach(func(report types.SpecReport) {
+				if report.LeafNodeText == "A" {
+					F("report-fail")
+				}
+			})
+		})
+		Ω(success).Should(BeFalse())
+	})
+
+	It("skips the remaining specs but runs the teardown with the first skipped spec", func() {
+		Ω(rt).Should(HaveTracked("BA", "A", "AA", "DC-BA"))
+		Ω(reporter.Did.Find("A")).Should(HaveFailed("report-fail"))
+		Ω(reporter.Did.Find("B")).Should(HaveBeenSkipped())
+	})
+})
+
+var _ = Describe("when config.FailFast is enabled and the skipped spec that runs an Ordered container's teardown fails in it", func() {
+	BeforeEach(func() {
+		conf.FailFast = true
+
+		success, _ := RunFixture("fail fast and a failing AfterAll", func() {
+			Describe("container", Ordered, ContinueOnFailure, func() {
+				BeforeAll(rt.T("BA", DC("DC-BA")))
+				It("A", rt.T("A"))
+				It("B", rt.T("B"))
+				It("C", rt.T("C"))
+				AfterAll(rt.T("AA", func() { F("aa-fail") }))
+			})
+			ReportAfterEach(func(report types.SpecReport) {
+				if report.LeafNodeText == "A" {
+					F("report-fail")
+				}
+			})
+		})
+		Ω(success).Should(BeFalse())
+	})
+
+	It("reports the failure on that spec and keeps why it was skipped", func() {
+		Ω(rt).Should(HaveTracked("BA", "A", "AA", "DC-BA"))
+		Ω(reporter.Did.Find("A")).Should(HaveFailed("report-fail"))
+		Ω(reporter.Did.Find("B")).Should(HaveFailed("aa-fail", FailureNodeType(types.NodeTypeAfterAll)))
+		Ω(reporter.Did.Find("B")).Should(HaveKeptSkipReason("Spec skipped because an earlier spec failed and --fail-fast is set"))
+		Ω(reporter.Did.Find("C")).Should(HaveBeenSkipped())
+	})
+})
+
+var _ = Describe("when config.FailFast is enabled and a ReportAfterEach aborts the suite before an Ordered container's teardown fails", func() {
+	BeforeEach(func() {
+		conf.FailFast = true
+
+		success, _ := RunFixture("fail fast and an abort", func() {
+			Describe("container", Ordered, func() {
+				BeforeAll(rt.T("BA"))
+				It("A", rt.T("A"))
+				It("B", rt.T("B"))
+				AfterAll(rt.T("AA", func() { F("aa-fail") }))
+			})
+			ReportAfterEach(func(report types.SpecReport) {
+				if report.LeafNodeText == "A" {
+					AbortSuite("report-abort")
+				}
+			})
+		})
+		Ω(success).Should(BeFalse())
+	})
+
+	It("keeps that the suite was aborted as why the spec that ran the teardown was skipped", func() {
+		Ω(rt).Should(HaveTracked("BA", "A", "AA"))
+		Ω(reporter.Did.Find("A")).Should(HaveAborted("report-abort"))
+		Ω(reporter.Did.Find("B")).Should(HaveFailed("aa-fail", FailureNodeType(types.NodeTypeAfterAll)))
+		Ω(reporter.Did.Find("B")).Should(HaveKeptSkipReason("Spec skipped because the suite was aborted"))
 	})
 })

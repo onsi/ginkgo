@@ -44,6 +44,34 @@ var FlakeyFailerWithCleanup = func(n int, cleanupLabel string) func() {
 	}
 }
 
+// HaveKeptSkipReason matches a spec that was skipped and then failed by its Ordered container's teardown: why it was
+// skipped is kept in a single "Skipped" report entry, shown when the spec fails, that comes before the failure in its timeline
+func HaveKeptSkipReason(message string) OmegaMatcher {
+	skipEntries := func(report types.SpecReport) []types.ReportEntry {
+		entries := []types.ReportEntry{}
+		for _, entry := range report.ReportEntries {
+			if entry.Name == "Skipped" {
+				entries = append(entries, entry)
+			}
+		}
+		return entries
+	}
+	return And(
+		WithTransform(func(report types.SpecReport) []string {
+			out := []string{}
+			for _, entry := range skipEntries(report) {
+				out = append(out, entry.StringRepresentation())
+			}
+			return out
+		}, Equal([]string{message})),
+		WithTransform(func(report types.SpecReport) bool {
+			entries := skipEntries(report)
+			return len(entries) == 1 && entries[0].Visibility == types.ReportEntryVisibilityFailureOrVerbose &&
+				entries[0].TimelineLocation.Order > 0 && entries[0].TimelineLocation.Order < report.Failure.TimelineLocation.Order
+		}, BeTrue()),
+	)
+}
+
 func HaveRepeatAttempts(attempts ...int) OmegaMatcher {
 	return WithTransform(func(report types.SpecReport) []int {
 		actual := []int{}
@@ -1705,6 +1733,271 @@ var _ = DescribeTable("Ordered Containers",
 	},
 		"A", HaveFailed(types.FailureNodeAtTopLevel, FailureNodeType(types.NodeTypeBeforeEach), "fail"),
 		"B", "C", HaveBeenSkippedWithMessage(SKIP_DUE_TO_FAILURE_IN_BEFORE_ALL),
+	),
+
+	// when a reporter decides a spec's fate after (or instead of) its teardown
+	Entry("when a ReportAfterEach fails a spec, the next spec is skipped and runs the teardown", false, func() {
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA", DC("DC-BA")))
+			It("A", rt.T("A"))
+			It("B", rt.T("B"))
+			It("C", rt.T("C"))
+			AfterAll(rt.T("AA"))
+		})
+		ReportAfterEach(func(report types.SpecReport) {
+			if report.LeafNodeText == "A" {
+				F("report-fail")
+			}
+		})
+	}, []string{"BA", "A", "AA", "DC-BA"},
+		"A", HaveFailed("report-fail"),
+		"B", "C", HaveBeenSkippedWithMessage(SKIP_DUE_TO_EARLIER_FAILURE),
+	),
+	Entry("when a ReportBeforeEach fails the last spec, that spec runs the teardown", false, func() {
+		Context("container", Ordered, ContinueOnFailure, func() {
+			BeforeAll(rt.T("BA", DC("DC-BA")))
+			It("A", rt.T("A"))
+			It("B", rt.T("B"))
+			AfterAll(rt.T("AA"))
+		})
+		ReportBeforeEach(func(report types.SpecReport) {
+			if report.LeafNodeText == "B" {
+				F("report-fail")
+			}
+		})
+	}, []string{"BA", "A", "AA", "DC-BA"},
+		"A", HavePassed(),
+		"B", HaveFailed("report-fail"),
+	),
+	Entry("when a ReportBeforeEach fails the last spec of an inner container, that spec runs the inner teardown", false, func() {
+		Context("container", Ordered, ContinueOnFailure, func() {
+			Context("inner", func() {
+				BeforeAll(rt.T("BA-I", DC("DC-BA-I")))
+				It("A", rt.T("A"))
+				It("B", rt.T("B"))
+				AfterAll(rt.T("AA-I"))
+			})
+			It("C", rt.T("C"))
+			AfterAll(rt.T("AA"))
+		})
+		ReportBeforeEach(func(report types.SpecReport) {
+			if report.LeafNodeText == "B" {
+				F("report-fail")
+			}
+		})
+	}, []string{"BA-I", "A", "AA-I", "DC-BA-I", "C", "AA"},
+		"A", "C", HavePassed(),
+		"B", HaveFailed("report-fail"),
+	),
+	Entry("when the skipped spec that runs the teardown after a ReportAfterEach fails a spec fails in it, it keeps why it was skipped", false, func() {
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA", DC("DC-BA")))
+			It("A", rt.T("A"))
+			It("B", rt.T("B"))
+			It("C", rt.T("C"))
+			AfterAll(rt.T("AA", func() { F("aa-fail") }))
+		})
+		ReportAfterEach(func(report types.SpecReport) {
+			if report.LeafNodeText == "A" {
+				F("report-fail")
+			}
+		})
+	}, []string{"BA", "A", "AA", "DC-BA"},
+		"A", HaveFailed("report-fail"),
+		"B", And(HaveFailed("aa-fail", FailureNodeType(types.NodeTypeAfterAll), NumAttempts(0)), HaveKeptSkipReason(SKIP_DUE_TO_EARLIER_FAILURE)),
+		"C", HaveBeenSkippedWithMessage(SKIP_DUE_TO_EARLIER_FAILURE),
+	),
+
+	// when a spec skips itself and a teardown node of its Ordered container then fails
+	Entry("when the last spec skips and the AfterAll fails, the spec fails and keeps why it was skipped", false, func() {
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA", DC("DC-BA")))
+			It("A", rt.T("A"))
+			It("B", rt.T("B", func() { Skip("skip") }))
+			AfterAll(rt.T("AA", func() { F("aa-fail") }))
+		})
+	}, []string{"BA", "A", "B", "AA", "DC-BA"},
+		"A", HavePassed(),
+		"B", And(HaveFailed("aa-fail", FailureNodeType(types.NodeTypeAfterAll), NumAttempts(1)), HaveKeptSkipReason("skip")),
+	),
+	Entry("when the last spec skips and a BeforeAll's DeferCleanup fails, the spec fails, keeps why it was skipped and runs the BeforeAll's DeferOnFailure", false, func() {
+		Context("container", Ordered, func() {
+			BeforeAll(func() {
+				rt.Run("BA")
+				DeferCleanup(rt.T("DC-BA", func() { F("dc-fail") }))
+				DeferOnFailure(rt.T("OF-BA"))
+			})
+			It("A", rt.T("A"))
+			It("B", rt.T("B", func() { Skip("skip") }))
+			AfterAll(rt.T("AA"))
+		})
+	}, []string{"BA", "A", "B", "AA", "DC-BA", "OF-BA"},
+		"A", HavePassed(),
+		"B", And(HaveFailed("dc-fail", FailureNodeType(types.NodeTypeCleanupAfterAll)), HaveKeptSkipReason("skip")),
+	),
+	Entry("when the last spec skips and a OncePerOrdered AfterEach fails, the spec fails and keeps why it was skipped", false, func() {
+		Context("wrapper", func() {
+			BeforeEach(rt.T("OBE", DC("DC-OBE")), OncePerOrdered)
+			AfterEach(rt.T("OAE", func() { F("oae-fail") }), OncePerOrdered)
+			Context("container", Ordered, func() {
+				It("A", rt.T("A"))
+				It("B", rt.T("B", func() { Skip("skip") }))
+			})
+		})
+	}, []string{"OBE", "A", "B", "OAE", "DC-OBE"},
+		"A", HavePassed(),
+		"B", And(HaveFailed("oae-fail", FailureNodeType(types.NodeTypeAfterEach)), HaveKeptSkipReason("skip")),
+	),
+	Entry("when the last spec skips and a OncePerOrdered JustAfterEach fails, the spec fails and keeps why it was skipped", false, func() {
+		Context("wrapper", func() {
+			JustBeforeEach(rt.T("OJBE"), OncePerOrdered)
+			JustAfterEach(rt.T("OJAE", func() { F("ojae-fail") }), OncePerOrdered)
+			Context("container", Ordered, func() {
+				It("A", rt.T("A"))
+				It("B", rt.T("B", func() { Skip("skip") }))
+			})
+		})
+	}, []string{"OJBE", "A", "B", "OJAE"},
+		"A", HavePassed(),
+		"B", And(HaveFailed("ojae-fail", FailureNodeType(types.NodeTypeJustAfterEach)), HaveKeptSkipReason("skip")),
+	),
+	Entry("when a BeforeEach skips the last spec and the AfterAll fails, the spec fails and keeps why it was skipped", false, func() {
+		Context("container", Ordered, func() {
+			BeforeEach(func() {
+				if CurrentSpecReport().LeafNodeText == "B" {
+					Skip("skip")
+				}
+			})
+			BeforeAll(rt.T("BA"))
+			It("A", rt.T("A"))
+			It("B", rt.T("B"))
+			AfterAll(rt.T("AA", func() { F("aa-fail") }))
+		})
+	}, []string{"BA", "A", "AA"},
+		"A", HavePassed(),
+		"B", And(HaveFailed("aa-fail", FailureNodeType(types.NodeTypeAfterAll)), HaveKeptSkipReason("skip")),
+	),
+	Entry("when a BeforeAll skips and the AfterAll fails, the spec fails and keeps why it was skipped", false, func() {
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA", func() { DeferCleanup(rt.T("DC")); Skip("skip") }))
+			It("A", rt.T("A"))
+			It("B", rt.T("B"))
+			AfterAll(rt.T("AA", func() { F("aa-fail") }))
+		})
+	}, []string{"BA", "AA", "DC"},
+		"A", And(HaveFailed("aa-fail", FailureNodeType(types.NodeTypeAfterAll)), HaveKeptSkipReason("skip")),
+		"B", HaveBeenSkippedWithMessage(SKIP_DUE_TO_EARLIER_FAILURE),
+	),
+	Entry("when a BeforeAll skips the last spec and its DeferCleanup fails, the spec fails and keeps why it was skipped", false, func() {
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA", func() { DeferCleanup(rt.T("DC", func() { F("dc-fail") })); Skip("skip") }))
+			It("A", rt.T("A"))
+		})
+	}, []string{"BA", "DC"},
+		"A", And(HaveFailed("dc-fail", FailureNodeType(types.NodeTypeCleanupAfterAll)), HaveKeptSkipReason("skip")),
+	),
+	Entry("when an inner BeforeAll skips the last spec and the outer AfterAll fails, the spec fails and keeps why it was skipped", false, func() {
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA-O", DC("DC-O")))
+			It("A", rt.T("A"))
+			Context("inner", func() {
+				BeforeAll(rt.T("BA-I", func() { DeferCleanup(rt.T("DC-I")); Skip("skip") }))
+				It("B", rt.T("B"))
+				It("C", rt.T("C"))
+				AfterAll(rt.T("AA-I"))
+			})
+			AfterAll(rt.T("AA-O", func() { F("aa-fail") }))
+		})
+	}, []string{"BA-O", "A", "BA-I", "AA-I", "DC-I", "AA-O", "DC-O"},
+		"A", HavePassed(),
+		"B", And(HaveFailed("aa-fail", FailureNodeType(types.NodeTypeAfterAll)), HaveKeptSkipReason("skip")),
+		"C", HaveBeenSkippedWithMessage(SKIP_DUE_TO_EARLIER_FAILURE),
+	),
+	Entry("when a OncePerOrdered BeforeEach skips the last spec and its OncePerOrdered AfterEach fails, the spec fails and keeps why it was skipped", false, func() {
+		Context("wrapper", func() {
+			BeforeEach(rt.T("OBE", func() {
+				if CurrentSpecReport().LeafNodeText == "A" {
+					Skip("skip")
+				}
+			}), OncePerOrdered)
+			AfterEach(rt.T("OAE", func() { F("oae-fail") }), OncePerOrdered)
+			Context("container", Ordered, func() {
+				It("A", rt.T("A"))
+			})
+		})
+	}, []string{"OBE", "OAE"},
+		"A", And(HaveFailed("oae-fail", FailureNodeType(types.NodeTypeAfterEach)), HaveKeptSkipReason("skip")),
+	),
+	Entry("with ContinueOnFailure, when an inner BeforeAll skips and the inner AfterAll fails, the inner specs are still reported as skipped by the BeforeAll and the outer specs run", false, func() {
+		Context("container", Ordered, ContinueOnFailure, func() {
+			BeforeAll(rt.T("BA-O", DC("DC-O")))
+			Context("inner", func() {
+				BeforeAll(rt.T("BA-I", func() { Skip("skip") }))
+				It("A", rt.T("A"))
+				It("B", rt.T("B"))
+				AfterAll(rt.T("AA-I", func() { F("aa-fail") }))
+			})
+			It("C", rt.T("C"))
+			AfterAll(rt.T("AA-O"))
+		})
+	}, []string{"BA-O", "BA-I", "AA-I", "C", "AA-O", "DC-O"},
+		"A", And(HaveFailed("aa-fail", FailureNodeType(types.NodeTypeAfterAll)), HaveKeptSkipReason("skip")),
+		"B", HaveBeenSkippedWithMessage(SKIP_DUE_TO_BEFORE_ALL_SKIP),
+		"C", HavePassed(),
+	),
+	Entry("when a spec with FlakeAttempts skips and the AfterAll fails, the spec fails without another attempt", false, func() {
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA", DC("DC-BA")))
+			It("A", rt.T("A"))
+			It("B", FlakeAttempts(3), rt.T("B", func() { Skip("skip") }))
+			AfterAll(rt.T("AA", func() { F("aa-fail") }))
+		})
+	}, []string{"BA", "A", "B", "AA", "DC-BA"},
+		"A", HavePassed(),
+		"B", And(HaveFailed("aa-fail", FailureNodeType(types.NodeTypeAfterAll), NumAttempts(1)), HaveKeptSkipReason("skip"), HaveField("AdditionalFailures", BeEmpty())),
+	),
+	Entry("when a BeforeAll skips a spec with FlakeAttempts and the AfterAll fails, the BeforeAll is not run again", false, func() {
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA", func() { DeferCleanup(rt.T("DC")); Skip("skip") }))
+			It("A", FlakeAttempts(3), rt.T("A"))
+			It("B", rt.T("B"))
+			AfterAll(rt.T("AA", func() { F("aa-fail") }))
+		})
+	}, []string{"BA", "AA", "DC"},
+		"A", And(HaveFailed("aa-fail", FailureNodeType(types.NodeTypeAfterAll), NumAttempts(1)), HaveKeptSkipReason("skip")),
+		"B", HaveBeenSkippedWithMessage(SKIP_DUE_TO_EARLIER_FAILURE),
+	),
+	Entry("when the last spec skips and its own AfterEach fails, the spec stays skipped", true, func() {
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA"))
+			It("A", rt.T("A", func() { Skip("skip") }))
+			AfterEach(rt.T("AE", func() { F("ae-fail") }))
+			AfterAll(rt.T("AA"))
+		})
+	}, []string{"BA", "A", "AE", "AA"},
+		"A", And(HaveBeenSkippedWithMessage("skip"), HaveField("AdditionalFailures", HaveLen(1))),
+	),
+	Entry("when the last spec is pending, a failing AfterAll fails the last spec that ran", false, func() {
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA", DC("DC-BA")))
+			It("A", rt.T("A"))
+			PIt("B", rt.T("B"))
+			AfterAll(rt.T("AA", func() { F("aa-fail") }))
+		})
+	}, []string{"BA", "A", "AA", "DC-BA"},
+		"A", HaveFailed("aa-fail", FailureNodeType(types.NodeTypeAfterAll)),
+		"B", BePending(),
+	),
+	Entry("when the last spec is filtered out, a failing AfterAll fails the last spec that ran", false, func() {
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA", DC("DC-BA")))
+			FIt("A", rt.T("A"))
+			It("B", rt.T("B"))
+			AfterAll(rt.T("AA", func() { F("aa-fail") }))
+		})
+	}, []string{"BA", "A", "AA", "DC-BA"},
+		"A", HaveFailed("aa-fail", FailureNodeType(types.NodeTypeAfterAll)),
+		"B", HaveBeenSkipped(),
 	),
 
 	//All together now!

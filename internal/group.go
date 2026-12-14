@@ -105,6 +105,13 @@ type group struct {
 	runOnceTracker map[runOncePair]types.SpecState
 	// run-once after nodes whose paired setup has run and that have not run since
 	openRunOnceAfterPairs map[runOncePair]bool
+	// the run-once pair of each run-once node, by node ID
+	runOncePairByNodeID map[uint]runOncePair
+	// each run-once node with the scope it belongs to, by node ID and in spec order: built the first time a skipped spec tears a scope down
+	runOnceNodes     map[uint]runOnceNode
+	runOnceNodeOrder []uint
+	// by pair, the index of a later spec found to run with the pair, or len(specs) when none will.  It holds until a spec runs.
+	nextSpecToTearDown map[runOncePair]int
 
 	succeeded              bool
 	failedInARunOnceBefore bool
@@ -117,6 +124,8 @@ func newGroup(suite *Suite) *group {
 		runOncePairs:           map[uint]runOncePairs{},
 		runOnceTracker:         map[runOncePair]types.SpecState{},
 		openRunOnceAfterPairs:  map[runOncePair]bool{},
+		runOncePairByNodeID:    map[uint]runOncePair{},
+		nextSpecToTearDown:     map[runOncePair]int{},
 		succeeded:              true,
 		failedInARunOnceBefore: false,
 		continueOnFailure:      false,
@@ -209,11 +218,40 @@ func (g *group) suiteWillSkipRemainingSpecs() bool {
 	return g.suite.interruptHandler.Status().Interrupted() || g.suite.skipAll || (!g.suite.deadline.IsZero() && g.suite.deadline.Before(time.Now()))
 }
 
+// remainingSpecsSkippedReason says why suiteWillSkipRemainingSpecs is true, for a skipped spec whose report carries no message
+func (g *group) remainingSpecsSkippedReason() string {
+	if status := g.suite.interruptHandler.Status(); status.Interrupted() {
+		return fmt.Sprintf("Spec skipped because the suite was interrupted (%s)", status.Message())
+	}
+	if !g.suite.deadline.IsZero() && g.suite.deadline.Before(time.Now()) {
+		return "Spec skipped because the suite timeout elapsed"
+	}
+	if g.suite.report.SpecReports.CountWithState(types.SpecStateAborted) > 0 || !g.suite.config.FailFast {
+		return "Spec skipped because the suite was aborted"
+	}
+	return "Spec skipped because an earlier spec failed and --fail-fast is set"
+}
+
+// keepSkipReason records why the current spec was skipped as a report entry, when a failure in the teardown of an
+// Ordered container's scope replaces the skip as the spec's outcome
+func (g *group) keepSkipReason(skip types.Failure) {
+	entry, err := NewReportEntry("Skipped", skip.Location, types.ReportEntryVisibilityFailureOrVerbose, skip.Message)
+	if err != nil {
+		return
+	}
+	// placed in the timeline where the skip happened, before the failure that replaced it
+	entry.TimelineLocation, entry.Time = skip.TimelineLocation, skip.TimelineLocation.Time
+	g.suite.selectiveLock.Lock()
+	g.suite.currentSpecReport.ReportEntries = append(g.suite.currentSpecReport.ReportEntries, entry)
+	g.suite.selectiveLock.Unlock()
+	g.suite.reporter.EmitReportEntry(entry)
+}
+
 // skippedRunOnceBeforePair returns the spec's first run-once setup pair (BeforeAll, or OncePerOrdered BeforeEach/JustBeforeEach)
 // in which Skip() was called.  A spec with such a pair is skipped without running.
 func (g *group) skippedRunOnceBeforePair(specID uint) runOncePair {
-	for _, pair := range g.runOncePairs[specID].withType(types.NodeTypeBeforeAll | types.NodeTypeBeforeEach | types.NodeTypeJustBeforeEach) {
-		if g.runOnceTracker[pair].Is(types.SpecStateSkipped) {
+	for _, pair := range g.runOncePairs[specID] {
+		if pair.nodeType.Is(types.NodeTypeBeforeAll|types.NodeTypeBeforeEach|types.NodeTypeJustBeforeEach) && g.runOnceTracker[pair].Is(types.SpecStateSkipped) {
 			return pair
 		}
 	}
@@ -270,8 +308,9 @@ func (g *group) willRunAnotherAttempt(isFinalAttempt bool, state types.SpecState
 	return false
 }
 
-func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) bool {
-	failedInARunOnceBefore := false
+// attemptSpec runs one attempt at spec.  It reports whether a run-once setup node failed, and whether the spec skipped:
+// a spec that skipped is not attempted again, even when its Ordered container's teardown then fails it.
+func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) (failedInARunOnceBefore bool, skipped bool) {
 	pairs := g.runOncePairs[spec.SubjectID()]
 
 	nodes := spec.Nodes.WithType(types.NodeTypeBeforeAll)
@@ -309,10 +348,15 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) bool {
 		}
 		if g.suite.currentSpecReport.State != types.SpecStatePassed {
 			terminatingNode, terminatingPair = node, oncePair
-			failedInARunOnceBefore = !terminatingPair.isZero()
+			// a run-once setup node that skipped did not fail, even if a failing teardown fails the spec
+			failedInARunOnceBefore = !terminatingPair.isZero() && g.suite.currentSpecReport.State.Is(types.SpecStateFailureStates)
 			fireOnFailureIfNeeded()
 			break
 		}
+	}
+
+	if skipped = g.suite.currentSpecReport.State == types.SpecStateSkipped; skipped {
+		isFinalAttempt = true
 	}
 
 	afterNodeWasRun := map[uint]bool{}
@@ -435,7 +479,15 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) bool {
 			delete(g.openRunOnceAfterPairs, pairs.runOncePairFor(node.ID))
 			state, failure := g.suite.runNode(node, deadline, spec.Nodes.BestTextFor(node))
 			g.suite.currentSpecReport.RunTime = time.Since(g.suite.currentSpecReport.StartTime)
-			if current := g.suite.currentSpecReport.State; overridesState(current, state) {
+			current := g.suite.currentSpecReport.State
+			// a failure in the teardown of an Ordered container's scope fails a spec that skipped, as it would a passing one,
+			// and keeps why it skipped.  Any other teardown node leaves a skipped spec as it was, unless it aborts the suite.
+			inOrderedScope := scopeDepth(node) != math.MaxInt
+			failsSkippedSpec := current == types.SpecStateSkipped && state.Is(types.SpecStateFailureStates) && inOrderedScope
+			if overridesState(current, state) || failsSkippedSpec {
+				if current == types.SpecStateSkipped && inOrderedScope {
+					g.keepSkipReason(g.suite.currentSpecReport.Failure)
+				}
 				if current.Is(types.SpecStateFailureStates) {
 					g.suite.currentSpecReport.AdditionalFailures = append(g.suite.currentSpecReport.AdditionalFailures, types.AdditionalFailure{State: current, Failure: g.suite.currentSpecReport.Failure})
 				}
@@ -505,7 +557,196 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) bool {
 	})
 	g.suite.selectiveLock.Unlock()
 
-	return failedInARunOnceBefore
+	return failedInARunOnceBefore, skipped
+}
+
+type runOnceNode struct {
+	node  Node
+	pair  runOncePair
+	spec  Spec
+	depth int
+}
+
+// noLaterSpecWillTearDown is true when no spec after the one at idx will run, and so tear down pair's scope
+func (g *group) noLaterSpecWillTearDown(idx int, pair runOncePair) bool {
+	if g.suiteWillSkipRemainingSpecs() || (!g.succeeded && !g.continueOnFailure) || (g.failedInARunOnceBefore && g.continueOnFailure) {
+		return true
+	}
+	if next, ok := g.nextSpecToTearDown[pair]; ok && next > idx {
+		return next == len(g.specs)
+	}
+	for next := idx + 1; next < len(g.specs); next++ {
+		spec := g.specs[next]
+		if !spec.Skip && g.runOncePairs[spec.SubjectID()].hasRunOncePair(pair) && g.skippedRunOnceBeforePair(spec.SubjectID()).isZero() {
+			g.nextSpecToTearDown[pair] = next
+			return false
+		}
+	}
+	g.nextSpecToTearDown[pair] = len(g.specs)
+	return true
+}
+
+// tearDownScopesEndingAt runs while the spec at idx is skipped without running.  An interrupt, an abort, the suite timeout
+// or a reporter's failure can skip the remaining specs after the last spec to run had its teardown decided, so the
+// run-once scopes still open that no later spec will tear down are torn down here, as attemptSpec would, and a failure
+// in their teardown is reported on this spec.
+func (g *group) tearDownScopesEndingAt(idx int) {
+	spec := g.specs[idx]
+	if spec.Skip && idx < len(g.specs)-1 {
+		// a later spec can tear down instead of one filtered out of the run
+		return
+	}
+	pendingCleanupNodes := g.suite.cleanupNodes.WithType(types.NodeTypeCleanupAfterEach | types.NodeTypeCleanupAfterAll)
+	if len(g.openRunOnceAfterPairs) == 0 && len(pendingCleanupNodes) == 0 {
+		return
+	}
+
+	endsHere := map[runOncePair]bool{}
+	ends := func(pair runOncePair) bool {
+		if _, ok := endsHere[pair]; !ok {
+			endsHere[pair] = g.noLaterSpecWillTearDown(idx, pair)
+		}
+		return endsHere[pair]
+	}
+	anyScopeEnds := false
+	for pair := range g.openRunOnceAfterPairs {
+		anyScopeEnds = ends(pair) || anyScopeEnds
+	}
+	for _, node := range pendingCleanupNodes {
+		if pair, ok := g.runOncePairByNodeID[node.NodeIDWhereCleanupWasGenerated]; ok {
+			anyScopeEnds = ends(pair) || anyScopeEnds
+		}
+	}
+	if !anyScopeEnds {
+		return
+	}
+
+	if g.runOnceNodes == nil {
+		g.runOnceNodes = map[uint]runOnceNode{}
+		for _, s := range g.specs {
+			pairs := g.runOncePairs[s.SubjectID()]
+			containers := s.Nodes.WithType(types.NodeTypeContainer)
+			for _, node := range s.Nodes {
+				pair := pairs.runOncePairFor(node.ID)
+				if _, seen := g.runOnceNodes[node.ID]; seen || pair.isZero() {
+					continue
+				}
+				depth := containers.FirstSatisfying(func(container Node) bool { return container.ID == pair.containerID }).NestingLevel
+				g.runOnceNodes[node.ID] = runOnceNode{node: node, pair: pair, spec: s, depth: depth}
+				g.runOnceNodeOrder = append(g.runOnceNodeOrder, node.ID)
+			}
+		}
+	}
+	runOnceNodes := g.runOnceNodes
+	afterNodes := Nodes{}
+	for _, id := range g.runOnceNodeOrder {
+		// every scope's fate is settled before any teardown runs: an interrupt during it must not end more scopes
+		if owner := runOnceNodes[id]; ends(owner.pair) && g.openRunOnceAfterPairs[owner.pair] {
+			afterNodes = append(afterNodes, owner.node)
+		}
+	}
+	afterNodes = append(afterNodes.WithType(types.NodeTypeJustAfterEach).SortedByDescendingNestingLevel(), afterNodes.WithType(types.NodeTypeAfterEach|types.NodeTypeAfterAll).SortedByDescendingNestingLevel()...)
+
+	// a DeferCleanup or DeferOnFailure belongs to the scope of the node that registered it
+	ownerOf := func(node Node) (runOnceNode, bool) {
+		if node.NodeType.Is(types.NodeTypeCleanupAfterEach | types.NodeTypeCleanupAfterAll | types.NodeTypeOnFailureEach | types.NodeTypeOnFailureAll) {
+			owner, ok := runOnceNodes[node.NodeIDWhereCleanupWasGenerated]
+			return owner, ok && ends(owner.pair)
+		}
+		owner, ok := runOnceNodes[node.ID]
+		return owner, ok
+	}
+	cleanupNodes := func() Nodes {
+		return g.suite.cleanupNodes.WithType(types.NodeTypeCleanupAfterEach | types.NodeTypeCleanupAfterAll).Reverse().Filter(func(node Node) bool {
+			_, ok := ownerOf(node)
+			return ok
+		})
+	}
+	// as in attemptSpec, a scope's DeferOnFailure registrations stay registered while its DeferCleanups run, so a failing one fires them
+	onFailureScopeEnded := map[uint]bool{}
+	onFailureNodes := func() Nodes {
+		g.suite.selectiveLock.Lock()
+		defer g.suite.selectiveLock.Unlock()
+		return g.suite.onFailureNodes.Filter(func(node Node) bool {
+			_, ok := ownerOf(node)
+			return ok && !onFailureScopeEnded[node.ID]
+		})
+	}
+	if len(afterNodes) == 0 && len(cleanupNodes()) == 0 {
+		return
+	}
+
+	g.suite.writer.Truncate()
+	g.suite.outputInterceptor.StartInterceptingOutput()
+
+	// why the spec was skipped, kept if a failure here replaces the skip as its outcome
+	skip := g.suite.currentSpecReport.Failure
+	if g.suite.currentSpecReport.State == types.SpecStateSkipped && skip.Message == "" && !spec.Skip && g.suiteWillSkipRemainingSpecs() {
+		skip = g.suite.failureForLeafNodeWithMessage(spec.FirstNodeWithType(types.NodeTypeIt), g.remainingSpecsSkippedReason())
+	}
+
+	firedOnFailure := false
+	runTeardownNodes := func(nodes Nodes) {
+		for _, node := range nodes {
+			owner, _ := ownerOf(node)
+			if !node.NodeType.Is(types.NodeTypeCleanupAfterEach | types.NodeTypeCleanupAfterAll) {
+				delete(g.openRunOnceAfterPairs, owner.pair)
+			}
+			state, failure := g.suite.runNode(node, time.Time{}, owner.spec.Nodes.BestTextFor(node))
+			g.suite.currentSpecReport.RunTime = time.Since(g.suite.currentSpecReport.StartTime)
+			if !state.Is(types.SpecStateFailureStates) {
+				continue
+			}
+			if current := g.suite.currentSpecReport.State; !current.Is(types.SpecStateFailureStates) || (state == types.SpecStateAborted && current != types.SpecStateAborted) {
+				if current == types.SpecStateSkipped && skip.Message != "" {
+					g.keepSkipReason(skip)
+				}
+				if current.Is(types.SpecStateFailureStates) {
+					g.suite.currentSpecReport.AdditionalFailures = append(g.suite.currentSpecReport.AdditionalFailures, types.AdditionalFailure{State: current, Failure: g.suite.currentSpecReport.Failure})
+				}
+				g.suite.currentSpecReport.State, g.suite.currentSpecReport.Failure = state, failure
+			} else {
+				g.suite.currentSpecReport.AdditionalFailures = append(g.suite.currentSpecReport.AdditionalFailures, types.AdditionalFailure{State: state, Failure: failure})
+			}
+			if !firedOnFailure && g.suite.shouldFireOnFailure(state) {
+				firedOnFailure = true
+				g.suite.runOnFailureNodes(spec.Nodes.BestTextFor)
+			}
+		}
+	}
+
+	for {
+		cleanupNodes, onFailureNodes := cleanupNodes(), onFailureNodes()
+		if len(afterNodes) == 0 && len(cleanupNodes) == 0 && len(onFailureNodes) == 0 {
+			break
+		}
+		deepestScope := -1
+		for _, node := range append(append(afterNodes.Clone(), cleanupNodes...), onFailureNodes...) {
+			owner, _ := ownerOf(node)
+			deepestScope = max(deepestScope, owner.depth)
+		}
+		inDeepestScope := func(node Node) bool {
+			owner, _ := ownerOf(node)
+			return owner.depth == deepestScope
+		}
+		if scopeNodes := afterNodes.Filter(inDeepestScope); len(scopeNodes) > 0 {
+			afterNodes = afterNodes.Filter(func(node Node) bool { return !inDeepestScope(node) })
+			runTeardownNodes(scopeNodes)
+		} else {
+			for _, node := range onFailureNodes.Filter(inDeepestScope) {
+				onFailureScopeEnded[node.ID] = true
+			}
+			runTeardownNodes(cleanupNodes.Filter(inDeepestScope))
+		}
+	}
+	g.suite.selectiveLock.Lock()
+	g.suite.onFailureNodes = g.suite.onFailureNodes.Filter(func(node Node) bool { return !onFailureScopeEnded[node.ID] })
+	g.suite.selectiveLock.Unlock()
+
+	g.suite.currentSpecReport.EndTime = time.Now()
+	g.suite.currentSpecReport.RunTime = g.suite.currentSpecReport.EndTime.Sub(g.suite.currentSpecReport.StartTime)
+	g.suite.currentSpecReport.CapturedGinkgoWriterOutput += string(g.suite.writer.Bytes())
+	g.suite.currentSpecReport.CapturedStdOutErr += g.suite.outputInterceptor.StopInterceptingAndReturnOutput()
 }
 
 func (g *group) run(specs Specs) {
@@ -513,9 +754,14 @@ func (g *group) run(specs Specs) {
 	g.continueOnFailure = specs[0].Nodes.FirstNodeMarkedOrdered().MarkedContinueOnFailure
 	for _, spec := range g.specs {
 		g.runOncePairs[spec.SubjectID()] = runOncePairsForSpec(spec)
+		for _, pair := range g.runOncePairs[spec.SubjectID()] {
+			if _, seen := g.runOncePairByNodeID[pair.nodeID]; !seen {
+				g.runOncePairByNodeID[pair.nodeID] = pair
+			}
+		}
 	}
 
-	for _, spec := range g.specs {
+	for idx, spec := range g.specs {
 		g.suite.selectiveLock.Lock()
 		g.suite.currentSpecReport = g.initialReportForSpec(spec)
 		g.suite.selectiveLock.Unlock()
@@ -529,6 +775,7 @@ func (g *group) run(specs Specs) {
 		g.suite.currentSpecReport.StartTime = time.Now()
 		failedInARunOnceBefore := false
 		if !skip {
+			clear(g.nextSpecToTearDown)
 			var maxAttempts = 1
 
 			if g.suite.config.MustPassRepeatedly > 0 {
@@ -556,13 +803,17 @@ func (g *group) run(specs Specs) {
 					}
 				}
 
-				failedInARunOnceBefore = g.attemptSpec(attempt == maxAttempts-1, spec)
+				var skipped bool
+				failedInARunOnceBefore, skipped = g.attemptSpec(attempt == maxAttempts-1, spec)
 
 				g.suite.currentSpecReport.EndTime = time.Now()
 				g.suite.currentSpecReport.RunTime = g.suite.currentSpecReport.EndTime.Sub(g.suite.currentSpecReport.StartTime)
 				g.suite.currentSpecReport.CapturedGinkgoWriterOutput += string(g.suite.writer.Bytes())
 				g.suite.currentSpecReport.CapturedStdOutErr += g.suite.outputInterceptor.StopInterceptingAndReturnOutput()
 
+				if skipped {
+					break
+				}
 				if g.suite.currentSpecReport.MaxMustPassRepeatedly > 0 {
 					if g.suite.currentSpecReport.State.Is(types.SpecStateFailureStates | types.SpecStateSkipped) {
 						break
@@ -578,6 +829,8 @@ func (g *group) run(specs Specs) {
 					}
 				}
 			}
+		} else {
+			g.tearDownScopesEndingAt(idx)
 		}
 
 		g.suite.reportEach(spec, types.NodeTypeReportAfterEach)
