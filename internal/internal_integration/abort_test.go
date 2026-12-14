@@ -160,6 +160,26 @@ var _ = Describe("handling test aborts", func() {
 		})
 	})
 
+	Describe("when an AfterEach fails and a later teardown node aborts", func() {
+		BeforeEach(func() {
+			success, _ := RunFixture("after-each fails then cleanup aborts", func() {
+				It("A", rt.T("A", func() {
+					DeferCleanup(rt.T("DC-A", func() { Abort("abort") }))
+				}))
+				AfterEach(rt.T("AE", func() { F("fail") }))
+			})
+			Ω(success).Should(BeFalse())
+		})
+
+		It("reports the abort, keeping the earlier failure as an additional failure", func() {
+			Ω(rt).Should(HaveTracked("A", "AE", "DC-A"))
+			report := reporter.Did.Find("A")
+			Ω(report).Should(HaveAborted("abort"))
+			Ω(report.AdditionalFailures).Should(HaveExactElements(HaveField("Failure.Message", "fail")))
+			Ω(report.AdditionalFailures[0].State).Should(Equal(types.SpecStateFailed))
+		})
+	})
+
 	Describe("when running in parallel and a test aborts", func() {
 		var c chan any
 		BeforeEach(func() {

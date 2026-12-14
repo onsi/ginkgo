@@ -60,7 +60,7 @@ var _ = Describe("Cleanup", func() {
 				//ordered container
 				"BE-outer", "BA", "BE-inner", "B", "AE-inner", "AE-outer", "C-AE-outer", "C-AE-inner", "C-B", "C-BE-inner", "C-BE-outer",
 				"BE-outer", "BE-inner", "C", "AE-inner", "AE-outer", "C-AE-outer", "C-AE-inner", "C-C", "C-BE-inner", "C-BE-outer",
-				"BE-outer", "BE-inner", "D", "AE-inner", "AA", "AE-outer", "C-AE-outer", "C-AE-inner", "C-D", "C-BE-inner", "C-BE-outer", "C-AA", "C-BA",
+				"BE-outer", "BE-inner", "D", "AE-inner", "AE-outer", "C-AE-outer", "C-AE-inner", "C-D", "C-BE-inner", "C-BE-outer", "AA", "C-AA", "C-BA",
 
 				//after suite
 				"AS",
@@ -283,7 +283,7 @@ var _ = Describe("Cleanup", func() {
 			})
 
 			It("notes that a cleanup was registered in the AfterAll and runs it", func() {
-				Ω(rt).Should(HaveTracked("A", "AE", "AA", "C-AE", "C-A", "C-AA"))
+				Ω(rt).Should(HaveTracked("A", "AE", "C-AE", "C-A", "AA", "C-AA"))
 			})
 		})
 

@@ -553,6 +553,56 @@ var _ = Describe("DeferOnFailure", func() {
 			})
 		})
 
+		// the AfterAll fails on the last spec's first attempt, and the spec itself fails on its final attempt
+		flakyAfterAll := func() {
+			rt.Run(fmt.Sprintf("AA#%d", CurrentSpecReport().NumAttempts))
+			if CurrentSpecReport().NumAttempts == 1 {
+				F("AfterAll flake")
+			}
+		}
+		failsOnFinalAttempt := func() {
+			rt.Run(fmt.Sprintf("B#%d", CurrentSpecReport().NumAttempts))
+			if CurrentSpecReport().NumAttempts == 2 {
+				F("boom on retry")
+			}
+		}
+
+		Context("when the AfterAll fails on the last spec and triggers a retry", func() {
+			BeforeEach(func() {
+				success, _ := RunFixture("after all failure triggers retry", func() {
+					Describe("ordered", Ordered, FlakeAttempts(2), func() {
+						BeforeAll(rt.T("BA", both(OF("OF-BA"), C("C-BA"))))
+						It("A", rt.T("A"))
+						It("B", failsOnFinalAttempt)
+						AfterAll(flakyAfterAll)
+					})
+				})
+				Ω(success).Should(BeFalse())
+			})
+
+			It("keeps the BeforeAll's registration, like its cleanup, for the retry", func() {
+				Ω(rt).Should(HaveTracked("BA", "A", "B#1", "AA#1", "OF-BA", "B#2", "OF-BA", "AA#2", "C-BA"))
+			})
+		})
+
+		Context("when the AfterAll fails on the last spec and triggers a retry, and the callback was registered in a BeforeEach marked OncePerOrdered", func() {
+			BeforeEach(func() {
+				success, _ := RunFixture("after all failure triggers retry once per ordered", func() {
+					BeforeEach(rt.T("BE", both(OF("OF-BE"), C("C-BE"))), OncePerOrdered)
+					Describe("ordered", Ordered, FlakeAttempts(2), func() {
+						It("A", rt.T("A"))
+						It("B", failsOnFinalAttempt)
+						AfterAll(flakyAfterAll)
+					})
+				})
+				Ω(success).Should(BeFalse())
+			})
+
+			It("keeps the BeforeEach's registration, like its cleanup, for the retry", func() {
+				Ω(rt).Should(HaveTracked("BE", "A", "B#1", "AA#1", "OF-BE", "B#2", "OF-BE", "AA#2", "C-BE"))
+			})
+		})
+
 		Context("with MustPassRepeatedly", func() {
 			BeforeEach(func() {
 				attempt := 0

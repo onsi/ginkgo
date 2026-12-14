@@ -70,7 +70,7 @@ var _ = Describe("when config.FailFast is enabled and a spec fails in an Ordered
 	})
 
 	It("skips the remaining specs but runs the teardown of every scope whose setup ran", func() {
-		Ω(rt).Should(HaveTracked("BA-O", "BA-I", "A", "AA-I", "AA-O", "DC-I", "DC-O"))
+		Ω(rt).Should(HaveTracked("BA-O", "BA-I", "A", "AA-I", "DC-I", "AA-O", "DC-O"))
 		Ω(reporter.Did.Find("A")).Should(HaveFailed())
 		Ω(reporter.Did.Find("B")).Should(HaveBeenSkipped())
 		Ω(reporter.Did.Find("C")).Should(HaveBeenSkipped())

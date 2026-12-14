@@ -2,6 +2,7 @@ package internal
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/onsi/ginkgo/v2/types"
@@ -254,16 +255,16 @@ func (g *group) openRunOnceAfterPairsFor(pairs runOncePairs, beforePair runOnceP
 	}
 }
 
-func (g *group) willRunAnotherAttempt(isFinalAttempt bool) bool {
+func (g *group) willRunAnotherAttempt(isFinalAttempt bool, state types.SpecState) bool {
 	if isFinalAttempt {
 		return false
 	}
 
 	if g.suite.currentSpecReport.MaxMustPassRepeatedly > 0 {
-		return g.suite.currentSpecReport.State.Is(types.SpecStatePassed)
+		return state.Is(types.SpecStatePassed)
 	}
 	if g.suite.currentSpecReport.MaxFlakeAttempts > 0 {
-		return g.suite.currentSpecReport.State.Is(types.SpecStateFailureStates)
+		return state.Is(types.SpecStateFailureStates)
 	}
 
 	return false
@@ -317,10 +318,10 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) bool {
 	afterNodeWasRun := map[uint]bool{}
 	onFailureScopeEnded := map[uint]bool{}
 
-	// scopeEndsNow decides whether an after node (AfterEach, AfterAll, JustAfterEach), a DeferCleanup node, or
-	// a DeferOnFailure registration has reached the end of its scope on this attempt.  After and cleanup nodes
-	// run when it does; DeferOnFailure registrations are dropped.
-	scopeEndsNow := func(node Node) bool {
+	// scopeEndsIn decides whether an after node (AfterEach, AfterAll, JustAfterEach), a DeferCleanup node, or
+	// a DeferOnFailure registration has reached the end of its scope on this attempt, were the spec in state.
+	// After and cleanup nodes run when it does; DeferOnFailure registrations are dropped.
+	scopeEndsIn := func(node Node, state types.SpecState) bool {
 		var pair runOncePair
 		switch node.NodeType {
 		case types.NodeTypeCleanupAfterEach, types.NodeTypeCleanupAfterAll, types.NodeTypeOnFailureEach, types.NodeTypeOnFailureAll:
@@ -340,15 +341,15 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) bool {
 		}
 		// it's our last chance to run if we're the last spec for our oncePair
 		isLastSpecWithPair := g.isLastSpecWithPair(spec.SubjectID(), pair)
-		willRunAnotherAttempt := g.willRunAnotherAttempt(isFinalAttempt)
+		willRunAnotherAttempt := g.willRunAnotherAttempt(isFinalAttempt, state)
 
-		failFastWillSkipRemainingSpecs := g.suite.config.FailFast && g.suite.currentSpecReport.State.Is(types.SpecStateFailureStates)
+		failFastWillSkipRemainingSpecs := g.suite.config.FailFast && state.Is(types.SpecStateFailureStates)
 		if !willRunAnotherAttempt && (failFastWillSkipRemainingSpecs || g.suiteWillSkipRemainingSpecs()) {
 			// the remaining specs will be skipped without running any teardown, so this is the scope's last chance
 			return true
 		}
 
-		switch g.suite.currentSpecReport.State {
+		switch state {
 		case types.SpecStatePassed: //this attempt is passing...
 			return isLastSpecWithPair && !willRunAnotherAttempt //...we should run-once if this is our last chance
 		case types.SpecStateSkipped: //the spec was skipped by the user...
@@ -387,8 +388,7 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) bool {
 		}
 	}
 
-	includeDeferCleanups := false
-	for {
+	afterNodes := func() Nodes {
 		nodes := spec.Nodes.WithType(types.NodeTypeAfterEach)
 		nodes = append(nodes, spec.Nodes.WithType(types.NodeTypeAfterAll)...).SortedByDescendingNestingLevel()
 		nodes = append(spec.Nodes.WithType(types.NodeTypeJustAfterEach).SortedByDescendingNestingLevel(), nodes...)
@@ -398,58 +398,110 @@ func (g *group) attemptSpec(isFinalAttempt bool, spec Spec) bool {
 				return node.NestingLevel <= terminatingNode.NestingLevel || g.openRunOnceAfterPairs[pairs.runOncePairFor(node.ID)]
 			})
 		}
-		if includeDeferCleanups {
-			nodes = append(nodes, g.suite.cleanupNodes.WithType(types.NodeTypeCleanupAfterEach).Reverse()...)
-			nodes = append(nodes, g.suite.cleanupNodes.WithType(types.NodeTypeCleanupAfterAll).Reverse()...)
-		}
-		nodes = nodes.Filter(func(node Node) bool {
-			if afterNodeWasRun[node.ID] {
-				//this node has already been run on this attempt, don't rerun it
-				return false
-			}
-			return scopeEndsNow(node)
-		})
-		if includeDeferCleanups {
-			// note the DeferOnFailure registrations whose scope ends now - the moment the matching cleanups are selected.
-			// a scope that ends during this attempt stays ended, even if a failing cleanup later changes the spec's state
-			g.suite.selectiveLock.Lock()
-			for _, node := range g.suite.onFailureNodes {
-				if node.NodeType.Is(types.NodeTypeOnFailureEach|types.NodeTypeOnFailureAll) && scopeEndsNow(node) {
-					onFailureScopeEnded[node.ID] = true
-				}
-			}
-			g.suite.selectiveLock.Unlock()
-		}
+		return nodes.Filter(func(node Node) bool { return !afterNodeWasRun[node.ID] })
+	}
 
-		if len(nodes) == 0 && includeDeferCleanups {
-			break
+	// Teardown runs scope by scope: the spec's own scope first (its JustAfterEach and AfterEach nodes, then its
+	// DeferCleanups), then each run-once scope that ends now, innermost container first (its AfterAll and
+	// OncePerOrdered after nodes, then its DeferCleanups).  DeferCleanups run newest first within a scope.
+	containers := spec.Nodes.WithType(types.NodeTypeContainer)
+	scopeDepth := func(node Node) int {
+		// a DeferCleanup or DeferOnFailure belongs to the scope of the node that registered it, so one registered by an after node runs after it, with its scope
+		id := node.ID
+		if node.NodeType.Is(types.NodeTypeCleanupAfterEach | types.NodeTypeCleanupAfterAll | types.NodeTypeOnFailureEach | types.NodeTypeOnFailureAll) {
+			id = node.NodeIDWhereCleanupWasGenerated
 		}
+		pair := pairs.runOncePairFor(id)
+		if pair.isZero() {
+			return math.MaxInt
+		}
+		return containers.FirstSatisfying(func(container Node) bool { return container.ID == pair.containerID }).NestingLevel
+	}
 
+	// A run-once scope that ends as teardown starts runs its after nodes on this attempt whatever teardown does next, and its
+	// DeferCleanups and DeferOnFailure registrations end with it.  Only a failing after node can still defer those to the
+	// next attempt: a failing DeferCleanup never moves a scope's cleanups to another attempt.
+	afterNodeState := g.suite.currentSpecReport.State
+	scopeEndsNow := func(node Node) bool {
+		return scopeEndsIn(node, afterNodeState) || scopeEndsIn(node, g.suite.currentSpecReport.State)
+	}
+
+	overridesState := func(current types.SpecState, state types.SpecState) bool {
+		return current == types.SpecStatePassed || (state == types.SpecStateAborted && current != types.SpecStateAborted)
+	}
+	runTeardownNodes := func(nodes Nodes) {
 		for _, node := range nodes {
 			afterNodeWasRun[node.ID] = true
 			delete(g.openRunOnceAfterPairs, pairs.runOncePairFor(node.ID))
 			state, failure := g.suite.runNode(node, deadline, spec.Nodes.BestTextFor(node))
 			g.suite.currentSpecReport.RunTime = time.Since(g.suite.currentSpecReport.StartTime)
-			if g.suite.currentSpecReport.State == types.SpecStatePassed || state == types.SpecStateAborted {
+			if current := g.suite.currentSpecReport.State; overridesState(current, state) {
+				if current.Is(types.SpecStateFailureStates) {
+					g.suite.currentSpecReport.AdditionalFailures = append(g.suite.currentSpecReport.AdditionalFailures, types.AdditionalFailure{State: current, Failure: g.suite.currentSpecReport.Failure})
+				}
 				g.suite.currentSpecReport.State = state
 				g.suite.currentSpecReport.Failure = failure
 			} else if state.Is(types.SpecStateFailureStates) {
 				g.suite.currentSpecReport.AdditionalFailures = append(g.suite.currentSpecReport.AdditionalFailures, types.AdditionalFailure{State: state, Failure: failure})
 			}
+			if !node.NodeType.Is(types.NodeTypeCleanupAfterEach|types.NodeTypeCleanupAfterAll) && overridesState(afterNodeState, state) {
+				afterNodeState = state
+			}
 			// if this teardown node recorded the attempt's first failure, run the DeferOnFailure callbacks before the rest of teardown
 			fireOnFailureIfNeeded()
 		}
-		includeDeferCleanups = true
 	}
 
-	// drop the DeferOnFailure registrations whose scope ended with this attempt.  A registration shares the lifetime
-	// of a DeferCleanup registered by the same node: if such a cleanup would have run on this attempt, the registration is done.
+	endedAtTeardownStart := map[uint]bool{}
+	specAfterNodes := Nodes{}
+	for _, node := range afterNodes() {
+		if scopeEndsNow(node) {
+			endedAtTeardownStart[node.ID] = true
+			if scopeDepth(node) == math.MaxInt {
+				specAfterNodes = append(specAfterNodes, node)
+			}
+		}
+	}
+	runTeardownNodes(specAfterNodes)
+
+	for {
+		nodes := afterNodes().Filter(func(node Node) bool {
+			return endedAtTeardownStart[node.ID] || scopeEndsNow(node)
+		})
+		cleanupNodes := g.suite.cleanupNodes.WithType(types.NodeTypeCleanupAfterEach | types.NodeTypeCleanupAfterAll).Reverse().Filter(func(node Node) bool {
+			return !afterNodeWasRun[node.ID] && scopeEndsNow(node)
+		})
+		g.suite.selectiveLock.Lock()
+		onFailureNodes := g.suite.onFailureNodes.Filter(func(node Node) bool {
+			return node.NodeType.Is(types.NodeTypeOnFailureEach|types.NodeTypeOnFailureAll) && !onFailureScopeEnded[node.ID] && scopeEndsNow(node)
+		})
+		g.suite.selectiveLock.Unlock()
+
+		if len(nodes) == 0 && len(cleanupNodes) == 0 && len(onFailureNodes) == 0 {
+			break
+		}
+
+		deepestScope := -1
+		for _, node := range append(append(nodes.Clone(), cleanupNodes...), onFailureNodes...) {
+			deepestScope = max(deepestScope, scopeDepth(node))
+		}
+		inDeepestScope := func(node Node) bool { return scopeDepth(node) == deepestScope }
+		if scopeNodes := nodes.Filter(inDeepestScope); len(scopeNodes) > 0 {
+			runTeardownNodes(scopeNodes)
+		} else {
+			for _, node := range onFailureNodes.Filter(inDeepestScope) {
+				onFailureScopeEnded[node.ID] = true
+			}
+			runTeardownNodes(cleanupNodes.Filter(inDeepestScope))
+		}
+	}
+
 	g.suite.selectiveLock.Lock()
 	g.suite.onFailureNodes = g.suite.onFailureNodes.Filter(func(node Node) bool {
 		if !node.NodeType.Is(types.NodeTypeOnFailureEach | types.NodeTypeOnFailureAll) {
 			return true // suite-scoped registrations live for the whole suite
 		}
-		return !(onFailureScopeEnded[node.ID] || scopeEndsNow(node))
+		return !onFailureScopeEnded[node.ID]
 	})
 	g.suite.selectiveLock.Unlock()
 

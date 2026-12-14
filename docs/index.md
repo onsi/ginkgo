@@ -1157,7 +1157,7 @@ The `JustAfterEach` pattern works well when the spec and its diagnostics live in
 
 - `JustAfterEach` is a node, so it must be declared in a container when the spec tree is constructed.  A helper or library that sets up resources inside a `BeforeEach` (a database client, a browser, a cluster namespace) can't add one.
 - It runs whether or not the spec failed, so it has to check `CurrentSpecReport().Failed()` - and it can't see failures that happen _after_ it runs, such as a failing `AfterEach`.
-- `DeferCleanup` callbacks run last, so diagnostics registered with `DeferCleanup` run after every `AfterEach` and after every cleanup registered later - by which point the evidence may be gone.
+- `DeferCleanup` callbacks run at the end of the spec's teardown, so diagnostics registered with `DeferCleanup` run after every `AfterEach` and after every cleanup registered later (and before the enclosing `Ordered` container's `AfterAll`) - by which point the evidence may be gone.
 
 `DeferOnFailure` solves for this.  It registers a callback that Ginkgo runs only if the spec fails.  The callback runs as soon as the failing node returns - _before_ any of the spec's teardown nodes:
 
@@ -2684,11 +2684,11 @@ The `Ordered` decorator can only appear on a container node.  Any container node
 
 #### Setup in Ordered Containers: BeforeAll and AfterAll
 
-You can include all the usual setup nodes in an `Ordered` container however and they continue to operate in the same way.  `BeforeEach` will run before every spec and `AfterEach` will run after every spec.  This applies to all setup nodes in a spec's hierarchy.  So `BeforeEach`/`AfterEach` nodes that are present outside the `Ordered` container will still run before and after each spec in the container.
+You can include all the usual setup nodes in an `Ordered` container however and they continue to operate in the same way.  `BeforeEach` will run before every spec and `AfterEach` will run after every spec.  This applies to all setup nodes in a spec's hierarchy.  So `BeforeEach`/`AfterEach` nodes that are present outside the `Ordered` container will still run before and after each spec in the container - including the last one, whose `AfterEach` nodes run before the container's `AfterAll` (an `AfterEach` decorated with [`OncePerOrdered`](#setup-around-ordered-containers-the-onceperordered-decorator) is the exception: it runs once, after the `AfterAll`).
 
 There are, however, two new setup node variants that can be used within `Ordered` containers: `BeforeAll` and `AfterAll`.
 
-`BeforeAll` closures will run exactly once before any of the specs within the `Ordered` container.  `AfterAll` closures will run exactly once after the last spec has finished running.  Here's an extension of our earlier example that illustrates how these nodes might be used:
+`BeforeAll` closures will run exactly once before any of the specs within the `Ordered` container.  `AfterAll` closures will run exactly once after the last spec has finished running - that is, after that spec's `AfterEach` nodes and `DeferCleanup` callbacks have run.  Here's an extension of our earlier example that illustrates how these nodes might be used:
 
 ```go
 Describe("checking out a book", Ordered, func() {
@@ -2727,7 +2727,7 @@ here we only set up the `libraryClient` once before all the specs run, and then 
 
 `BeforeAll` and `AfterAll` nodes can only be introduced within an `Ordered` container.  `BeforeAll` and `AfterAll` can also be nested within containers that appear in `Ordered` containers - in such cases they will run before/after the specs in that nested container.
 
-As always, you can also use `DeferCleanup`.  Since `DeferCleanup` is context aware, it will detect when it is called in a `BeforeAll` and behave like an `AfterAll` at the same nesting level.  The following is equivalent to the example above:
+As always, you can also use `DeferCleanup`.  Since `DeferCleanup` is context aware, it will detect when it is called in a `BeforeAll` and behave like an `AfterAll` at the same nesting level: it runs right after that container's `AfterAll` nodes.  The following is equivalent to the example above:
 
 ```go
 BeforeAll(func() {
@@ -2736,6 +2736,8 @@ BeforeAll(func() {
   DeferCleanup(libraryClient.Disconnect)
 })
 ```
+
+When the last spec in an `Ordered` container finishes, Ginkgo tears things down from the inside out.  First the spec's own teardown completes, exactly as it does for every other spec: its `JustAfterEach` and `AfterEach` nodes (including those declared outside the `Ordered` container, unless they are decorated with `OncePerOrdered`), then its `DeferCleanup` callbacks.  Then each container whose specs are done is torn down, innermost first: its `AfterAll` nodes run, followed by the `DeferCleanup` callbacks registered in its `BeforeAll` and `AfterAll` nodes, newest first.  Nodes decorated with [`OncePerOrdered`](#setup-around-ordered-containers-the-onceperordered-decorator) are torn down with the `Ordered` container they run around: a `OncePerOrdered` `AfterEach` runs after that container's `AfterAll` nodes, and the `DeferCleanup` callbacks registered in a `OncePerOrdered` `BeforeEach` run with the container's other cleanups, newest first.
 
 [`DeferOnFailure`](#capturing-failure-state-deferonfailure) is context aware in the same way: called in a `BeforeAll` it covers every spec in the ordered container.
 

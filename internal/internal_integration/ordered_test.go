@@ -156,8 +156,8 @@ var _ = DescribeTable("Ordered Containers",
 		"JBE1", "JBE4", "JBE2", "JBE3",
 		"C",
 		"JAE1", "JAE2", "JAE3", "JAE4",
-		"AE2", "AE3", "AE4", "AA1", "AA2",
-		"AE1", "AE5",
+		"AE2", "AE3", "AE4",
+		"AE1", "AE5", "AA1", "AA2",
 	}),
 	Entry("when there is only one spec", true, func() {
 		Context("container", Ordered, func() {
@@ -330,7 +330,7 @@ var _ = DescribeTable("Ordered Containers",
 			AfterEach(rt.T("AE"))
 		})
 		AfterEach(rt.T("AE-outer"))
-	}, []string{"BA", "BE", "JBE-outer", "AA", "AE-outer", "DC-BA"},
+	}, []string{"BA", "BE", "JBE-outer", "AE-outer", "AA", "DC-BA"},
 		"A", HaveFailed(types.FailureNodeAtTopLevel, FailureNodeType(types.NodeTypeJustBeforeEach), "fail"),
 	),
 	Entry("when an outer BeforeEach fails on a middle spec of a ContinueOnFailure container, it waits for the last spec to run the AfterAll", false, func() {
@@ -441,7 +441,7 @@ var _ = DescribeTable("Ordered Containers",
 			AfterEach(rt.T("AE"))
 		})
 		AfterEach(rt.T("AE-outer"))
-	}, []string{"BE-outer", "BA", "BE", "A", "AE", "AA", "AE-outer"},
+	}, []string{"BE-outer", "BA", "BE", "A", "AE", "AE-outer", "AA"},
 		"A", HaveFailed(types.FailureNodeIsLeafNode, FailureNodeType(types.NodeTypeIt), "fail"),
 		"B", HaveBeenSkippedWithMessage(SKIP_DUE_TO_EARLIER_FAILURE),
 	),
@@ -456,7 +456,7 @@ var _ = DescribeTable("Ordered Containers",
 			AfterEach(rt.T("AE"))
 		})
 		AfterEach(rt.T("AE-outer"))
-	}, []string{"BE-outer", "BA", "AE", "AA", "AE-outer"},
+	}, []string{"BE-outer", "BA", "AE", "AE-outer", "AA"},
 		"A", HaveFailed(types.FailureNodeInContainer, FailureNodeType(types.NodeTypeBeforeAll), "fail"),
 		"B", HaveBeenSkippedWithMessage(SKIP_DUE_TO_EARLIER_FAILURE),
 	),
@@ -473,7 +473,7 @@ var _ = DescribeTable("Ordered Containers",
 		AfterEach(rt.T("AE-outer"))
 	}, []string{
 		"BE-outer", "BA", "BE", "A", "AE", "AE-outer",
-		"BE-outer", "BE", "B", "AE", "AA", "AE-outer",
+		"BE-outer", "BE", "B", "AE", "AE-outer", "AA",
 	}, "A", HavePassed(),
 		"B", HaveFailed(types.FailureNodeInContainer, FailureNodeType(types.NodeTypeAfterAll), "fail"),
 	),
@@ -488,7 +488,7 @@ var _ = DescribeTable("Ordered Containers",
 			AfterEach(rt.T("AE"))
 		})
 		AfterEach(rt.T("AE-outer"))
-	}, []string{"BE-outer", "BA", "AE", "AA", "AE-outer"},
+	}, []string{"BE-outer", "BA", "AE", "AE-outer", "AA"},
 		"A", HavePanicked(types.FailureNodeInContainer, FailureNodeType(types.NodeTypeBeforeAll), "boom"),
 		"B", HaveBeenSkippedWithMessage(SKIP_DUE_TO_EARLIER_FAILURE),
 	),
@@ -505,7 +505,7 @@ var _ = DescribeTable("Ordered Containers",
 		AfterEach(rt.T("AE-outer"))
 	}, []string{
 		"BE-outer", "BA", "BE", "A", "AE", "AE-outer",
-		"BE-outer", "BE", "B", "AE", "AA", "AE-outer",
+		"BE-outer", "BE", "B", "AE", "AE-outer", "AA",
 	}, "A", HavePassed(),
 		"B", HavePanicked(types.FailureNodeInContainer, FailureNodeType(types.NodeTypeAfterAll), "boom"),
 	),
@@ -520,7 +520,7 @@ var _ = DescribeTable("Ordered Containers",
 			AfterEach(rt.T("AE"))
 		})
 		AfterEach(rt.T("AE-outer"))
-	}, []string{"BE-outer", "BA", "AE", "AA", "AE-outer"},
+	}, []string{"BE-outer", "BA", "AE", "AE-outer", "AA"},
 		"A", HaveTimedOut(types.FailureNodeInContainer, FailureNodeType(types.NodeTypeBeforeAll)),
 		"B", HaveBeenSkippedWithMessage(SKIP_DUE_TO_EARLIER_FAILURE),
 	),
@@ -537,7 +537,7 @@ var _ = DescribeTable("Ordered Containers",
 		AfterEach(rt.T("AE-outer"))
 	}, []string{
 		"BE-outer", "BA", "BE", "A", "AE", "AE-outer",
-		"BE-outer", "BE", "B", "AE", "AA", "AE-outer",
+		"BE-outer", "BE", "B", "AE", "AE-outer", "AA",
 	}, "A", HavePassed(),
 		"B", HaveTimedOut(types.FailureNodeInContainer, FailureNodeType(types.NodeTypeAfterAll)),
 	),
@@ -590,7 +590,7 @@ var _ = DescribeTable("Ordered Containers",
 			AfterEach(rt.T("AE"))
 		})
 		AfterEach(rt.T("AE-outer"))
-	}, []string{"BE-outer", "BA", "BE", "A", "AE", "AA", "AE-outer"},
+	}, []string{"BE-outer", "BA", "BE", "A", "AE", "AE-outer", "AA"},
 		"A", HaveBeenInterrupted(interrupt_handler.InterruptCauseSignal),
 		"B", HaveBeenSkipped(),
 	),
@@ -609,7 +609,7 @@ var _ = DescribeTable("Ordered Containers",
 			AfterEach(rt.T("AE"))
 		})
 		AfterEach(rt.T("AE-outer"))
-	}, []string{"BE-outer", "BA", "AE", "AA", "AE-outer", "DC-BA"},
+	}, []string{"BE-outer", "BA", "AE", "AE-outer", "AA", "DC-BA"},
 		"A", HaveBeenInterrupted(interrupt_handler.InterruptCauseSignal),
 		"B", HaveBeenSkipped(),
 	),
@@ -630,7 +630,7 @@ var _ = DescribeTable("Ordered Containers",
 		AfterEach(rt.T("AE-outer"))
 	}, []string{
 		"BE-outer", "BA", "BE", "A", "AE", "AE-outer",
-		"BE-outer", "BE", "B", "AE", "AA", "AE-outer",
+		"BE-outer", "BE", "B", "AE", "AE-outer", "AA",
 		"DC-AA", "DC-BA",
 	},
 		"A", HavePassed(),
@@ -649,7 +649,7 @@ var _ = DescribeTable("Ordered Containers",
 			AfterEach(rt.T("AE"))
 		})
 		AfterEach(rt.T("AE-outer"))
-	}, []string{"BE-outer", "BA", "BE", "A", "AE", "AA", "AE-outer"},
+	}, []string{"BE-outer", "BA", "BE", "A", "AE", "AE-outer", "AA"},
 		"A", HaveAborted("abort!"),
 		"B", HaveBeenSkipped(),
 	),
@@ -667,7 +667,7 @@ var _ = DescribeTable("Ordered Containers",
 			AfterEach(rt.T("AE"))
 		})
 		AfterEach(rt.T("AE-outer"))
-	}, []string{"BE-outer", "BA", "AE", "AA", "AE-outer", "DC-BA"},
+	}, []string{"BE-outer", "BA", "AE", "AE-outer", "AA", "DC-BA"},
 		"A", HaveAborted("abort!"),
 		"B", HaveBeenSkipped(),
 	),
@@ -687,7 +687,7 @@ var _ = DescribeTable("Ordered Containers",
 		AfterEach(rt.T("AE-outer"))
 	}, []string{
 		"BE-outer", "BA", "BE", "A", "AE", "AE-outer",
-		"BE-outer", "BE", "B", "AE", "AA", "AE-outer",
+		"BE-outer", "BE", "B", "AE", "AE-outer", "AA",
 		"DC-AA", "DC-BA",
 	},
 		"A", HavePassed(),
@@ -744,7 +744,7 @@ var _ = DescribeTable("Ordered Containers",
 			AfterEach(rt.T("AE"))
 			AfterAll(rt.T("AA-outer"))
 		})
-	}, []string{"BA-outer", "BE", "BA-inner", "A", "AE", "BE", "A", "AE", "BE", "A", "AA-inner", "AE", "BE", "B", "AE", "AA-outer"},
+	}, []string{"BA-outer", "BE", "BA-inner", "A", "AE", "BE", "A", "AE", "BE", "A", "AE", "AA-inner", "BE", "B", "AE", "AA-outer"},
 		"A", And(HavePassed(NumAttempts(3)), HaveRepeatAttempts(1, 2)),
 		"B", HavePassed(NumAttempts(1)),
 	),
@@ -815,6 +815,131 @@ var _ = DescribeTable("Ordered Containers",
 		"C", HavePassed(NumAttempts(3)),
 	),
 
+	// teardown order on the last spec: the spec's own teardown, then each ending container, innermost first
+	Entry("on the last spec, the spec's DeferCleanups run before the AfterAll", true, func() {
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA"))
+			It("A", rt.T("A", DC("DC-A")))
+			It("B", rt.T("B", DC("DC-B")))
+			AfterAll(rt.T("AA"))
+		})
+	}, []string{"BA", "A", "DC-A", "B", "DC-B", "AA"},
+		"A", "B", HavePassed(),
+	),
+	Entry("on the last spec, an outer AfterEach and its DeferCleanup run before the AfterAll", true, func() {
+		AfterEach(rt.T("AE-outer", DC("DC-AE-outer")))
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA", DC("DC-BA")))
+			It("A", rt.T("A"))
+			It("B", rt.T("B", DC("DC-B")))
+			AfterAll(rt.T("AA"))
+		})
+	}, []string{
+		"BA", "A", "AE-outer", "DC-AE-outer",
+		"B", "AE-outer", "DC-AE-outer", "DC-B", "AA", "DC-BA",
+	},
+		"A", "B", HavePassed(),
+	),
+	Entry("when the last spec is in a nested container, the containers are torn down innermost first", true, func() {
+		Context("outer", Ordered, func() {
+			BeforeAll(rt.T("BA-O", DC("DC-BA-O")))
+			It("A", rt.T("A"))
+			Context("inner", func() {
+				BeforeAll(rt.T("BA-I", DC("DC-BA-I")))
+				BeforeEach(rt.T("BE-I", DC("DC-BE-I")))
+				It("B", rt.T("B", DC("DC-B")))
+				AfterAll(rt.T("AA-I"))
+			})
+			AfterEach(rt.T("AE-O"))
+			AfterAll(rt.T("AA-O"))
+		})
+	}, []string{
+		"BA-O", "A", "AE-O",
+		"BA-I", "BE-I", "B", "AE-O", "DC-B", "DC-BE-I", "AA-I", "DC-BA-I", "AA-O", "DC-BA-O",
+	},
+		"A", "B", HavePassed(),
+	),
+	Entry("a DeferCleanup registered in an AfterAll runs right after it, before the enclosing container's AfterAll", true, func() {
+		Context("outer", Ordered, func() {
+			BeforeAll(rt.T("BA-O", DC("DC-BA-O")))
+			Context("inner", func() {
+				It("A", rt.T("A", DC("DC-A")))
+				AfterAll(rt.T("AA-I", DC("DC-AA-I")))
+			})
+			AfterAll(rt.T("AA-O", DC("DC-AA-O")))
+		})
+	}, []string{"BA-O", "A", "DC-A", "AA-I", "DC-AA-I", "AA-O", "DC-AA-O", "DC-BA-O"},
+		"A", HavePassed(),
+	),
+	Entry("when the last spec is flaky, each attempt runs its DeferCleanups and the final attempt then runs the AfterAll", true, func() {
+		attempt := 0
+		Context("container", Ordered, FlakeAttempts(2), func() {
+			BeforeAll(rt.T("BA", DC("DC-BA")))
+			It("A", rt.T("A"))
+			It("B", func() {
+				attempt++
+				rt.Run(fmt.Sprintf("B#%d", attempt))
+				DeferCleanup(rt.T(fmt.Sprintf("DC-B#%d", attempt)))
+				if attempt == 1 {
+					F("fail")
+				}
+			})
+			AfterEach(rt.T("AE"))
+			AfterAll(rt.T("AA"))
+		})
+	}, []string{
+		"BA", "A", "AE",
+		"B#1", "AE", "DC-B#1",
+		"B#2", "AE", "DC-B#2", "AA", "DC-BA",
+	},
+		"A", HavePassed(NumAttempts(1)),
+		"B", HavePassed(NumAttempts(2)),
+	),
+	Entry("when the last spec must pass repeatedly, each attempt runs its DeferCleanups and the final attempt then runs the AfterAll", true, func() {
+		attempt := 0
+		Context("container", Ordered, func() {
+			BeforeAll(rt.T("BA", DC("DC-BA")))
+			It("A", rt.T("A"))
+			It("B", func() {
+				attempt++
+				rt.Run(fmt.Sprintf("B#%d", attempt))
+				DeferCleanup(rt.T(fmt.Sprintf("DC-B#%d", attempt)))
+			}, MustPassRepeatedly(2))
+			AfterAll(rt.T("AA"))
+		})
+	}, []string{
+		"BA", "A",
+		"B#1", "DC-B#1",
+		"B#2", "DC-B#2", "AA", "DC-BA",
+	},
+		"A", HavePassed(NumAttempts(1)),
+		"B", And(HavePassed(NumAttempts(2)), HaveRepeatAttempts(1)),
+	),
+	Entry("when the last spec's own DeferCleanup fails on a flaky attempt, the BeforeAll's DeferCleanups still run on that attempt with the AfterAll", true, func() {
+		Context("container", Ordered, FlakeAttempts(2), func() {
+			BeforeAll(rt.T("BA", DC("DC-BA")))
+			It("A", rt.T("A"))
+			It("B", func() {
+				attempt := CurrentSpecReport().NumAttempts
+				rt.Run(fmt.Sprintf("B#%d", attempt))
+				DeferCleanup(func() {
+					rt.Run(fmt.Sprintf("DC-B#%d", attempt))
+					if attempt == 1 {
+						F("fail")
+					}
+				})
+			})
+			AfterAll(func() { rt.Run(fmt.Sprintf("AA#%d", CurrentSpecReport().NumAttempts)) })
+		})
+	}, []string{
+		"BA", "A",
+		"B#1", "DC-B#1", "AA#1", "DC-BA",
+		"B#2", "DC-B#2", "AA#2",
+	},
+		"A", HavePassed(NumAttempts(1)),
+		"B", HavePassed(NumAttempts(2)),
+	),
+
 	//Let's enter the dragons nest!
 	Entry("happy-path for nested containers", true, func() {
 		BeforeEach(rt.T("BE-L0"))
@@ -844,8 +969,8 @@ var _ = DescribeTable("Ordered Containers",
 		"BE-L0", "BA-1-L1", "BA-2-L1", "BE-L1", "A", "AE-L1", "AE-L0",
 		"BE-L0", "BE-L1", "B", "AE-L1", "AE-L0",
 		"BE-L0", "BE-L1", "BA-1-L2", "BA-2-L2", "BE-L2", "C", "AE-L2", "AE-L1", "AE-L0",
-		"BE-L0", "BE-L1", "BE-L2", "D", "AE-L2", "AA-1-L2", "AA-2-L2", "AE-L1", "AE-L0", "DC-AA-L2", "DC-BA-L2",
-		"BE-L0", "BE-L1", "E", "AE-L1", "AA-1-L1", "AA-2-L1", "AE-L0", "DC-AA-L1", "DC-BA-L1",
+		"BE-L0", "BE-L1", "BE-L2", "D", "AE-L2", "AE-L1", "AE-L0", "AA-1-L2", "AA-2-L2", "DC-AA-L2", "DC-BA-L2",
+		"BE-L0", "BE-L1", "E", "AE-L1", "AE-L0", "AA-1-L1", "AA-2-L1", "DC-AA-L1", "DC-BA-L1",
 	}),
 	Entry("happy-path where last spec is in nested container", true, func() {
 		BeforeEach(rt.T("BE-L0"))
@@ -874,7 +999,7 @@ var _ = DescribeTable("Ordered Containers",
 		"BE-L0", "BA-1-L1", "BA-2-L1", "BE-L1", "A", "AE-L1", "AE-L0",
 		"BE-L0", "BE-L1", "B", "AE-L1", "AE-L0",
 		"BE-L0", "BE-L1", "BA-1-L2", "BA-2-L2", "BE-L2", "C", "AE-L2", "AE-L1", "AE-L0",
-		"BE-L0", "BE-L1", "BE-L2", "D", "AE-L2", "AA-1-L2", "AA-2-L2", "AE-L1", "AA-1-L1", "AA-2-L1", "AE-L0", "DC-AA-L1", "DC-AA-L2", "DC-BA-L2", "DC-BA-L1",
+		"BE-L0", "BE-L1", "BE-L2", "D", "AE-L2", "AE-L1", "AE-L0", "AA-1-L2", "AA-2-L2", "DC-AA-L2", "DC-BA-L2", "AA-1-L1", "AA-2-L1", "DC-AA-L1", "DC-BA-L1",
 	}),
 	Entry("when an outer spec is skipped", true, func() {
 		Context("container", Ordered, func() {
@@ -962,7 +1087,7 @@ var _ = DescribeTable("Ordered Containers",
 			})
 			AfterAll(rt.T("AA-O"))
 		})
-	}, []string{"BA-O", "A", "B", "BA-I", "AA-I", "AA-O", "DC-I", "DC-O"},
+	}, []string{"BA-O", "A", "B", "BA-I", "AA-I", "DC-I", "AA-O", "DC-O"},
 		"A", "B", HavePassed(),
 		"C", HaveBeenSkippedWithMessage("skip"),
 		"D", HaveBeenSkippedWithMessage(SKIP_DUE_TO_BEFORE_ALL_SKIP),
@@ -1001,7 +1126,7 @@ var _ = DescribeTable("Ordered Containers",
 			})
 			AfterAll(rt.T("AA-O"))
 		})
-	}, []string{"BA-O", "A", "BE-I", "AA-O", "DC-BE-I", "DC-O"},
+	}, []string{"BA-O", "A", "BE-I", "DC-BE-I", "AA-O", "DC-O"},
 		"A", HavePassed(),
 		"C", HaveBeenSkippedWithMessage("skip"),
 		"D", HaveBeenSkippedWithMessage(SKIP_DUE_TO_BEFORE_EACH_SKIP),
@@ -1054,7 +1179,7 @@ var _ = DescribeTable("Ordered Containers",
 			})
 			AfterAll(rt.T("AA-O"))
 		})
-	}, []string{"BA-O", "A", "BA-M", "B", "BA-I", "AA-M", "AA-O", "DC-M", "DC-O"},
+	}, []string{"BA-O", "A", "BA-M", "B", "BA-I", "AA-M", "DC-M", "AA-O", "DC-O"},
 		"A", "B", HavePassed(),
 		"C", HaveBeenSkippedWithMessage("skip"),
 		"D", HaveBeenSkippedWithMessage(SKIP_DUE_TO_BEFORE_ALL_SKIP),
@@ -1129,7 +1254,7 @@ var _ = DescribeTable("Ordered Containers",
 			It("E", rt.T("E"))
 			AfterAll(rt.T("AA-O"))
 		})
-	}, []string{"BA-O", "A", "B", "BA-I", "C", "AA-I", "AA-O", "DC-I", "DC-O"},
+	}, []string{"BA-O", "A", "B", "BA-I", "C", "AA-I", "DC-I", "AA-O", "DC-O"},
 		"A", HavePassed(), "B", HavePassed(), "C", HaveFailed("fail"),
 		"D", "E", HaveBeenSkippedWithMessage(SKIP_DUE_TO_EARLIER_FAILURE),
 	),
@@ -1280,7 +1405,7 @@ var _ = DescribeTable("Ordered Containers",
 		"BE-O-HO", "B", "AE-O-HO", "DC-AE-O-HO", "DC-BE-O-HO",
 		"BE-O-HO", "BE-I-HO", "C", "AE-I-HO", "DC-AE-I-HO", "DC-BE-I-HO",
 		"BE-I-HO", "D", "AE-I-HO", "DC-AE-I-HO", "DC-BE-I-HO",
-		"BE-I-HO", "E", "AE-I-HO", "AE-O-HO", "DC-AE-O-HO", "DC-AE-I-HO", "DC-BE-I-HO", "DC-BE-O-HO",
+		"BE-I-HO", "E", "AE-I-HO", "DC-AE-I-HO", "DC-BE-I-HO", "AE-O-HO", "DC-AE-O-HO", "DC-BE-O-HO",
 	},
 		"A", "B", "C", "D", "E", HavePassed(), "F", BePending(),
 	),
@@ -1296,7 +1421,7 @@ var _ = DescribeTable("Ordered Containers",
 		})
 	}, []string{
 		"BE-O-HO", "A",
-		"B", "AE-O-HO", "DC-AE-O-HO", "B-pre", "DC-BE-O-HO",
+		"B", "B-pre", "AE-O-HO", "DC-AE-O-HO", "DC-BE-O-HO",
 	},
 		"A", HavePassed(), "B", HaveFailed(), "C", HaveBeenSkippedWithMessage(SKIP_DUE_TO_EARLIER_FAILURE),
 	),
@@ -1355,7 +1480,7 @@ var _ = DescribeTable("Ordered Containers",
 		"BE", "BE-I", "C", "AE-I",
 		"BE-I", "D", "AE-I",
 		"BE-I", "E", "AE-I", "AE", "DC-AE", "DC-BE",
-		"BE", "F", "AE", "AA", "DC-AE", "DC-BE",
+		"BE", "F", "AE", "DC-AE", "DC-BE", "AA",
 	},
 		"A", "B", "C", "D", "E", "F", HavePassed(),
 	),
@@ -1395,7 +1520,7 @@ var _ = DescribeTable("Ordered Containers",
 			It("C", rt.T("C"))
 		})
 	}, []string{
-		"BE", "BA", "A", "B", "C", "AA", "AE", "DC-AE", "DC-BE", "DC-AA", "DC-BA",
+		"BE", "BA", "A", "B", "C", "AA", "AE", "DC-AE", "DC-AA", "DC-BA", "DC-BE",
 	},
 		"A", "B", "C", HavePassed(),
 	),
@@ -1410,7 +1535,7 @@ var _ = DescribeTable("Ordered Containers",
 			It("C", rt.T("C"))
 		})
 	}, []string{
-		"BE", "BA", "A", "B", "C", "AA", "AE", "DC-AE", "DC-BE", "DC-AA", "DC-BA",
+		"BE", "BA", "A", "B", "C", "AA", "AE", "DC-AE", "DC-AA", "DC-BA", "DC-BE",
 	},
 		"A", HaveFailed(types.FailureNodeIsLeafNode, FailureNodeType(types.NodeTypeIt), "fail"), "B", "C", HavePassed(),
 	),
@@ -1425,7 +1550,7 @@ var _ = DescribeTable("Ordered Containers",
 			It("C", rt.T("C"))
 		})
 	}, []string{
-		"BE", "BA", "A", "B", "C", "AA", "AE", "DC-AE", "DC-BE", "DC-AA", "DC-BA",
+		"BE", "BA", "A", "B", "C", "AA", "AE", "DC-AE", "DC-AA", "DC-BA", "DC-BE",
 	},
 		"A", HavePassed(), "B", HaveFailed(types.FailureNodeIsLeafNode, FailureNodeType(types.NodeTypeIt), "fail"), "C", HavePassed(),
 	),
@@ -1440,7 +1565,7 @@ var _ = DescribeTable("Ordered Containers",
 			It("C", rt.T("C", func() { F("fail") }))
 		})
 	}, []string{
-		"BE", "BA", "A", "B", "C", "AA", "AE", "DC-AE", "DC-BE", "DC-AA", "DC-BA",
+		"BE", "BA", "A", "B", "C", "AA", "AE", "DC-AE", "DC-AA", "DC-BA", "DC-BE",
 	},
 		"A", "B", HavePassed(), "C", HaveFailed(types.FailureNodeIsLeafNode, FailureNodeType(types.NodeTypeIt), "fail"),
 	),
@@ -1455,7 +1580,7 @@ var _ = DescribeTable("Ordered Containers",
 			It("C", rt.T("C"))
 		})
 	}, []string{
-		"BE", "BA", "A", "A", "B", "C", "AA", "AE", "DC-AE", "DC-BE", "DC-AA", "DC-BA",
+		"BE", "BA", "A", "A", "B", "C", "AA", "AE", "DC-AE", "DC-AA", "DC-BA", "DC-BE",
 	},
 		"A", HaveFailed(types.FailureNodeIsLeafNode, FailureNodeType(types.NodeTypeIt), "fail", NumAttempts(2)), "B", "C", HavePassed(),
 	),
@@ -1470,7 +1595,7 @@ var _ = DescribeTable("Ordered Containers",
 			It("C", rt.T("C"))
 		})
 	}, []string{
-		"BE", "BA", "A", "B", "B", "C", "AA", "AE", "DC-AE", "DC-BE", "DC-AA", "DC-BA",
+		"BE", "BA", "A", "B", "B", "C", "AA", "AE", "DC-AE", "DC-AA", "DC-BA", "DC-BE",
 	},
 		"A", HavePassed(), "B", HaveFailed(types.FailureNodeIsLeafNode, FailureNodeType(types.NodeTypeIt), "fail", NumAttempts(2)), "C", HavePassed(),
 	),
@@ -1485,7 +1610,7 @@ var _ = DescribeTable("Ordered Containers",
 			It("C", rt.T("C", func() { F("fail") }))
 		})
 	}, []string{
-		"BE", "BA", "A", "B", "C", "C", "AA", "AE", "DC-AE", "DC-BE", "DC-AA", "DC-BA",
+		"BE", "BA", "A", "B", "C", "C", "AA", "AE", "DC-AE", "DC-AA", "DC-BA", "DC-BE",
 	},
 		"A", "B", HavePassed(), "C", HaveFailed(types.FailureNodeIsLeafNode, FailureNodeType(types.NodeTypeIt), "fail", NumAttempts(2)),
 	),
@@ -1501,7 +1626,7 @@ var _ = DescribeTable("Ordered Containers",
 			It("C", rt.T("C"))
 		})
 	}, []string{
-		"BE", "BA", "BE-inner", "BE-inner", "BE-inner", "AA", "AE", "DC-AE", "DC-BE", "DC-AA", "DC-BA",
+		"BE", "BA", "BE-inner", "BE-inner", "BE-inner", "AA", "AE", "DC-AE", "DC-AA", "DC-BA", "DC-BE",
 	},
 		"A", "B", "C", HaveFailed(types.FailureNodeInContainer, FailureNodeType(types.NodeTypeBeforeEach), "fail"),
 	),
@@ -1520,7 +1645,7 @@ var _ = DescribeTable("Ordered Containers",
 			It("C", rt.T("C"))
 		})
 	}, []string{
-		"BE", "BA", "AA", "AE", "DC-AE", "DC-BE", "DC-AA", "DC-BA",
+		"BE", "BA", "AA", "AE", "DC-AE", "DC-AA", "DC-BA", "DC-BE",
 	},
 		"A", HaveFailed(types.FailureNodeInContainer, FailureNodeType(types.NodeTypeBeforeAll), "fail"),
 		"B", "C", HaveBeenSkippedWithMessage(SKIP_DUE_TO_FAILURE_IN_BEFORE_ALL),
@@ -1540,7 +1665,7 @@ var _ = DescribeTable("Ordered Containers",
 			It("C", rt.T("C"))
 		})
 	}, []string{
-		"BE", "BA", "AA", "DC-AA", "DC-BA", "BA", "AA", "AE", "DC-AE", "DC-BE", "DC-AA", "DC-BA",
+		"BE", "BA", "AA", "DC-AA", "DC-BA", "BA", "AA", "AE", "DC-AE", "DC-AA", "DC-BA", "DC-BE",
 	},
 		"A", HaveFailed(types.FailureNodeInContainer, FailureNodeType(types.NodeTypeBeforeAll), "fail"),
 		"B", "C", HaveBeenSkippedWithMessage(SKIP_DUE_TO_FAILURE_IN_BEFORE_ALL),
@@ -1557,7 +1682,7 @@ var _ = DescribeTable("Ordered Containers",
 			It("C", rt.T("C"))
 		})
 	}, []string{
-		"BE", "BA", "AA", "DC-AA", "BA", "AA", "DC-AA", "BA", "A", "B", "C", "AA", "AE", "DC-AE", "DC-BE", "DC-AA",
+		"BE", "BA", "AA", "DC-AA", "BA", "AA", "DC-AA", "BA", "A", "B", "C", "AA", "AE", "DC-AE", "DC-AA", "DC-BE",
 	},
 		"A", "B", "C", HavePassed(),
 	),
@@ -1639,13 +1764,13 @@ var _ = DescribeTable("Ordered Containers",
 		"BE-O", "BE-O-HO", "JBE-O", "JBE-O-HO", "A", "JAE-O", "JAE-O-HO", "AE-O-HO", "AE-O", "DC-AE-O", "DC-AE-HO", "DC-JAE-O-HO", "DC-JAE-O", "DC-A", "DC-JBE-O-HO", "DC-JBE-O", "DC-O-HO", "DC-O",
 		"BE-O", "BE-O-HO", "JBE-O", "JBE-O-HO", "B", "JAE-O", "JAE-O-HO", "AE-O-HO", "AE-O", "DC-AE-O", "DC-AE-HO", "DC-JAE-O-HO", "DC-JAE-O", "DC-JBE-O-HO", "DC-JBE-O", "DC-O-HO", "DC-O",
 		"BE-O", "BE-O-HO", "BA-1", "JBE-O", "JBE-O-HO", "C", "JAE-O", "AE-O", "DC-AE-O", "DC-JAE-O", "DC-C", "DC-JBE-O", "DC-O",
-		"BE-O", "JBE-O", "D", "JAE-O", "JAE-O-HO", "AA-1", "AE-O-HO", "AE-O", "DC-AE-O", "DC-AE-HO", "DC-JAE-O-HO", "DC-JAE-O", "DC-JBE-O", "DC-O", "DC-JBE-O-HO", "DC-O-HO", "DC-AA-1", "DC-BA-1",
+		"BE-O", "JBE-O", "D", "JAE-O", "AE-O", "DC-AE-O", "DC-JAE-O", "DC-JBE-O", "DC-O", "JAE-O-HO", "AA-1", "AE-O-HO", "DC-AE-HO", "DC-AA-1", "DC-JAE-O-HO", "DC-JBE-O-HO", "DC-BA-1", "DC-O-HO",
 		"BE-O", "BE-O-HO", "JBE-O", "JBE-O-HO", "E", "JAE-O", "JAE-O-HO", "AE-O-HO", "AE-O", "DC-AE-O", "DC-AE-HO", "DC-JAE-O-HO", "DC-JAE-O", "DC-JBE-O-HO", "DC-JBE-O", "DC-O-HO", "DC-O",
 		"BE-O", "BE-O-HO", "BA-2", "BE-I", "BE-I-HO", "JBE-O", "JBE-O-HO", "JBE-I", "JBE-I-HO", "F", "JAE-I", "JAE-I-HO", "JAE-O", "AE-I-HO", "AE-I", "AE-O", "DC-AE-O", "DC-AE-I", "DC-AE-I-HO", "DC-JAE-O", "DC-JAE-I-HO", "DC-JAE-I", "DC-F", "DC-JBE-I-HO", "DC-JBE-I", "DC-JBE-O", "DC-BE-I-HO", "DC-BE-I", "DC-O",
 		"BE-O", "BE-I", "BE-I-HO", "JBE-O", "JBE-I", "JBE-I-HO", "G", "JAE-I", "JAE-I-HO", "JAE-O", "AE-I-HO", "AE-I", "AE-O", "DC-AE-O", "DC-AE-I", "DC-AE-I-HO", "DC-JAE-O", "DC-JAE-I-HO", "DC-JAE-I", "DC-JBE-I-HO", "DC-JBE-I", "DC-JBE-O", "DC-BE-I-HO", "DC-BE-I", "DC-O",
 		"BE-O", "BE-I", "BE-I-HO", "BA-3", "BE-II", "BE-II-HO", "JBE-O", "JBE-I", "JBE-I-HO", "H", "JAE-I", "JAE-O", "AE-II-HO", "AE-II", "AE-I", "AE-O", "DC-AE-O", "DC-AE-I", "DC-AE-II", "DC-AE-II-HO", "DC-JAE-O", "DC-JAE-I", "DC-H", "DC-JBE-I", "DC-JBE-O", "DC-BE-II-HO", "DC-BE-II", "DC-BE-I", "DC-O",
-		"BE-O", "BE-I", "BE-II", "BE-II-HO", "JBE-O", "JBE-I", "I", "JAE-I", "JAE-I-HO", "JAE-O", "AE-II-HO", "AE-II", "AA-3", "AE-I-HO", "AE-I", "AE-O", "DC-AE-O", "DC-AE-I", "DC-AE-I-HO", "DC-AE-II", "DC-AE-II-HO", "DC-JAE-O", "DC-JAE-I-HO", "DC-JAE-I", "DC-JBE-I", "DC-JBE-O", "DC-BE-II-HO", "DC-BE-II", "DC-BE-I", "DC-O", "DC-JBE-I-HO", "DC-BE-I-HO", "DC-AA-3", "DC-BA-3",
-		"BE-O", "BE-I", "BE-I-HO", "JBE-O", "JBE-I", "JBE-I-HO", "J", "JAE-I", "JAE-I-HO", "JAE-O", "JAE-O-HO", "AE-I-HO", "AE-I", "AA-2", "AE-O-HO", "AE-O", "DC-AE-O", "DC-AE-HO", "DC-AE-I", "DC-AE-I-HO", "DC-JAE-O-HO", "DC-JAE-O", "DC-JAE-I-HO", "DC-JAE-I", "DC-JBE-I-HO", "DC-JBE-I", "DC-JBE-O", "DC-BE-I-HO", "DC-BE-I", "DC-O", "DC-JBE-O-HO", "DC-O-HO", "DC-AA-2", "DC-BA-2",
+		"BE-O", "BE-I", "BE-II", "BE-II-HO", "JBE-O", "JBE-I", "I", "JAE-I", "JAE-O", "AE-II-HO", "AE-II", "AE-I", "AE-O", "DC-AE-O", "DC-AE-I", "DC-AE-II", "DC-AE-II-HO", "DC-JAE-O", "DC-JAE-I", "DC-JBE-I", "DC-JBE-O", "DC-BE-II-HO", "DC-BE-II", "DC-BE-I", "DC-O", "JAE-I-HO", "AA-3", "AE-I-HO", "DC-AE-I-HO", "DC-AA-3", "DC-JAE-I-HO", "DC-JBE-I-HO", "DC-BA-3", "DC-BE-I-HO",
+		"BE-O", "BE-I", "BE-I-HO", "JBE-O", "JBE-I", "JBE-I-HO", "J", "JAE-I", "JAE-I-HO", "JAE-O", "AE-I-HO", "AE-I", "AE-O", "DC-AE-O", "DC-AE-I", "DC-AE-I-HO", "DC-JAE-O", "DC-JAE-I-HO", "DC-JAE-I", "DC-JBE-I-HO", "DC-JBE-I", "DC-JBE-O", "DC-BE-I-HO", "DC-BE-I", "DC-O", "JAE-O-HO", "AA-2", "AE-O-HO", "DC-AE-HO", "DC-AA-2", "DC-JAE-O-HO", "DC-JBE-O-HO", "DC-BA-2", "DC-O-HO",
 		"BE-O", "BE-O-HO", "JBE-O", "JBE-O-HO", "K", "JAE-O", "JAE-O-HO", "AE-O-HO", "AE-O", "DC-AE-O", "DC-AE-HO", "DC-JAE-O-HO", "DC-JAE-O", "DC-JBE-O-HO", "DC-JBE-O", "DC-O-HO", "DC-O",
 	},
 		"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", HavePassed(),
