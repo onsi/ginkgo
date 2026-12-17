@@ -1,6 +1,7 @@
 ## Unreleased
 
 ### Features
+- `ginkgo`, `ginkgo build` and `ginkgo watch` now warn when a suite's test files import Ginkgo V1 (`github.com/onsi/ginkgo`) instead of Ginkgo V2, name the packages that do, and point to the V2 import and the migration guide.  An IDE that auto-imports V1 used to leave you with errors like `flag provided but not defined: -ginkgo.timeout` and no hint at the cause, or with a version mismatch warning about the V2 version your dependencies pull in.  Those packages are now left out of the version mismatch warning. (#1346)
 
 ### Fixes
 

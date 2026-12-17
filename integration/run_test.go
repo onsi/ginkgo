@@ -531,4 +531,17 @@ var _ = Describe("Running Specs", func() {
 			Eventually(session).Should(gexec.Exit())
 		})
 	})
+
+	Context("when the test package imports Ginkgo V1", func() {
+		It("emits a useful error and tries running", func() {
+			fm.MountFixture("ginkgo_v1")
+			session := startGinkgo(fm.PathTo("ginkgo_v1"), "--no-color")
+			Eventually(session).Should(gbytes.Say("Ginkgo detected packages that import Ginkgo V1 instead of Ginkgo V2"))
+			Eventually(session).Should(gbytes.Say("ginkgo_v1"))
+			Eventually(session).Should(gbytes.Say("github.com/onsi/ginkgo/v2"))
+
+			session.Kill()
+			Eventually(session).Should(gexec.Exit())
+		})
+	})
 })
