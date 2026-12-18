@@ -612,6 +612,37 @@ var _ = Describe("Subcommand", func() {
 			Ω(original).Should(Equal(updated))
 		})
 
+		It("should only remove Focus decorators, wherever they are in the arguments and however Ginkgo is imported", func() {
+			fm.MountFixture("unfocus")
+
+			session := startGinkgo(fm.PathTo("unfocus"), "--no-color")
+			Eventually(session).Should(gexec.Exit(types.GINKGO_FOCUS_EXIT_CODE))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring("Ran 14 of 16 Specs"))
+
+			session = startGinkgo(fm.PathTo("unfocus"), "unfocus")
+			Eventually(session).Should(gexec.Exit(0))
+
+			session = startGinkgo(fm.PathTo("unfocus"), "--no-color")
+			Eventually(session).Should(gexec.Exit(0))
+			output := string(session.Out.Contents())
+			Ω(output).Should(ContainSubstring("Ran 16 of 16 Specs"))
+			Ω(output).ShouldNot(ContainSubstring("Detected Programmatic Focus"))
+
+			dotImport := fm.ContentOf("unfocus", "dot_import_fixture_test.go")
+			Ω(dotImport).ShouldNot(ContainSubstring("Focus"))
+			Ω(dotImport).ShouldNot(MatchRegexp(`\bF[A-Z]`))
+
+			namedImport := fm.ContentOf("unfocus", "named_import_fixture_test.go")
+			Ω(namedImport).ShouldNot(MatchRegexp(`(ginkgo|deco)\.Focus`))
+			Ω(namedImport).ShouldNot(MatchRegexp(`(ginkgo|table)\.F[A-Z]`))
+
+			By("leaving a field and a method named Focus alone")
+			Ω(namedImport).Should(ContainSubstring("Focus bool"))
+			Ω(namedImport).Should(ContainSubstring("func (page) Focus(selector string) string"))
+			Ω(namedImport).Should(ContainSubstring("options{Focus: true}"))
+			Ω(namedImport).Should(ContainSubstring(`(page{}).Focus("#name")`))
+		})
+
 		It("should ignore the 'vendor' folder", func() {
 			fm.MountFixture("focused_with_vendor")
 

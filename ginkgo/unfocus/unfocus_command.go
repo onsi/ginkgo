@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -90,7 +91,7 @@ func unfocusFile(path string) {
 		return
 	}
 
-	eliminations := scanForFocus(ast)
+	eliminations := scanForFocus(ast, data)
 	if len(eliminations) == 0 {
 		return
 	}
@@ -154,31 +155,104 @@ func updateFile(path string, data []byte, eliminations [][]int64) error {
 	return nil
 }
 
-func scanForFocus(file *ast.File) (eliminations [][]int64) {
+func scanForFocus(file *ast.File, data []byte) (eliminations [][]int64) {
+	packages := ginkgoPackageNames(file)
+
 	ast.Inspect(file, func(n ast.Node) bool {
-		if c, ok := n.(*ast.CallExpr); ok {
-			if i, ok := c.Fun.(*ast.Ident); ok {
-				if isFocus(i.Name) {
-					eliminations = append(eliminations, []int64{int64(i.Pos()), 1})
-				}
-			}
+		c, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
 		}
 
-		if i, ok := n.(*ast.Ident); ok {
-			if i.Name == "Focus" {
-				eliminations = append(eliminations, []int64{int64(i.Pos()), 6})
+		if i := ginkgoIdent(c.Fun, packages); i != nil && isFocus(i.Name) {
+			eliminations = append(eliminations, []int64{int64(i.Pos()), 1})
+		}
+
+		for idx, arg := range c.Args {
+			if i := ginkgoIdent(arg, packages); i != nil && i.Name == "Focus" {
+				eliminations = append(eliminations, focusDecoratorElimination(c, idx, data))
 			}
 		}
 
 		return true
 	})
 
+	// a decorator can come after a container body that has eliminations of its own
+	sort.Slice(eliminations, func(i, j int) bool {
+		return eliminations[i][0] < eliminations[j][0]
+	})
+
 	return eliminations
+}
+
+// ginkgoPackageNames returns the names the file uses for the Ginkgo packages it imports by name.
+func ginkgoPackageNames(file *ast.File) map[string]bool {
+	names := map[string]bool{}
+	for _, spec := range file.Imports {
+		path := strings.Trim(spec.Path.Value, "\"`")
+		name := ""
+		switch {
+		case path == "github.com/onsi/ginkgo/v2" || path == "github.com/onsi/ginkgo":
+			name = "ginkgo"
+		case strings.HasPrefix(path, "github.com/onsi/ginkgo/v2/dsl/"):
+			name = filepath.Base(path)
+		default:
+			continue
+		}
+		if spec.Name != nil {
+			name = spec.Name.Name
+		}
+		names[name] = true
+	}
+	return names
+}
+
+// ginkgoIdent returns the identifier in `Name` or `pkg.Name`, where pkg is one of the Ginkgo packages.
+func ginkgoIdent(expr ast.Expr, packages map[string]bool) *ast.Ident {
+	switch e := expr.(type) {
+	case *ast.Ident:
+		return e
+	case *ast.SelectorExpr:
+		if x, ok := e.X.(*ast.Ident); ok && packages[x.Name] {
+			return e.Sel
+		}
+	}
+	return nil
+}
+
+// focusDecoratorElimination removes the Focus argument at idx, along with the comma that goes with it.
+func focusDecoratorElimination(c *ast.CallExpr, idx int, data []byte) []int64 {
+	start, end := int64(c.Args[idx].Pos()), int64(c.Args[idx].End())
+
+	if idx == len(c.Args)-1 && idx > 0 {
+		// the last argument: remove the comma before it
+		start = int64(c.Args[idx-1].End())
+		return []int64{start, end - start}
+	}
+
+	// remove the comma after it, if it has one, and the spaces up to the next argument
+	offset := end - 1
+	for offset < int64(len(data)) && isSpace(data[offset], true) {
+		offset++
+	}
+	if offset < int64(len(data)) && data[offset] == ',' {
+		offset++
+		for offset < int64(len(data)) && isSpace(data[offset], false) {
+			offset++
+		}
+		end = offset + 1
+	}
+
+	return []int64{start, end - start}
+}
+
+func isSpace(b byte, orNewline bool) bool {
+	return b == ' ' || b == '\t' || (orNewline && (b == '\r' || b == '\n'))
 }
 
 func isFocus(name string) bool {
 	switch name {
-	case "FDescribe", "FContext", "FIt", "FDescribeTable", "FEntry", "FSpecify", "FWhen":
+	case "FDescribe", "FContext", "FIt", "FDescribeTable", "FDescribeTableSubtree", "FEntry", "FSpecify", "FWhen":
 		return true
 	default:
 		return false
