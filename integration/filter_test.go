@@ -11,6 +11,7 @@ import (
 	"github.com/onsi/gomega/gexec"
 
 	. "github.com/onsi/ginkgo/v2/internal/test_helpers"
+	"github.com/onsi/ginkgo/v2/types"
 )
 
 var _ = Describe("Filter", func() {
@@ -82,6 +83,15 @@ RunSpecs(t, "FilterFixture Suite", Label("TopLevelLabel"), suiteConfig)`, 1,
 		for _, text := range pendingSpecs {
 			Ω(specs.FindByFullText(text)).Should(BePending(), text)
 		}
+	})
+
+	It("selects the spec whose body contains the line given to --focus-file", func() {
+		// widget_a_test.go:21 is inside the body of It("dog fish"), below its declaration at line 20
+		session := startGinkgo(fm.PathTo("filter"), "--focus-file=widget_a_test.go:21", "--json-report=report.json")
+		Eventually(session).Should(gexec.Exit(0))
+		specs := Reports(fm.LoadJSONReports("filter", "report.json")[0].SpecReports)
+		Ω(specs.WithState(types.SpecStatePassed)).Should(HaveLen(1))
+		Ω(specs.FindByFullText("WidgetA dog fish")).Should(HavePassed())
 	})
 
 	It("ignores empty filter flags", func() {

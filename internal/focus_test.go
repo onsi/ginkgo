@@ -235,6 +235,161 @@ var _ = Describe("Focus", func() {
 			})
 		})
 
+		Context("when configured with a single-line file filter", func() {
+			BeforeEach(func() {
+				// file_a                         file_b
+				//  5 Describe("outer")            8 It("other")
+				//  6   BeforeEach (to line 8)
+				// 11   It("first") (to line 13)
+				// 16   Context("inner")
+				// 17     BeforeEach (to line 19)
+				// 21     It("second") (to line 23)
+				// 26   It("third") (to line 28)
+				outer := func() []Node {
+					return []Node{N(ntCon, "outer", CL("file_a", 5)), N(ntBef, CL("file_a", 6))}
+				}
+				inner := func() []Node {
+					return []Node{N(ntCon, "inner", CL("file_a", 16)), N(ntBef, CL("file_a", 17))}
+				}
+				specs = Specs{
+					S(append(outer(), N(ntIt, "first", CL("file_a", 11)))...),
+					S(append(append(outer(), inner()...), N(ntIt, "second", CL("file_a", 21)))...),
+					S(append(outer(), N(ntIt, "third", CL("file_a", 26)))...),
+					S(N(ntIt, "other", CL("file_b", 8))),
+				}
+			})
+
+			DescribeTable("--focus-file",
+				func(filter string, expectedSkips ...bool) {
+					conf.FocusFiles = []string{filter}
+					specs, _ := internal.ApplyFocusToSpecs(specs, description, suiteLabels, suiteSemVerConstraints, suiteComponentSemVerConstraints, conf)
+					Ω(harvestSkips(specs)).Should(Equal(expectedSkips))
+				},
+				func(filter string, expectedSkips ...bool) string { return filter },
+				Entry("a line in an It's body selects that It", "file_a:12", false, true, true, true),
+				Entry("the last line of an It's body selects that It", "file_a:13", false, true, true, true),
+				Entry("a line in a nested It's body selects that It", "file_a:22", true, false, true, true),
+				Entry("an It's own line selects that It", "file_a:11", false, true, true, true),
+				Entry("a container's own line selects all of its specs", "file_a:5", false, false, false, true),
+				Entry("a line in a container's setup area selects the container's specs", "file_a:10", false, false, false, true),
+				Entry("a line in a nested container's setup area selects the nested container's specs", "file_a:20", true, false, true, true),
+				Entry("a line inside a BeforeEach body selects the specs the BeforeEach applies to", "file_a:7", false, false, false, true),
+				Entry("a line inside a nested BeforeEach body selects the specs the nested BeforeEach applies to", "file_a:18", true, false, true, true),
+				Entry("a line after the last It selects that It", "file_a:99", true, true, false, true),
+				Entry("a line above every node selects nothing", "file_a:3", true, true, true, true),
+				Entry("a line in a file with no matching nodes selects nothing", "file_c:12", true, true, true, true),
+				Entry("a range is matched against declaration lines only", "file_a:12-14", true, true, true, true),
+				Entry("a range matches a declaration line within it", "file_a:11-12", false, true, true, true),
+				Entry("a comma list resolves each single line and keeps each range", "file_a:12,16-17", false, false, true, true),
+				Entry("a comma list of single lines resolves each of them", "file_a:12,27", false, true, false, true),
+				Entry("a comma list of single lines and ranges resolves each on its own", "file_a:22,26-27", true, false, false, true),
+			)
+
+			Context("with a BeforeEach declared below an It", func() {
+				BeforeEach(func() {
+					// file_c
+					//  3 Describe("A")
+					//  8   It("a1")
+					// 12   BeforeEach (to line 14)
+					// 16   It("a2")
+					specs = Specs{
+						S(N(ntCon, "A", CL("file_c", 3)), N(ntBef, CL("file_c", 12)), N(ntIt, "a1", CL("file_c", 8))),
+						S(N(ntCon, "A", CL("file_c", 3)), N(ntBef, CL("file_c", 12)), N(ntIt, "a2", CL("file_c", 16))),
+						S(N(ntIt, "other", CL("file_d", 8))),
+					}
+				})
+
+				DescribeTable("--focus-file",
+					func(filter string, expectedSkips ...bool) {
+						conf.FocusFiles = []string{filter}
+						specs, _ := internal.ApplyFocusToSpecs(specs, description, suiteLabels, suiteSemVerConstraints, suiteComponentSemVerConstraints, conf)
+						Ω(harvestSkips(specs)).Should(Equal(expectedSkips))
+					},
+					func(filter string, expectedSkips ...bool) string { return filter },
+					Entry("the BeforeEach's own line selects all of the container's specs", "file_c:12", false, false, true),
+					Entry("a line in the BeforeEach's body selects all of the container's specs", "file_c:13", false, false, true),
+					Entry("a line in an It above the BeforeEach selects that It", "file_c:9", false, true, true),
+				)
+
+				It("resolves --skip-file the same way", func() {
+					conf.SkipFiles = []string{"file_c:13"}
+					specs, _ := internal.ApplyFocusToSpecs(specs, description, suiteLabels, suiteSemVerConstraints, suiteComponentSemVerConstraints, conf)
+					Ω(harvestSkips(specs)).Should(Equal([]bool{true, true, false}))
+				})
+			})
+
+			Context("with a top-level setup node in a file with no containers", func() {
+				BeforeEach(func() {
+					// file_t
+					//  4 var _ = BeforeEach (to line 6)
+					specs = Specs{
+						S(N(ntBef, CL("file_t", 4)), N(ntCon, "A", CL("file_a", 5)), N(ntIt, "first", CL("file_a", 11))),
+						S(N(ntBef, CL("file_t", 4)), N(ntIt, "other", CL("file_b", 8))),
+					}
+				})
+
+				DescribeTable("--focus-file",
+					func(filter string, expectedSkips ...bool) {
+						conf.FocusFiles = []string{filter}
+						specs, _ := internal.ApplyFocusToSpecs(specs, description, suiteLabels, suiteSemVerConstraints, suiteComponentSemVerConstraints, conf)
+						Ω(harvestSkips(specs)).Should(Equal(expectedSkips))
+					},
+					func(filter string, expectedSkips ...bool) string { return filter },
+					Entry("the setup node's own line selects every spec it applies to", "file_t:4", false, false),
+					Entry("a line in the setup node's body selects every spec it applies to", "file_t:5", false, false),
+					Entry("a line above the setup node selects nothing", "file_t:2", true, true),
+				)
+
+				It("resolves --skip-file the same way", func() {
+					conf.SkipFiles = []string{"file_t:5"}
+					specs, _ := internal.ApplyFocusToSpecs(specs, description, suiteLabels, suiteSemVerConstraints, suiteComponentSemVerConstraints, conf)
+					Ω(harvestSkips(specs)).Should(Equal([]bool{true, true}))
+				})
+			})
+
+			It("resolves the line separately in each file the filename matches", func() {
+				specs = Specs{
+					S(N(ntCon, "one", CL("pkg/one_test.go", 3)), N(ntIt, "A", CL("pkg/one_test.go", 10))),
+					S(N(ntCon, "one", CL("pkg/one_test.go", 3)), N(ntIt, "B", CL("pkg/one_test.go", 20))),
+					S(N(ntCon, "two", CL("pkg/two_test.go", 3)), N(ntIt, "C", CL("pkg/two_test.go", 5))),
+					S(N(ntCon, "two", CL("pkg/two_test.go", 3)), N(ntIt, "D", CL("pkg/two_test.go", 20))),
+					S(N(ntCon, "three", CL("other/three_test.go", 3)), N(ntIt, "E", CL("other/three_test.go", 6))),
+				}
+				conf.FocusFiles = []string{"pkg/.*_test.go:12"}
+				specs, _ := internal.ApplyFocusToSpecs(specs, description, suiteLabels, suiteSemVerConstraints, suiteComponentSemVerConstraints, conf)
+				Ω(harvestSkips(specs)).Should(Equal([]bool{false, true, false, true, true}))
+			})
+
+			It("does not select other files whose names the resolved filename would match as a pattern", func() {
+				specs = Specs{
+					S(N(ntIt, "A", CL("pkg/a.test.go", 4))),
+					S(N(ntIt, "B", CL("pkg/axtest.go", 4))),
+				}
+				conf.FocusFiles = []string{`a\.test\.go:5`}
+				specs, _ := internal.ApplyFocusToSpecs(specs, description, suiteLabels, suiteSemVerConstraints, suiteComponentSemVerConstraints, conf)
+				Ω(harvestSkips(specs)).Should(Equal([]bool{false, true}))
+			})
+
+			It("resolves --skip-file the same way", func() {
+				conf.SkipFiles = []string{"file_a:12"}
+				specs, _ := internal.ApplyFocusToSpecs(specs, description, suiteLabels, suiteSemVerConstraints, suiteComponentSemVerConstraints, conf)
+				Ω(harvestSkips(specs)).Should(Equal([]bool{true, false, false, false}))
+			})
+
+			It("resolves --skip-file for a line in a container's setup area", func() {
+				conf.SkipFiles = []string{"file_a:10"}
+				specs, _ := internal.ApplyFocusToSpecs(specs, description, suiteLabels, suiteSemVerConstraints, suiteComponentSemVerConstraints, conf)
+				Ω(harvestSkips(specs)).Should(Equal([]bool{true, true, true, false}))
+			})
+
+			It("applies --skip-file to what --focus-file selects", func() {
+				conf.FocusFiles = []string{"file_a:7"}
+				conf.SkipFiles = []string{"file_a:22"}
+				specs, _ := internal.ApplyFocusToSpecs(specs, description, suiteLabels, suiteSemVerConstraints, suiteComponentSemVerConstraints, conf)
+				Ω(harvestSkips(specs)).Should(Equal([]bool{false, true, false, true}))
+			})
+		})
+
 		Context("when configured with a label filter", func() {
 			BeforeEach(func() {
 				conf.LabelFilter = "(cat || cow) && !fish"

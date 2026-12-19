@@ -3240,12 +3240,14 @@ Ginkgo allows you to filter specs based on their source code location from the c
 The argument passed to `--focus-file`/`--skip-file` is a file filter and takes one of the following forms:
 
 - `FILE_REGEX` - will match specs in files whose absolute path matches the FILE_REGEX.  So `ginkgo --focus-file=foo` will match specs in files like `foo_test.go` or `/foo/bar_test.go`.
-- `FILE_REGEX:LINE` - will match specs in files that match FILE_REGEX where at least one node in the spec is constructed at line number `LINE`.
+- `FILE_REGEX:LINE` - will match the specs that contain the nearest node declared at or above `LINE`, in each file matching FILE_REGEX.
 - `FILE_REGEX:LINE1-LINE2` - will match specs in files that match FILE_REGEX where at least one node in the spec is constructed at a line within the range of `[LINE1:LINE2)`.
 
 You can specify multiple comma-separated `LINE` and `LINE1-LINE2` arguments in a single `--focus-file/--skip-file` (e.g. `--focus-file=foo:1,2,10-12` will apply filters for line 1, line 2, and the range [10-12)).  To specify multiple files, pass in multiple `--focus-file` or `--skip-file` flags.
 
-To filter a spec based on its line number you must use the exact line number where one of the spec's nodes (e.g. `It()`) is called.  You can't use a line number that is "close" to the node, or within the node's closure.
+A `LINE` selects the nearest node declared at or above that line in the file - any node: a container (`Describe`, `Context`, ...), a subject (`It`, ...) or a setup node (`BeforeEach`, `AfterEach`, ...) - and runs every spec that contains that node.  An `It` selects its spec, a container selects the specs inside it, and a setup node selects the specs it applies to.  This means you can hand Ginkgo the line that a failure reports - which is inside the `It`'s body - and it will run that spec.  A line above every node in a file selects nothing.  If `FILE_REGEX` matches several files, the nearest node is found separately in each.  `LINE1-LINE2` ranges are not resolved this way: they only match nodes constructed at a line within the range.
+
+Ginkgo doesn't know where a node's body ends, so a line in blank space after a node, or in a helper function or other code outside any node, selects the nearest node above it.
 
 #### Description-Based Filtering
 

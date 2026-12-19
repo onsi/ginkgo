@@ -1,6 +1,7 @@
 ## Unreleased
 
 ### Features
+- `--focus-file` and `--skip-file` now accept any line inside a spec, such as the line a failure reports, not just the line of its `It`.  A single line selects the nearest node declared at or above it - a container, an `It` or a setup node like `BeforeEach` - and runs the specs that contain that node: `--focus-file=foo_test.go:13` runs the spec whose body holds line 13, where it used to run no specs.  `file:LINE1-LINE2` ranges work as before. Thanks @grosser for the report! (#1413)
 - `ginkgo`, `ginkgo build` and `ginkgo watch` now warn when a suite's test files import Ginkgo V1 (`github.com/onsi/ginkgo`) instead of Ginkgo V2, name the packages that do, and point to the V2 import and the migration guide.  An IDE that auto-imports V1 used to leave you with errors like `flag provided but not defined: -ginkgo.timeout` and no hint at the cause, or with a version mismatch warning about the V2 version your dependencies pull in.  Those packages are now left out of the version mismatch warning. (#1346)
 
 ### Fixes
