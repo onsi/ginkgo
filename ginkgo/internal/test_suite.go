@@ -3,6 +3,7 @@ package internal
 import (
 	"errors"
 	"fmt"
+	"go/build"
 	"math/rand"
 	"os"
 	"path"
@@ -170,7 +171,8 @@ func (ts TestSuites) ShuffledCopy(seed int64) TestSuites {
 	return out
 }
 
-func FindSuites(args []string, cliConfig types.CLIConfig, allowPrecompiled bool) TestSuites {
+// FindSuites locates the suites in args.  A recursive walk drops the directories that excluded reports true for; nil keeps them all.
+func FindSuites(args []string, cliConfig types.CLIConfig, excluded BuildConstraintFilter, allowPrecompiled bool) TestSuites {
 	suites := TestSuites{}
 
 	if len(args) > 0 {
@@ -187,10 +189,10 @@ func FindSuites(args []string, cliConfig types.CLIConfig, allowPrecompiled bool)
 				arg = arg[:len(arg)-4]
 				recurseForSuite = true
 			}
-			suites = append(suites, suitesInDir(arg, recurseForSuite)...)
+			suites = append(suites, suitesInDir(arg, recurseForSuite, excluded)...)
 		}
 	} else {
-		suites = suitesInDir(".", cliConfig.Recurse)
+		suites = suitesInDir(".", cliConfig.Recurse, excluded)
 	}
 
 	if skipFilters := SplitSkipPackage(cliConfig.SkipPackage); len(skipFilters) > 0 {
@@ -272,7 +274,25 @@ func precompiledTestSuite(path string) (TestSuite, error) {
 	}, nil
 }
 
-func suitesInDir(dir string, recurse bool) TestSuites {
+// BuildConstraintFilter reports whether build constraints exclude every Go file in a directory.
+type BuildConstraintFilter func(dir string) bool
+
+// NewBuildConstraintFilter returns a filter for the CLI's --tags, which override any tags in GOFLAGS.
+// It resolves the build context on first use, once: that can cost a `go env`.
+func NewBuildConstraintFilter(tags string) BuildConstraintFilter {
+	var buildContext *build.Context
+	return func(dir string) bool {
+		if buildContext == nil {
+			ctx := BuildContextForTags(tags)
+			buildContext = &ctx
+		}
+		pkg, err := buildContext.ImportDir(dir, 0)
+		var noGoError *build.NoGoError
+		return errors.As(err, &noGoError) && len(pkg.IgnoredGoFiles) > 0
+	}
+}
+
+func suitesInDir(dir string, recurse bool, excluded BuildConstraintFilter) TestSuites {
 	suites := TestSuites{}
 
 	if path.Base(dir) == "vendor" {
@@ -283,6 +303,10 @@ func suitesInDir(dir string, recurse bool) TestSuites {
 	re := regexp.MustCompile(`^[^._].*_test\.go$`)
 	for _, file := range files {
 		if !file.IsDir() && re.MatchString(file.Name()) {
+			// Only recursive discovery drops tag-excluded packages, matching `go test ./...`; a named package still fails to compile.
+			if recurse && excluded != nil && excluded(dir) {
+				break
+			}
 			suite := TestSuite{
 				Path:        relPath(dir),
 				PackageName: packageNameForSuite(dir),
@@ -298,7 +322,7 @@ func suitesInDir(dir string, recurse bool) TestSuites {
 		re = regexp.MustCompile(`^[._]`)
 		for _, file := range files {
 			if file.IsDir() && !re.MatchString(file.Name()) {
-				suites = append(suites, suitesInDir(dir+"/"+file.Name(), recurse)...)
+				suites = append(suites, suitesInDir(dir+"/"+file.Name(), recurse, excluded)...)
 			}
 		}
 	}

@@ -3996,6 +3996,8 @@ ginkgo <flags> ./...
 
 Now Ginkgo will walk the file tree and search for spec suites.  It will compile any it finds and run them.
 
+As with `go test ./...`, a recursive walk skips a package whose files are all excluded by build constraints, such as a package guarded by `//go:build e2e` when you don't pass `--tags=e2e`.  Ginkgo takes the tags from `--tags`, or from `-tags` in `GOFLAGS` when you omit it.  A package you name explicitly is not skipped, so `ginkgo ./e2e` fails to compile without the tag, as `go test ./e2e` does.
+
 When there are multiple suites to run, Ginkgo attempts to compile the suites in parallel but **always** runs them sequentially.  You can control the number of parallel compilation workers using the `ginkgo --compilers=N` flag, by default Ginkgo runs as many compilers as you have cores.
 
 Ginkgo provides a few additional configuration flags when running multiple suites.

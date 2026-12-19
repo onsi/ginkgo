@@ -121,7 +121,7 @@ var _ = Describe("TestSuite", func() {
 				})
 
 				It("recurses through the current directory, returning all identified tests and skipping vendored, ignored, and precompiled tests", func() {
-					suites := FindSuites([]string{}, cliConf, false)
+					suites := FindSuites([]string{}, cliConf, nil, false)
 					Ω(suites).Should(ConsistOf(
 						TS("./professorplum", "professorplum", false, TestSuiteStateUncompiled),
 						TS("./colonelmustard", "colonelmustard", true, TestSuiteStateUncompiled),
@@ -138,7 +138,7 @@ var _ = Describe("TestSuite", func() {
 				})
 
 				It("recurses through the current directory, returning all identified tests and skipping vendored, ignored, and precompiled tests", func() {
-					suites := FindSuites([]string{}, cliConf, false)
+					suites := FindSuites([]string{}, cliConf, nil, false)
 					Ω(suites).Should(ConsistOf(
 						TS("./professorplum", "professorplum", false, TestSuiteStateSkippedByFilter),
 						TS("./colonelmustard", "colonelmustard", true, TestSuiteStateUncompiled),
@@ -149,7 +149,7 @@ var _ = Describe("TestSuite", func() {
 
 				It("ignores empty entries in the comma-separated skip-package list", func() {
 					cliConf.SkipPackage = ",professorplum,,library, ,"
-					suites := FindSuites([]string{}, cliConf, false)
+					suites := FindSuites([]string{}, cliConf, nil, false)
 					Ω(suites).Should(ConsistOf(
 						TS("./professorplum", "professorplum", false, TestSuiteStateSkippedByFilter),
 						TS("./colonelmustard", "colonelmustard", true, TestSuiteStateUncompiled),
@@ -165,7 +165,7 @@ var _ = Describe("TestSuite", func() {
 				})
 
 				It("returns empty", func() {
-					suites := FindSuites([]string{}, cliConf, false)
+					suites := FindSuites([]string{}, cliConf, nil, false)
 					Ω(suites).Should(BeEmpty())
 				})
 			})
@@ -176,7 +176,7 @@ var _ = Describe("TestSuite", func() {
 				})
 
 				It("returns tests in the current directory if present", func() {
-					suites := FindSuites([]string{}, cliConf, false)
+					suites := FindSuites([]string{}, cliConf, nil, false)
 					Ω(suites).Should(ConsistOf(
 						TS(".", "colonelmustard", true, TestSuiteStateUncompiled),
 					))
@@ -191,7 +191,7 @@ var _ = Describe("TestSuite", func() {
 				})
 
 				It("recurses through the passed-in directories, returning all identified tests and skipping vendored, ignored, and precompiled tests", func() {
-					suites := FindSuites([]string{"precompiled-dir", "colonelmustard"}, cliConf, false)
+					suites := FindSuites([]string{"precompiled-dir", "colonelmustard"}, cliConf, nil, false)
 					Ω(suites).Should(ConsistOf(
 						TS("./colonelmustard", "colonelmustard", true, TestSuiteStateUncompiled),
 						TS("./colonelmustard/library", "library", true, TestSuiteStateUncompiled),
@@ -207,7 +207,7 @@ var _ = Describe("TestSuite", func() {
 				})
 
 				It("recurses through the passed-in directories, returning all identified tests and skipping vendored, ignored, and precompiled tests", func() {
-					suites := FindSuites([]string{"precompiled-dir", "professorplum", "colonelmustard"}, cliConf, false)
+					suites := FindSuites([]string{"precompiled-dir", "professorplum", "colonelmustard"}, cliConf, nil, false)
 					Ω(suites).Should(ConsistOf(
 						TS("./professorplum", "professorplum", false, TestSuiteStateUncompiled),
 						TS("./colonelmustard", "colonelmustard", true, TestSuiteStateUncompiled),
@@ -223,7 +223,7 @@ var _ = Describe("TestSuite", func() {
 				})
 
 				It("returns test packages at the passed in arguments", func() {
-					suites := FindSuites([]string{"precompiled-dir", "colonelmustard", "professorplum", "ignored"}, cliConf, false)
+					suites := FindSuites([]string{"precompiled-dir", "colonelmustard", "professorplum", "ignored"}, cliConf, nil, false)
 					Ω(suites).Should(ConsistOf(
 						TS("./professorplum", "professorplum", false, TestSuiteStateUncompiled),
 						TS("./colonelmustard", "colonelmustard", true, TestSuiteStateUncompiled),
@@ -237,7 +237,7 @@ var _ = Describe("TestSuite", func() {
 				})
 
 				It("recurses through the directories it is told to recurse through, returning all identified tests and skipping vendored, ignored, and precompiled tests", func() {
-					suites := FindSuites([]string{"precompiled-dir", "colonelmustard/...", "professorplum/...", "ignored/..."}, cliConf, false)
+					suites := FindSuites([]string{"precompiled-dir", "colonelmustard/...", "professorplum/...", "ignored/..."}, cliConf, nil, false)
 					Ω(suites).Should(ConsistOf(
 						TS("./professorplum", "professorplum", false, TestSuiteStateUncompiled),
 						TS("./colonelmustard", "colonelmustard", true, TestSuiteStateUncompiled),
@@ -254,7 +254,7 @@ var _ = Describe("TestSuite", func() {
 				})
 
 				It("returns skips packages that match", func() {
-					suites := FindSuites([]string{"colonelmustard", "professorplum", "colonelmustard/library"}, cliConf, false)
+					suites := FindSuites([]string{"colonelmustard", "professorplum", "colonelmustard/library"}, cliConf, nil, false)
 					Ω(suites).Should(ConsistOf(
 						TS("./professorplum", "professorplum", false, TestSuiteStateSkippedByFilter),
 						TS("./colonelmustard", "colonelmustard", true, TestSuiteStateUncompiled),
@@ -265,7 +265,7 @@ var _ = Describe("TestSuite", func() {
 
 			Context("when pointed at a directory containing a precompiled test suite", func() {
 				It("returns nothing", func() {
-					suites := FindSuites([]string{"precompiled-dir"}, cliConf, false)
+					suites := FindSuites([]string{"precompiled-dir"}, cliConf, nil, false)
 					Ω(suites).Should(BeEmpty())
 				})
 			})
@@ -274,7 +274,7 @@ var _ = Describe("TestSuite", func() {
 				It("returns the precompiled suite", func() {
 					path, err := filepath.Abs("./precompiled-dir/precompiled.test")
 					Ω(err).ShouldNot(HaveOccurred())
-					suites := FindSuites([]string{"precompiled-dir/precompiled.test"}, cliConf, true)
+					suites := FindSuites([]string{"precompiled-dir/precompiled.test"}, cliConf, nil, true)
 					Ω(suites).Should(ConsistOf(
 						PTS("./precompiled-dir", "precompiled", true, path, TestSuiteStateCompiled),
 					))
@@ -285,14 +285,14 @@ var _ = Describe("TestSuite", func() {
 				It("returns the precompiled suite", func() {
 					path, err := filepath.Abs("./precompiled-dir/windows.exe")
 					Ω(err).ShouldNot(HaveOccurred())
-					suites := FindSuites([]string{"precompiled-dir/windows.exe"}, cliConf, true)
+					suites := FindSuites([]string{"precompiled-dir/windows.exe"}, cliConf, nil, true)
 					Ω(suites).Should(ConsistOf(
 						PTS("./precompiled-dir", "windows", true, path, TestSuiteStateCompiled),
 					))
 
 					path, err = filepath.Abs("./precompiled-dir/windows.test.exe")
 					Ω(err).ShouldNot(HaveOccurred())
-					suites = FindSuites([]string{"precompiled-dir/windows.test.exe"}, cliConf, true)
+					suites = FindSuites([]string{"precompiled-dir/windows.test.exe"}, cliConf, nil, true)
 					Ω(suites).Should(ConsistOf(
 						PTS("./precompiled-dir", "windows", true, path, TestSuiteStateCompiled),
 					))
@@ -301,19 +301,86 @@ var _ = Describe("TestSuite", func() {
 
 			Context("when pointed at a fake precompiled test", func() {
 				It("returns nothing", func() {
-					suites := FindSuites([]string{"precompiled-dir/some-other-binary"}, cliConf, true)
+					suites := FindSuites([]string{"precompiled-dir/some-other-binary"}, cliConf, nil, true)
 					Ω(suites).Should(BeEmpty())
 
-					suites = FindSuites([]string{"precompiled-dir/nonexecutable.test"}, cliConf, true)
+					suites = FindSuites([]string{"precompiled-dir/nonexecutable.test"}, cliConf, nil, true)
 					Ω(suites).Should(BeEmpty())
 				})
 			})
 
 			Context("when pointed at a precompiled test suite specifically but allowPrecompiled is false", func() {
 				It("returns nothing", func() {
-					suites := FindSuites([]string{"precompiled-dir/some-other-binary"}, cliConf, false)
+					suites := FindSuites([]string{"precompiled-dir/some-other-binary"}, cliConf, nil, false)
 					Ω(suites).Should(BeEmpty())
 				})
+			})
+		})
+
+		Context("when build constraints exclude every Go file of a package", func() {
+			BeforeEach(func() {
+				writeFile("/tagged", "tagged_test.go", "//go:build my_tag\n\npackage tagged_test\n\nimport \"github.com/onsi/ginkgo/v2\"\n", 0666)
+				writeFile("/other", "other_test.go", "//go:build other_tag\n\npackage other_test\n\nimport \"github.com/onsi/ginkgo/v2\"\n", 0666)
+				writeFile("/other/nested", "nested_test.go", "package nested_test\n\nimport \"github.com/onsi/ginkgo/v2\"\n", 0666)
+				writeFile("/plain", "plain_test.go", "package plain_test\n\nimport \"github.com/onsi/ginkgo/v2\"\n", 0666)
+				cliConf.Recurse = true
+				cliConf.SkipPackage = "colonelmustard,professorplum"
+				GinkgoT().Setenv("GOENV", "off")
+				GinkgoT().Setenv("GOFLAGS", "")
+			})
+
+			recursedSuites := func(tags string, args ...string) TestSuites {
+				return FindSuites(args, cliConf, NewBuildConstraintFilter(tags), false).WithoutState(TestSuiteStateSkippedByFilter)
+			}
+
+			It("drops the package when recursing, and still finds the packages below it", func() {
+				Ω(recursedSuites("")).Should(ConsistOf(
+					TS("./other/nested", "nested", true, TestSuiteStateUncompiled),
+					TS("./plain", "plain", true, TestSuiteStateUncompiled),
+				))
+			})
+
+			It("keeps the packages that the tags admit", func() {
+				Ω(recursedSuites("my_tag")).Should(ConsistOf(
+					TS("./other/nested", "nested", true, TestSuiteStateUncompiled),
+					TS("./plain", "plain", true, TestSuiteStateUncompiled),
+					TS("./tagged", "tagged", true, TestSuiteStateUncompiled),
+				))
+				Ω(recursedSuites("my_tag,other_tag")).Should(HaveLen(4))
+			})
+
+			It("drops the package when an argument ends in /...", func() {
+				cliConf.Recurse = false
+				Ω(recursedSuites("my_tag", "tagged/...", "other/...", "plain")).Should(ConsistOf(
+					TS("./tagged", "tagged", true, TestSuiteStateUncompiled),
+					TS("./other/nested", "nested", true, TestSuiteStateUncompiled),
+					TS("./plain", "plain", true, TestSuiteStateUncompiled),
+				))
+			})
+
+			It("takes the tags from GOFLAGS unless tags are given", func() {
+				GinkgoT().Setenv("GOFLAGS", "-tags=my_tag")
+				Ω(recursedSuites("")).Should(ContainElement(TS("./tagged", "tagged", true, TestSuiteStateUncompiled)))
+				Ω(recursedSuites("")).ShouldNot(ContainElement(HaveField("PackageName", "other")))
+				Ω(recursedSuites("other_tag")).Should(ContainElement(TS("./other", "other", true, TestSuiteStateUncompiled)))
+				Ω(recursedSuites("other_tag")).ShouldNot(ContainElement(HaveField("PackageName", "tagged")))
+			})
+
+			It("keeps every package when there is no filter", func() {
+				Ω(FindSuites([]string{}, cliConf, nil, false).WithoutState(TestSuiteStateSkippedByFilter)).Should(ConsistOf(
+					TS("./tagged", "tagged", true, TestSuiteStateUncompiled),
+					TS("./other", "other", true, TestSuiteStateUncompiled),
+					TS("./other/nested", "nested", true, TestSuiteStateUncompiled),
+					TS("./plain", "plain", true, TestSuiteStateUncompiled),
+				))
+			})
+
+			It("returns a package named explicitly, so that compiling it fails", func() {
+				cliConf.Recurse = false
+				Ω(recursedSuites("", "other", "tagged")).Should(ConsistOf(
+					TS("./other", "other", true, TestSuiteStateUncompiled),
+					TS("./tagged", "tagged", true, TestSuiteStateUncompiled),
+				))
 			})
 		})
 

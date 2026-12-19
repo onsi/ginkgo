@@ -74,7 +74,8 @@ type SpecWatcher struct {
 func (w *SpecWatcher) WatchSpecs(args []string, additionalArgs []string) {
 	defer internal.CleanupReportScratchDir()
 	internal.VerifyPackagePathsExist(args)
-	suites := internal.FindSuites(args, w.cliConfig, false).WithoutState(internal.TestSuiteStateSkippedByFilter)
+	excluded := internal.NewBuildConstraintFilter(w.goFlagsConfig.Tags)
+	suites := internal.FindSuites(args, w.cliConfig, excluded, false).WithoutState(internal.TestSuiteStateSkippedByFilter)
 	internal.AssignReportPrefixes(suites)
 
 	internal.VerifyCLIAndFrameworkVersion(suites)
@@ -110,7 +111,7 @@ func (w *SpecWatcher) WatchSpecs(args []string, additionalArgs []string) {
 	for {
 		select {
 		case <-ticker.C:
-			suites := internal.FindSuites(args, w.cliConfig, false).WithoutState(internal.TestSuiteStateSkippedByFilter)
+			suites := internal.FindSuites(args, w.cliConfig, excluded, false).WithoutState(internal.TestSuiteStateSkippedByFilter)
 			internal.AssignReportPrefixes(suites)
 			delta, _ := deltaTracker.Delta(suites)
 			coloredStream := formatter.ColorableStdOut

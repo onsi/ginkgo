@@ -289,7 +289,7 @@ func RunScenarioWithGinkgoInternals(stopwatch *gmeasure.Stopwatch, settings Scen
 	reporterConfig.Succinct = true
 	goFlagsConfig := types.NewDefaultGoFlagsConfig()
 
-	suites := internal.FindSuites([]string{pfm.PathTo(settings.Fixture)}, cliConfig, true)
+	suites := internal.FindSuites([]string{pfm.PathTo(settings.Fixture)}, cliConfig, nil, true)
 	Ω(suites).Should(HaveLen(settings.NumSuites))
 
 	compile := make(chan internal.TestSuite, len(suites))
@@ -367,7 +367,7 @@ func RunScenarioWithGoTest(stopwatch *gmeasure.Stopwatch, settings ScenarioSetti
 
 	cliConfig := types.NewDefaultCLIConfig()
 	cliConfig.Recurse = settings.Recurse
-	suites := internal.FindSuites([]string{pfm.PathTo(settings.Fixture)}, cliConfig, true)
+	suites := internal.FindSuites([]string{pfm.PathTo(settings.Fixture)}, cliConfig, nil, true)
 	Ω(suites).Should(HaveLen(settings.NumSuites))
 	firstOutputOnce := sync.Once{}
 
