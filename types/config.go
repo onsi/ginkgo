@@ -196,6 +196,7 @@ type GoFlagsConfig struct {
 	BlockProfile         string
 	BlockProfileRate     int
 	CoverProfile         string
+	GoCoverDir           string
 	CPUProfile           string
 	MemProfile           string
 	MemProfileRate       int
@@ -656,6 +657,8 @@ var GoBuildOFlags = GinkgoFlags{
 var GoRunFlags = GinkgoFlags{
 	{KeyPath: "Go.CoverProfile", Name: "coverprofile", UsageArgument: "file", SectionKey: "code-and-coverage-analysis",
 		Usage: `Write a coverage profile to the file after all tests have passed. Sets -cover.  Must be passed a filename, not a path.  Use output-dir to control the location of the output.`},
+	{KeyPath: "Go.GoCoverDir", Name: "gocoverdir", UsageArgument: "dir", SectionKey: "code-and-coverage-analysis",
+		Usage: `If set, Ginkgo passes -test.gocoverdir to every suite's processes, so the test binaries write Go binary coverage data (for go tool covdata) to this directory. Relative paths are relative to the directory ginkgo is run in. Implies --cover.`},
 	{KeyPath: "Go.BlockProfile", Name: "blockprofile", UsageArgument: "file", SectionKey: "performance-analysis",
 		Usage: `Write a goroutine blocking profile to the specified file when all tests are complete. Preserves test binary.`},
 	{KeyPath: "Go.BlockProfileRate", Name: "blockprofilerate", UsageArgument: "rate", SectionKey: "performance-analysis",
@@ -707,8 +710,21 @@ func VetAndInitializeCLIAndGoConfig(cliConfig CLIConfig, goFlagsConfig GoFlagsCo
 		}
 	}
 
+	if goFlagsConfig.GoCoverDir != "" {
+		// each suite runs in its own directory, so a relative path must be resolved here
+		absGoCoverDir, err := filepath.Abs(goFlagsConfig.GoCoverDir)
+		if err == nil {
+			err = os.MkdirAll(absGoCoverDir, 0777)
+		}
+		if err != nil {
+			errors = append(errors, err)
+		} else {
+			goFlagsConfig.GoCoverDir = absGoCoverDir
+		}
+	}
+
 	//ensure cover mode is configured appropriately
-	if goFlagsConfig.CoverMode != "" || goFlagsConfig.CoverPkg != "" || goFlagsConfig.CoverProfile != "" {
+	if goFlagsConfig.CoverMode != "" || goFlagsConfig.CoverPkg != "" || goFlagsConfig.CoverProfile != "" || goFlagsConfig.GoCoverDir != "" {
 		goFlagsConfig.Cover = true
 	}
 	if goFlagsConfig.Cover && goFlagsConfig.CoverProfile == "" {

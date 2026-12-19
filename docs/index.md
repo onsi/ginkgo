@@ -4354,6 +4354,15 @@ If `go tool cover -func` fails, Ginkgo computes the composite coverage from the 
 
 Note that `-coverprofile` only takes a filename, not a path.  To place the coverprofile in a particular path you should specify `--output-dir` the generated coverprofile will be placed in the requested directory.  If you also specify `--keep-separate-coverprofiles` individual package coverprofiles will be placed in the requested directory and namespaced with a prefix that contains the name of the package in question.
 
+Go also supports binary coverage data that you can inspect and merge with `go tool covdata`.  `--gocoverdir=<dir>` tells Ginkgo to have every process of every suite write this data to `<dir>`, and implies `--cover`.  A relative `<dir>` is relative to the directory you ran `ginkgo` in, and Ginkgo creates it if needed.  Unlike the coverprofile, `<dir>` is not placed under `--output-dir`:
+
+```bash
+ginkgo -r -p --gocoverdir=./covdata
+go tool covdata percent -i=./covdata
+```
+
+Note that the `GOCOVERDIR` environment variable has no effect on test binaries - `--gocoverdir` is how you point them at a directory.  On older versions of Ginkgo you can pass the flag through to the test binary instead, with an absolute path: `ginkgo -cover -- -test.gocoverdir=<absolute path>`.
+
 Finally, when running a suite that has [programmatically focused specs](#focused-specs) (i.e. specs with the `Focus` decorator or with nodes prefixed with an `F`) Ginkgo exits the suite early with a non-zero exit code.  This interferes with `go test`'s profiling code and prevents profiles from being generated.  Ginkgo will tell you this has happened.  If you want to profile just a subset of your suite you'll need to use a different [mechanism](#filtering-specs) to filter your specs.
 
 #### Other Profiles

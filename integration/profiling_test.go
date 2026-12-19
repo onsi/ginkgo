@@ -3,6 +3,7 @@ package integration_test
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -146,6 +147,119 @@ var _ = Describe("Profiling Specs", MarkSlow, func() {
 				session := startGinkgo(fm.PathTo("coverage"), "--no-color", "-coverprofile=/path/to/profile.out")
 				Eventually(session).Should(gexec.Exit(1))
 				Ω(session.Err).Should(gbytes.Say(`--coverprofile expects a filename but was given a path: /path/to/profile.out`))
+			})
+		})
+
+		Context("with --gocoverdir", func() {
+			covdataFiles := func(dir string, prefix string) []string {
+				GinkgoHelper()
+				files, err := filepath.Glob(filepath.Join(dir, prefix+".*"))
+				Ω(err).ShouldNot(HaveOccurred())
+				return files
+			}
+			privateDirs := func(dir string) []string {
+				GinkgoHelper()
+				dirs, err := filepath.Glob(filepath.Join(dir, ".ginkgo-*"))
+				Ω(err).ShouldNot(HaveOccurred())
+				return dirs
+			}
+
+			DescribeTable("writes Go binary coverage data to the directory",
+				func(procs int) {
+					args := []string{"--no-color", "--gocoverdir=covdata"}
+					if procs > 1 {
+						args = append(args, fmt.Sprintf("--procs=%d", procs))
+					}
+					args = append(args, "./coverage")
+					session := startGinkgo(fm.TmpDir, args...)
+					Eventually(session).Should(gexec.Exit(0))
+					Ω(session.Out).Should(gbytes.Say(`coverage: 80\.0% of statements`))
+
+					By("resolving the directory against where ginkgo was run, not the suite's directory")
+					Ω(fm.PathTo("coverage", "covdata")).ShouldNot(BeADirectory())
+					covdata := fm.PathTo("covdata")
+					Ω(covdata).Should(BeADirectory())
+
+					By("writing the metadata once and the counters once per process")
+					Ω(covdataFiles(covdata, "covmeta")).Should(HaveLen(1))
+					Ω(covdataFiles(covdata, "covcounters")).Should(HaveLen(procs))
+
+					By("producing data that go tool covdata can read")
+					output, err := exec.Command("go", "tool", "covdata", "percent", "-i="+covdata).CombinedOutput()
+					Ω(err).ShouldNot(HaveOccurred(), string(output))
+					Ω(string(output)).Should(ContainSubstring("coverage: 80.0% of statements"))
+
+					By("still writing the cover profile")
+					Ω(fm.PathTo("coverprofile.out")).Should(BeAnExistingFile())
+
+					By("leaving no per-process directories behind")
+					Ω(privateDirs(covdata)).Should(BeEmpty())
+				},
+				Entry("in series", 1),
+				Entry("in parallel", 2),
+			)
+
+			It("writes the data and leaves no per-process directories behind when the suite fails", func() {
+				fm.MountFixture("failing_ginkgo_tests")
+				covdata := fm.AbsPathTo("covdata")
+
+				session := startGinkgo(fm.PathTo("failing_ginkgo_tests"), "--no-color", "--procs=2", "--gocoverdir="+covdata)
+				Eventually(session).Should(gexec.Exit(1))
+
+				Ω(covdataFiles(covdata, "covmeta")).Should(HaveLen(1))
+				Ω(covdataFiles(covdata, "covcounters")).Should(HaveLen(2))
+				Ω(privateDirs(covdata)).Should(BeEmpty())
+			})
+
+			It("computes the same cover profile as without it, summing counts across processes in count mode", func() {
+				args := []string{"--no-color", "--covermode=count", "--procs=4"}
+				session := startGinkgo(fm.PathTo("coverage"), args...)
+				Eventually(session).Should(gexec.Exit(0))
+				expectedProfile := fm.ContentOf("coverage", "coverprofile.out")
+				Ω(expectedProfile).Should(HavePrefix("mode: count"))
+				fm.RemoveFile("coverage", "coverprofile.out")
+
+				session = startGinkgo(fm.PathTo("coverage"), append(args, "--gocoverdir="+fm.AbsPathTo("covdata"))...)
+				Eventually(session).Should(gexec.Exit(0))
+
+				Ω(fm.ContentOf("coverage", "coverprofile.out")).Should(Equal(expectedProfile))
+			})
+
+			It("is not affected by data a previous run left in the directory", func() {
+				args := []string{"--no-color", "--covermode=count"}
+				focus := []string{"--focus=should test A"}
+				percentage := regexp.MustCompile(`coverage: .* of statements`)
+
+				session := startGinkgo(fm.PathTo("coverage"), append(args, focus...)...)
+				Eventually(session).Should(gexec.Exit(0))
+				expectedPercentage := percentage.FindString(string(session.Out.Contents()))
+				Ω(expectedPercentage).ShouldNot(BeEmpty())
+				expectedProfile := fm.ContentOf("coverage", "coverprofile.out")
+				fm.RemoveFile("coverage", "coverprofile.out")
+
+				covdata := fm.AbsPathTo("covdata")
+				session = startGinkgo(fm.PathTo("coverage"), append(args, "--gocoverdir="+covdata)...)
+				Eventually(session).Should(gexec.Exit(0))
+				Ω(session.Out).Should(gbytes.Say(`coverage: 80\.0% of statements`))
+				fm.RemoveFile("coverage", "coverprofile.out")
+
+				session = startGinkgo(fm.PathTo("coverage"), append(append(args, focus...), "--gocoverdir="+covdata)...)
+				Eventually(session).Should(gexec.Exit(0))
+				Ω(percentage.FindString(string(session.Out.Contents()))).Should(Equal(expectedPercentage))
+				Ω(fm.ContentOf("coverage", "coverprofile.out")).Should(Equal(expectedProfile))
+			})
+
+			It("accepts an absolute directory and shares it across suites", func() {
+				fm.MountFixture("combined_coverage")
+				covdata := fm.AbsPathTo("shared_covdata")
+
+				session := startGinkgo(fm.PathTo("combined_coverage"), "--no-color", "-r", "--procs=2", "--gocoverdir="+covdata)
+				Eventually(session).Should(gexec.Exit(0))
+
+				Ω(covdataFiles(covdata, "covmeta")).Should(HaveLen(2))
+				Ω(covdataFiles(covdata, "covcounters")).Should(HaveLen(4))
+				output, err := exec.Command("go", "tool", "covdata", "percent", "-i="+covdata).CombinedOutput()
+				Ω(err).ShouldNot(HaveOccurred(), string(output))
 			})
 		})
 

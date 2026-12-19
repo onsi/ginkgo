@@ -3,6 +3,8 @@ package types_test
 import (
 	"flag"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -361,6 +363,82 @@ var _ = Describe("Config", func() {
 				errors = types.VetConfig(flagSet, suiteConf, repConf)
 				Ω(errors).Should(ConsistOf(types.GinkgoErrors.ConflictingVerbosityConfiguration()))
 			})
+		})
+	})
+
+	Describe("--gocoverdir", func() {
+		var invocationDir string
+		var suiteConfig types.SuiteConfig
+		var reporterConfig types.ReporterConfig
+		var cliConfig types.CLIConfig
+		var goFlagsConfig types.GoFlagsConfig
+
+		BeforeEach(func() {
+			originalDir, err := os.Getwd()
+			Ω(err).ShouldNot(HaveOccurred())
+			DeferCleanup(os.Chdir, originalDir)
+			Ω(os.Chdir(GinkgoT().TempDir())).Should(Succeed())
+			invocationDir, err = os.Getwd()
+			Ω(err).ShouldNot(HaveOccurred())
+
+			suiteConfig = types.NewDefaultSuiteConfig()
+			reporterConfig = types.NewDefaultReporterConfig()
+			cliConfig = types.NewDefaultCLIConfig()
+			goFlagsConfig = types.NewDefaultGoFlagsConfig()
+		})
+
+		parseAndVet := func(args ...string) []error {
+			GinkgoHelper()
+			flagSet, err := types.BuildRunCommandFlagSet(&suiteConfig, &reporterConfig, &cliConfig, &goFlagsConfig)
+			Ω(err).ShouldNot(HaveOccurred())
+			_, err = flagSet.Parse(args)
+			Ω(err).ShouldNot(HaveOccurred())
+			var errs []error
+			cliConfig, goFlagsConfig, errs = types.VetAndInitializeCLIAndGoConfig(cliConfig, goFlagsConfig)
+			return errs
+		}
+
+		It("implies --cover and still writes a cover profile", func() {
+			Ω(parseAndVet("--gocoverdir=covdata")).Should(BeEmpty())
+			Ω(goFlagsConfig.Cover).Should(BeTrue())
+			Ω(goFlagsConfig.CoverProfile).Should(Equal("coverprofile.out"))
+		})
+
+		It("resolves a relative directory against the directory ginkgo is run in and creates it", func() {
+			Ω(parseAndVet("--gocoverdir=./nested/covdata")).Should(BeEmpty())
+			expected := filepath.Join(invocationDir, "nested", "covdata")
+			Ω(expected).Should(BeADirectory())
+
+			args, err := types.GenerateGinkgoTestRunArgs(suiteConfig, reporterConfig, goFlagsConfig)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(args).Should(ContainElement("--test.gocoverdir=" + expected))
+
+			args, err = types.GenerateGoTestRunArgs(goFlagsConfig)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(args).Should(ContainElement("--test.gocoverdir=" + expected))
+		})
+
+		It("uses an absolute directory as given", func() {
+			absoluteDir := filepath.Join(GinkgoT().TempDir(), "covdata")
+			Ω(parseAndVet("--gocoverdir=" + absoluteDir)).Should(BeEmpty())
+			Ω(absoluteDir).Should(BeADirectory())
+
+			args, err := types.GenerateGinkgoTestRunArgs(suiteConfig, reporterConfig, goFlagsConfig)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(args).Should(ContainElement("--test.gocoverdir=" + absoluteDir))
+		})
+
+		It("reports an error when the directory cannot be created", func() {
+			Ω(os.WriteFile("a-file", []byte("x"), 0600)).Should(Succeed())
+			Ω(parseAndVet("--gocoverdir=a-file/covdata")).Should(HaveLen(1))
+		})
+
+		It("builds the test binary with coverage but does not pass the directory to the compiler", func() {
+			Ω(parseAndVet("--gocoverdir=covdata")).Should(BeEmpty())
+			args, err := types.GenerateGoTestCompileArgs(goFlagsConfig, "./", "..", false)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(args).Should(ContainElement("--cover"))
+			Ω(strings.Join(args, " ")).ShouldNot(ContainSubstring("gocoverdir"))
 		})
 	})
 })
