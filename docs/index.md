@@ -3286,6 +3286,34 @@ Invalid regular expressions cause a configuration error and a non-zero exit befo
 
 The description-based `--focus` and `--skip` flags were Ginkgo's original command-line based filtering mechanism and will continue to be supported - however, we recommend using labels when possible as the label filter language is more flexible and easier to reason about.
 
+#### Rerunning Failed Specs
+
+When a run turns up a handful of failures you'll often want to rerun just those while you fix them.  Ginkgo can do this for you, using the JSON report from the earlier run:
+
+```bash
+ginkgo -r --json-report=report.json ./...
+# ...fix things...
+ginkgo -r --focus-failures=report.json ./...
+```
+
+`--focus-failures` runs only the specs the report records as failed, panicked, timed out, interrupted or aborted.  Specs that passed, were skipped or were pending don't count.  The path is relative to the directory you run `ginkgo` in; when you run a test binary directly with `-ginkgo.focus-failures` it is relative to the binary's working directory.
+
+Each suite takes only its own entries from the report, identifying them by the suite's path.  A report written in another checkout (a git worktree, say, or a CI machine) works too: failing an exact match, Ginkgo takes the entries whose recorded path ends with the suite's path within its module (the nearest directory above it that holds a `go.mod`).  If entries come from differently named module directories, only the one named like yours counts, and a suite in the module's root package always requires that name.  A lone entry from a differently named directory (a worktree) must also carry the suite's description.
+
+Within those entries, a spec matches a recorded failure when its container and `It` texts agree and its `It` is at the same file and line - and if several specs have the same texts and the same location, they all rerun.  If you've moved the spec since, the text alone is enough - as long as no other spec in the suite has the same text.  When several do, Ginkgo can't tell which one failed, so it warns and doesn't rerun any of them.
+
+A few cases are worth knowing about:
+
+- A recorded failure that no longer matches any spec (perhaps you renamed or deleted it) is reported with a warning and otherwise ignored.
+- If the report records no failures for a suite, Ginkgo runs none of its specs and says so, rather than running all of them.  The suite passes with 0 specs run, just as it would if `--focus` matched nothing.
+- If a suite-level node (`BeforeSuite`, `AfterSuite` and the like) failed, or the suite didn't run at all (for example because an earlier suite failed and `--keep-going` wasn't set), every spec in that suite counts as a failure.
+- A missing or unreadable report is a configuration error, and nothing runs.
+- `--focus-failures` takes one report.  Ginkgo merges the reports of a `-r` run into one file, but with `--keep-separate-reports` each suite writes its own, so pass a combined report instead (or run each suite with its own).
+
+`--focus-failures` is a CLI filter like any other: it combines with `--label-filter`, `--focus-file`/`--skip-file` and `--focus`/`--skip`, so a spec only runs if it is a recorded failure _and_ the other filters select it.  It isn't programmatic focus, so a passing rerun exits with status 0.
+
+For history-based selection or reprioritizing, rather than rerunning, a tree-construction transformer registered with [`AddTreeConstructionNodeArgsTransformer`](#advanced-transforming-node-arguments-during-tree-construction) can label the specs that failed recently, so you can filter on or prioritize them.
+
 #### Combining Filters
 
 To sum up, we've seen that Ginkgo supports the following mechanisms for organizing and filtering specs:
@@ -3296,13 +3324,14 @@ To sum up, we've seen that Ginkgo supports the following mechanisms for organizi
 - Specs can be labelled with the `Label()` decorator.  `ginkgo --label-filter=QUERY` will apply a label filter query and only run specs that pass the filter.
 - `ginkgo --focus-file=FILE_FILTER/--skip-file=FILE_FILTER` will filter specs based on their source code location.
 - `ginkgo --focus=REGEXP/--skip=REGEXP` will filter specs based on their descriptions.
+- `ginkgo --focus-failures=REPORT` will run only the specs that failed in an earlier run's JSON report.
 
 These mechanisms can all be used in concert.  They combine with the following rules:
 
 - `Pending` specs are always pending and can never be coerced to run by another filtering mechanism.
 - Specs that invoke `Skip()` will always be skipped regardless of other filtering mechanisms.
 - Programmatic filters always apply and result in a non-zero exit code.  Any additional CLI filters only apply to the subset of specs selected by the programmatic filters.
-- When multiple CLI filters (`--label-filter`, `--focus-file/--skip-file`, `--focus/--skip`) are provided, they are all ANDed together.  The spec must satisfy the label filter query **and** any location-based filters **and** any description based filters.
+- When multiple CLI filters (`--label-filter`, `--focus-file/--skip-file`, `--focus/--skip`, `--focus-failures`) are provided, they are all ANDed together.  The spec must satisfy the label filter query **and** any location-based filters **and** any description based filters.
 
 If you have a large test suite and would like to avoid printing out all the `S` skip delimiters, you can run with `--silence-skips` to suppress them.
 

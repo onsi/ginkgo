@@ -25,6 +25,7 @@ type SuiteConfig struct {
 	SkipStrings           []string
 	FocusFiles            []string
 	SkipFiles             []string
+	FocusFailures         string
 	LabelFilter           string
 	SemVerFilter          string
 	FailOnPending         bool
@@ -357,6 +358,8 @@ var SuiteConfigFlags = GinkgoFlags{
 		Usage: "If set, ginkgo will only run specs in matching files. Can be specified multiple times, values are ORed."},
 	{KeyPath: "S.SkipFiles", Name: "skip-file", SectionKey: "filter", UsageArgument: "file (regexp) | file:line | file:lineA-lineB | file:line,line,line",
 		Usage: "If set, ginkgo will skip specs in matching files. Can be specified multiple times, values are ORed."},
+	{KeyPath: "S.FocusFailures", Name: "focus-failures", SectionKey: "filter", UsageArgument: "report.json",
+		Usage: "If set, ginkgo will only run the specs that failed in this JSON report, written by an earlier run with --json-report.  Combines with the other filters."},
 
 	{KeyPath: "D.RegexScansFilePath", DeprecatedName: "regexScansFilePath", DeprecatedDocLink: "removed--regexscansfilepath", DeprecatedVersion: "2.0.0"},
 	{KeyPath: "D.DebugParallel", DeprecatedName: "debug", DeprecatedDocLink: "removed--debug", DeprecatedVersion: "2.0.0"},

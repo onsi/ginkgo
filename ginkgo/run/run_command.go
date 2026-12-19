@@ -39,6 +39,9 @@ func BuildRunCommand() command.Command {
 			formatter.ApplyNoColor(reporterConfig.NoColor)
 			var errors []error
 			cliConfig, goFlagsConfig, errors = types.VetAndInitializeCLIAndGoConfig(cliConfig, goFlagsConfig)
+			if err := internal.ResolveFocusFailures(&suiteConfig); err != nil {
+				errors = append(errors, err)
+			}
 			command.AbortIfErrors("Ginkgo detected configuration issues:", errors)
 
 			if types.ReconcileFdOutputConfiguration(reporterConfig, &suiteConfig, &cliConfig) {

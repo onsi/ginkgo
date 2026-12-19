@@ -86,6 +86,62 @@ var _ = Describe("Config", func() {
 		})
 	})
 
+	Describe("--focus-failures", func() {
+		for name, build := range map[string]func(*types.SuiteConfig) (types.GinkgoFlagSet, error){
+			"run": func(s *types.SuiteConfig) (types.GinkgoFlagSet, error) {
+				r, c, g := types.NewDefaultReporterConfig(), types.NewDefaultCLIConfig(), types.NewDefaultGoFlagsConfig()
+				return types.BuildRunCommandFlagSet(s, &r, &c, &g)
+			},
+			"watch": func(s *types.SuiteConfig) (types.GinkgoFlagSet, error) {
+				r, c, g := types.NewDefaultReporterConfig(), types.NewDefaultCLIConfig(), types.NewDefaultGoFlagsConfig()
+				return types.BuildWatchCommandFlagSet(s, &r, &c, &g)
+			},
+		} {
+			It("is parsed by ginkgo "+name, func() {
+				suiteConfig := types.NewDefaultSuiteConfig()
+				flagSet, err := build(&suiteConfig)
+				Ω(err).ShouldNot(HaveOccurred())
+				_, err = flagSet.Parse([]string{"--focus-failures=report.json"})
+				Ω(err).ShouldNot(HaveOccurred())
+				Ω(suiteConfig.FocusFailures).Should(Equal("report.json"))
+			})
+		}
+
+		It("is parsed by the test binary as -ginkgo.focus-failures", func() {
+			suiteConfig := types.NewDefaultSuiteConfig()
+			suiteFlags := types.GinkgoFlags{}
+			for _, f := range types.SuiteConfigFlags {
+				if f.Name != "" {
+					suiteFlags = append(suiteFlags, f)
+				}
+			}
+			goFlagSet := flag.NewFlagSet("test", flag.ContinueOnError)
+			flagSet, err := types.NewAttachedGinkgoFlagSet(goFlagSet, suiteFlags.WithPrefix("ginkgo"), map[string]any{"S": &suiteConfig}, types.FlagSections, types.GinkgoFlagSection{})
+			Ω(err).ShouldNot(HaveOccurred())
+			_, err = flagSet.Parse([]string{"-ginkgo.focus-failures=report.json"})
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(suiteConfig.FocusFailures).Should(Equal("report.json"))
+		})
+
+		It("is passed along to every test process", func() {
+			suiteConfig := types.NewDefaultSuiteConfig()
+			suiteConfig.FocusFailures = "/path/to/report.json"
+			args, err := types.GenerateGinkgoTestRunArgs(suiteConfig, types.NewDefaultReporterConfig(), types.NewDefaultGoFlagsConfig())
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(args).Should(ContainElement("--ginkgo.focus-failures=/path/to/report.json"))
+		})
+
+		It("is listed with the other filters", func() {
+			suiteConfig := types.NewDefaultSuiteConfig()
+			r, c, g := types.NewDefaultReporterConfig(), types.NewDefaultCLIConfig(), types.NewDefaultGoFlagsConfig()
+			flagSet, err := types.BuildRunCommandFlagSet(&suiteConfig, &r, &c, &g)
+			Ω(err).ShouldNot(HaveOccurred())
+			usage := flagSet.Usage()
+			Ω(usage).Should(ContainSubstring("--focus-failures"))
+			Ω(strings.Index(usage, "--focus-failures")).Should(BeNumerically(">", strings.Index(usage, "--skip-file")))
+		})
+	})
+
 	Describe("ReporterConfig", func() {
 		Describe("WillGenerateReport", func() {
 			It("returns true if it will generate a report", func() {

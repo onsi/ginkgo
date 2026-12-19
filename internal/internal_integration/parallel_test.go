@@ -148,7 +148,7 @@ var _ = Describe("Running tests in parallel", func() {
 		parallelServer := server //avoid a race around server access in a separate goroutine
 		//now launch suite 1...
 		go func() {
-			success, _ := suite1.Run("proc 1", Label("TopLevelLabel"), SemVerConstraints{}, ComponentSemVerConstraints{}, nil, "/path/to/suite", failer, reporter, writer, outputInterceptor, interruptHandler, client, noopProgressSignalRegistrar, conf)
+			success, _ := suite1.Run("proc 1", Label("TopLevelLabel"), SemVerConstraints{}, ComponentSemVerConstraints{}, nil, "/path/to/suite", failer, reporter, writer, outputInterceptor, interruptHandler, client, noopProgressSignalRegistrar, conf, nil)
 			finished <- success
 			parallelServer.ProcExited(1, "", nil)
 		}()
@@ -156,7 +156,7 @@ var _ = Describe("Running tests in parallel", func() {
 		//and launch suite 2...
 		reporter2 = NewFakeReporter()
 		go func() {
-			success, _ := suite2.Run("proc 2", Label("TopLevelLabel"), SemVerConstraints{}, ComponentSemVerConstraints{}, nil, "/path/to/suite", internal.NewFailer(), reporter2, writer, outputInterceptor, interruptHandler, client, noopProgressSignalRegistrar, conf2)
+			success, _ := suite2.Run("proc 2", Label("TopLevelLabel"), SemVerConstraints{}, ComponentSemVerConstraints{}, nil, "/path/to/suite", internal.NewFailer(), reporter2, writer, outputInterceptor, interruptHandler, client, noopProgressSignalRegistrar, conf2, nil)
 			finished <- success
 			parallelServer.ProcExited(2, "", nil)
 		}()

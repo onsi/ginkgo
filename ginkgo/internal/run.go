@@ -385,6 +385,17 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 		reportTreeMismatch(formatter.ColorableStdErr, formatter.NewWithNoColorBool(reporterConfig.NoColor), diagnostic)
 	}
 
+	// a parallel run does not show what its processes print, so surface the --focus-failures messages process 1 printed, as a serial run would
+	focusFailuresOut := io.Writer(os.Stdout)
+	if reporterConfig.Mute {
+		focusFailuresOut = os.Stderr
+	}
+	for _, line := range strings.Split(procs[0].output.String(), "\n") {
+		if strings.HasPrefix(line, "--focus-failures:") {
+			fmt.Fprintln(focusFailuresOut, line)
+		}
+	}
+
 	filterRanNothing := false
 	failureCounts := map[string]int{}
 	collapsedProcs := 0

@@ -5,6 +5,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/onsi/ginkgo/v2/internal"
+	"github.com/onsi/ginkgo/v2/internal/focusfailures"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
@@ -497,6 +498,214 @@ var _ = Describe("Focus", func() {
 				specs, hasProgrammaticFocus := internal.ApplyFocusToSpecs(specs, description, suiteLabels, suiteSemVerConstraints, suiteComponentSemVerConstraints, conf)
 				Ω(harvestSkips(specs)).Should(Equal([]bool{true, false, true, true, true, true, true, true}))
 				Ω(hasProgrammaticFocus).Should(BeTrue())
+			})
+		})
+	})
+
+	Describe("ApplyFocusFailuresToSpecs", func() {
+		const reportPath = "/path/report.json"
+		const suitePath = "/path/to/suite"
+		const description = "Silmarillion Suite"
+		var specs Specs
+
+		harvestSkips := func(specs Specs) []bool {
+			out := []bool{}
+			for _, spec := range specs {
+				out = append(out, spec.Skip)
+			}
+			return out
+		}
+
+		specReport := func(state types.SpecState, containerTexts []string, leafText string, file string, line int) types.SpecReport {
+			return types.SpecReport{
+				ContainerHierarchyTexts: containerTexts,
+				LeafNodeType:            types.NodeTypeIt,
+				LeafNodeText:            leafText,
+				LeafNodeLocation:        types.CodeLocation{FileName: file, LineNumber: line},
+				State:                   state,
+			}
+		}
+
+		failed := func(containerTexts []string, leafText string, file string, line int) types.SpecReport {
+			return specReport(types.SpecStateFailed, containerTexts, leafText, file, line)
+		}
+
+		suiteReport := func(path string, specReports ...types.SpecReport) types.Report {
+			return types.Report{SuitePath: path, SuiteDescription: description, SpecReports: specReports}
+		}
+
+		apply := func(reports ...types.Report) (Specs, []string) {
+			focusFailures := focusfailures.ForSuite(reports, reportPath, suitePath, description)
+			return internal.ApplyFocusFailuresToSpecs(specs, &focusFailures)
+		}
+
+		BeforeEach(func() {
+			specs = Specs{
+				S(N(ntCon, "Books"), N(ntIt, "are long", CL("/path/to/suite/books_test.go", 10))),
+				S(N(ntCon, "Books"), N(ntIt, "are short", CL("/path/to/suite/books_test.go", 20))),
+				S(N(ntCon, "Shelves"), N(ntIt, "are long", CL("/path/to/suite/shelves_test.go", 10))),
+				S(N(ntCon, "Books"), N(ntIt, "are bound", CL("/path/to/suite/books_test.go", 30))),
+				S(N(ntCon, "Books"), N(ntIt, "are bound", CL("/path/to/suite/books_test.go", 40))),
+			}
+		})
+
+		It("does nothing when --focus-failures is not set", func() {
+			specs, messages := internal.ApplyFocusFailuresToSpecs(specs, nil)
+			Ω(harvestSkips(specs)).Should(Equal([]bool{false, false, false, false, false}))
+			Ω(messages).Should(BeEmpty())
+		})
+
+		It("runs the spec whose texts and location match a recorded failure", func() {
+			specs, messages := apply(suiteReport(suitePath, failed([]string{"Books"}, "are long", "/path/to/suite/books_test.go", 10)))
+			Ω(harvestSkips(specs)).Should(Equal([]bool{false, true, true, true, true}))
+			Ω(messages).Should(BeEmpty())
+		})
+
+		It("matches the container texts and the leaf text separately, not their concatenation", func() {
+			specs, _ := apply(suiteReport(suitePath, failed([]string{"Books are"}, "long", "/path/to/suite/books_test.go", 10)))
+			Ω(harvestSkips(specs)).Should(Equal([]bool{true, true, true, true, true}))
+		})
+
+		It("runs the spec whose text matches a failure whose line moved, when no other spec shares that text", func() {
+			specs, messages := apply(suiteReport(suitePath, failed([]string{"Books"}, "are long", "/path/to/suite/books_test.go", 12)))
+			Ω(harvestSkips(specs)).Should(Equal([]bool{false, true, true, true, true}))
+			Ω(messages).Should(BeEmpty())
+		})
+
+		Context("when specs share a text", func() {
+			It("runs only the one at the recorded location", func() {
+				specs, messages := apply(suiteReport(suitePath, failed([]string{"Books"}, "are bound", "/path/to/suite/books_test.go", 40)))
+				Ω(harvestSkips(specs)).Should(Equal([]bool{true, true, true, true, false}))
+				Ω(messages).Should(BeEmpty())
+			})
+
+			It("runs neither, and warns, when the line moved", func() {
+				specs, messages := apply(suiteReport(suitePath, failed([]string{"Books"}, "are bound", "/path/to/suite/books_test.go", 35)))
+				Ω(harvestSkips(specs)).Should(Equal([]bool{true, true, true, true, true}))
+				Ω(messages).Should(ConsistOf(`--focus-failures: the recorded failure "Books are bound" at /path/to/suite/books_test.go:35 matches several specs in suite "Silmarillion Suite" by text, so it was not rerun because the choice is ambiguous`))
+			})
+		})
+
+		DescribeTable("counts every failure state as a failure",
+			func(state types.SpecState) {
+				specs, messages := apply(suiteReport(suitePath, specReport(state, []string{"Books"}, "are short", "/path/to/suite/books_test.go", 20)))
+				Ω(harvestSkips(specs)).Should(Equal([]bool{true, false, true, true, true}))
+				Ω(messages).Should(BeEmpty())
+			},
+			Entry("failed", types.SpecStateFailed),
+			Entry("panicked", types.SpecStatePanicked),
+			Entry("timed out", types.SpecStateTimedout),
+			Entry("interrupted", types.SpecStateInterrupted),
+			Entry("aborted", types.SpecStateAborted),
+		)
+
+		It("ignores specs that passed, were skipped or were pending", func() {
+			specs, messages := apply(suiteReport(suitePath,
+				specReport(types.SpecStatePassed, []string{"Books"}, "are long", "/path/to/suite/books_test.go", 10),
+				specReport(types.SpecStateSkipped, []string{"Books"}, "are short", "/path/to/suite/books_test.go", 20),
+				specReport(types.SpecStatePending, []string{"Shelves"}, "are long", "/path/to/suite/shelves_test.go", 10),
+			))
+			Ω(harvestSkips(specs)).Should(Equal([]bool{true, true, true, true, true}))
+			Ω(messages).Should(ConsistOf(`--focus-failures: no failures recorded for suite "Silmarillion Suite" in /path/report.json`))
+		})
+
+		It("ignores the failures recorded for other suites", func() {
+			specs, messages := apply(
+				suiteReport("/path/to/other", failed([]string{"Books"}, "are long", "/path/to/suite/books_test.go", 10)),
+				suiteReport(suitePath, failed([]string{"Books"}, "are short", "/path/to/suite/books_test.go", 20)),
+			)
+			Ω(harvestSkips(specs)).Should(Equal([]bool{true, false, true, true, true}))
+			Ω(messages).Should(BeEmpty())
+		})
+
+		It("warns about each recorded failure that no spec matches, and runs the rest", func() {
+			specs, messages := apply(suiteReport(suitePath,
+				failed([]string{"Books"}, "are missing", "/path/to/suite/books_test.go", 50),
+				failed([]string{"Books"}, "are short", "/path/to/suite/books_test.go", 20),
+				failed([]string{"Shelves", "when full"}, "sag", "/path/to/suite/shelves_test.go", 60),
+			))
+			Ω(harvestSkips(specs)).Should(Equal([]bool{true, false, true, true, true}))
+			Ω(messages).Should(HaveExactElements(
+				`--focus-failures: no spec in suite "Silmarillion Suite" matches the recorded failure "Books are missing" at /path/to/suite/books_test.go:50, so it was not rerun`,
+				`--focus-failures: no spec in suite "Silmarillion Suite" matches the recorded failure "Shelves when full sag" at /path/to/suite/shelves_test.go:60, so it was not rerun`,
+			))
+		})
+
+		Context("when the report records no failures for this suite", func() {
+			It("runs nothing, and says so", func() {
+				specs, messages := apply(suiteReport(suitePath, specReport(types.SpecStatePassed, []string{"Books"}, "are long", "/path/to/suite/books_test.go", 10)))
+				Ω(harvestSkips(specs)).Should(Equal([]bool{true, true, true, true, true}))
+				Ω(messages).Should(ConsistOf(`--focus-failures: no failures recorded for suite "Silmarillion Suite" in /path/report.json`))
+			})
+
+			It("runs nothing when the report has no entry for this suite", func() {
+				specs, messages := apply()
+				Ω(harvestSkips(specs)).Should(Equal([]bool{true, true, true, true, true}))
+				Ω(messages).Should(ConsistOf(`--focus-failures: no failures recorded for suite "Silmarillion Suite" in /path/report.json`))
+			})
+		})
+
+		Context("when a suite-level node failed", func() {
+			It("runs every spec, and says so", func() {
+				beforeSuite := specReport(types.SpecStateFailed, nil, "", "/path/to/suite/suite_test.go", 5)
+				beforeSuite.LeafNodeType = types.NodeTypeBeforeSuite
+				specs, messages := apply(suiteReport(suitePath, beforeSuite, specReport(types.SpecStateSkipped, []string{"Books"}, "are long", "/path/to/suite/books_test.go", 10)))
+				Ω(harvestSkips(specs)).Should(Equal([]bool{false, false, false, false, false}))
+				Ω(messages).Should(ConsistOf(`--focus-failures: BeforeSuite failed for suite "Silmarillion Suite" in /path/report.json, so every spec in it counts as a failure`))
+			})
+		})
+
+		Context("when the suite did not run", func() {
+			It("runs every spec, and says so", func() {
+				report := suiteReport(suitePath)
+				report.SpecialSuiteFailureReasons = []string{"Suite did not run because prior suites failed and --keep-going is not set"}
+				specs, messages := apply(report)
+				Ω(harvestSkips(specs)).Should(Equal([]bool{false, false, false, false, false}))
+				Ω(messages).Should(ConsistOf(`--focus-failures: suite "Silmarillion Suite" did not run in /path/report.json (Suite did not run because prior suites failed and --keep-going is not set), so every spec in it counts as a failure`))
+			})
+
+			It("gives the first line of a compilation error, without its trailing colon", func() {
+				report := suiteReport(suitePath)
+				report.SpecialSuiteFailureReasons = []string{"Failed to compile brk:\n\n./brk_test.go:9:2: undefined: nope"}
+				_, messages := apply(report)
+				Ω(messages).Should(ConsistOf(`--focus-failures: suite "Silmarillion Suite" did not run in /path/report.json (Failed to compile brk), so every spec in it counts as a failure`))
+			})
+
+			It("names the suite by its path when it has no description", func() {
+				focusFailures := focusfailures.ForSuite([]types.Report{suiteReport(suitePath, specReport(types.SpecStatePassed, []string{"Books"}, "are long", "/path/to/suite/books_test.go", 10))}, reportPath, suitePath, "")
+				_, messages := internal.ApplyFocusFailuresToSpecs(specs, &focusFailures)
+				Ω(messages).Should(ConsistOf(`--focus-failures: no failures recorded for suite "/path/to/suite" in /path/report.json`))
+			})
+		})
+
+		Describe("combining with the other filters", func() {
+			BeforeEach(func() {
+				specs = Specs{
+					S(N(ntCon, "Books", Label("fiction")), N(ntIt, "are long", CL("/path/to/suite/books_test.go", 10))),
+					S(N(ntCon, "Books", Label("fiction")), N(ntIt, "are short", CL("/path/to/suite/books_test.go", 20))),
+					S(N(ntCon, "Books", Label("poetry")), N(ntIt, "are long and lyrical", CL("/path/to/suite/books_test.go", 30))),
+					S(N(ntCon, "Books", Label("fiction")), N(ntIt, "are long and pending", Pending, CL("/path/to/suite/books_test.go", 40))),
+					S(N(ntCon, "Books", Label("fiction")), N(ntIt, "are long and passing", CL("/path/to/suite/books_test.go", 50))),
+				}
+			})
+
+			It("runs a spec only if it is a recorded failure and the other filters select it", func() {
+				conf := types.SuiteConfig{FocusStrings: []string{"long"}, LabelFilter: "fiction"}
+				specs, hasProgrammaticFocus := internal.ApplyFocusToSpecs(specs, description, Labels{}, SemVerConstraints{}, ComponentSemVerConstraints{}, conf)
+				Ω(hasProgrammaticFocus).Should(BeFalse())
+				specs, messages := internal.ApplyFocusFailuresToSpecs(specs, &focusfailures.Suite{
+					ReportPath: reportPath,
+					SuitePath:  suitePath,
+					SuiteName:  description,
+					Failures: []focusfailures.Failure{
+						{SuitePath: suitePath, SpecReport: failed([]string{"Books"}, "are long", "/path/to/suite/books_test.go", 10)},             // runs
+						{SuitePath: suitePath, SpecReport: failed([]string{"Books"}, "are short", "/path/to/suite/books_test.go", 20)},            // not selected by --focus
+						{SuitePath: suitePath, SpecReport: failed([]string{"Books"}, "are long and lyrical", "/path/to/suite/books_test.go", 30)}, // not selected by --label-filter
+						{SuitePath: suitePath, SpecReport: failed([]string{"Books"}, "are long and pending", "/path/to/suite/books_test.go", 40)}, // pending
+					},
+				})
+				Ω(harvestSkips(specs)).Should(Equal([]bool{false, true, true, true, true}))
+				Ω(messages).Should(BeEmpty())
 			})
 		})
 	})
