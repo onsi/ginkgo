@@ -6162,6 +6162,8 @@ with a JSON file
 The custom data can be accessed like so:
 `{{ .CustomData.suitename }}` or `{{ range .CustomData.labels }} {{.}} {{ end }}`
 
+You can also check a template into your repo and have everyone use it without passing `--template`: when `--template` is not given, `ginkgo bootstrap` uses `.ginkgo/bootstrap.tmpl` and `ginkgo generate` uses `.ginkgo/generate.tmpl`, found in the root of the Go module that contains the current directory (the directory of the `go.mod` that `go env GOMOD` reports), so they work from any package in the module.  Ginkgo prints `Using template .ginkgo/bootstrap.tmpl from the module root` when it does so, and `--template` always takes precedence.  `--template-data` is applied to a default template just as it is to one passed with `--template`.
+
 Take a look at the [Ginkgo's CLI code](https://github.com/onsi/ginkgo/tree/master/ginkgo/generators) to see what's available in the template.
 
 ### Creating an Outline of Specs

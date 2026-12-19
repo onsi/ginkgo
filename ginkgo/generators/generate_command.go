@@ -76,6 +76,7 @@ type specData struct {
 }
 
 func generateTestFiles(conf GeneratorsConfig, args []string) {
+	useDefaultTemplate(&conf, "generate.tmpl")
 	subjects := args
 	if len(subjects) == 0 {
 		subjects = []string{""}
@@ -127,11 +128,13 @@ func generateTestFileForSubject(subject string, conf GeneratorsConfig) {
 	command.AbortIfError("Failed to create test file:", err)
 	defer f.Close()
 
+	templateDescription := "test template"
 	var templateText string
 	if conf.CustomTemplate != "" {
 		tpl, err := os.ReadFile(conf.CustomTemplate)
 		command.AbortIfError("Failed to read custom template file:", err)
 		templateText = string(tpl)
+		templateDescription = fmt.Sprintf("test template %s", conf.CustomTemplate)
 		if conf.CustomTemplateData != "" {
 			var tplCustomDataMap map[string]any
 			tplCustomData, err := os.ReadFile(conf.CustomTemplateData)
@@ -151,12 +154,12 @@ func generateTestFileForSubject(subject string, conf GeneratorsConfig) {
 
 	//Setting the option to explicitly fail if template is rendered trying to access missing key
 	specTemplate, err := template.New("spec").Funcs(sprig.TxtFuncMap()).Option("missingkey=error").Parse(templateText)
-	command.AbortIfError("Failed to read parse test template:", err)
+	command.AbortIfError(fmt.Sprintf("Failed to parse %s:", templateDescription), err)
 
 	//Being explicit about failing sooner during template rendering
 	//when accessing custom data rather than during the go fmt command
 	err = specTemplate.Execute(f, data)
-	command.AbortIfError("Failed to render bootstrap template:", err)
+	command.AbortIfError(fmt.Sprintf("Failed to render %s:", templateDescription), err)
 	internal.GoFmt(targetFile)
 }
 

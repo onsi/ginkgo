@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/build"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -16,6 +17,33 @@ type GeneratorsConfig struct {
 	CustomTemplate          string
 	CustomTemplateData      string
 	Tags                    string
+}
+
+// The module root comes from the go command, not a walk up for go.mod, so that GOWORK and GOFLAGS are honoured.
+func defaultTemplatePath(name string) string {
+	out, err := exec.Command("go", "env", "GOMOD").Output()
+	if err != nil {
+		return ""
+	}
+	goMod := strings.TrimSpace(string(out))
+	if goMod == "" || goMod == os.DevNull {
+		return ""
+	}
+	path := filepath.Join(filepath.Dir(goMod), ".ginkgo", name)
+	if fi, err := os.Stat(path); err != nil || fi.IsDir() {
+		return ""
+	}
+	return path
+}
+
+func useDefaultTemplate(conf *GeneratorsConfig, name string) {
+	if conf.CustomTemplate != "" {
+		return
+	}
+	if path := defaultTemplatePath(name); path != "" {
+		fmt.Printf("Using template .ginkgo/%s from the module root\n", name)
+		conf.CustomTemplate = path
+	}
 }
 
 func getPackageAndFormattedName() (string, string, string) {

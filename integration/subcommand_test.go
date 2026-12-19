@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -583,6 +584,113 @@ var _ = Describe("Subcommand", func() {
 			Expect(content).To(ContainSubstring("fake.com/me/myamazingmodule"), string(content))
 			Expect(content).To(ContainSubstring("Myamazingmodule"), string(content))
 		})
+	})
+
+	Describe("default templates in the module root", func() {
+		var module, workingDir string
+
+		writeDefaultTemplate := func(name, content string) {
+			fm.MkEmpty(filepath.Join(module, ".ginkgo"))
+			fm.WriteFile(filepath.Join(module, ".ginkgo"), name, content)
+		}
+
+		BeforeEach(func() {
+			module = "defaults"
+			workingDir = module
+			fm.MkEmpty(filepath.Join(module, "nested", "deeper"))
+			fm.WriteFile(module, "go.mod", "module fake.com/me/defaults\n")
+		})
+
+		DescribeTable("uses the default template and says so",
+			func(command, templateName, generatedFile string) {
+				writeDefaultTemplate(templateName, "package {{.Package}}\n\n// from the default "+command+" template\n")
+
+				session := startGinkgo(fm.PathTo(workingDir), command)
+				Eventually(session).Should(gexec.Exit(0))
+
+				Ω(string(session.Out.Contents())).Should(ContainSubstring("Using template .ginkgo/" + templateName + " from the module root"))
+				content := fm.ContentOf(workingDir, generatedFile)
+				Ω(content).Should(ContainSubstring("package defaults_test"))
+				Ω(content).Should(ContainSubstring("// from the default " + command + " template"))
+				Ω(content).ShouldNot(ContainSubstring("RunSpecs"))
+			},
+			Entry("bootstrap", "bootstrap", "bootstrap.tmpl", "defaults_suite_test.go"),
+			Entry("generate", "generate", "generate.tmpl", "defaults_test.go"),
+		)
+
+		DescribeTable("finds the default template from a subdirectory of the module",
+			func(command, templateName, generatedFile string) {
+				writeDefaultTemplate(templateName, "package {{.Package}}\n\n// from the default "+command+" template\n")
+
+				session := startGinkgo(fm.PathTo(module, "nested", "deeper"), command)
+				Eventually(session).Should(gexec.Exit(0))
+
+				Ω(string(session.Out.Contents())).Should(ContainSubstring("Using template .ginkgo/" + templateName + " from the module root"))
+				Ω(fm.ContentOf(filepath.Join(module, "nested", "deeper"), generatedFile)).Should(ContainSubstring("// from the default " + command + " template"))
+			},
+			Entry("bootstrap", "bootstrap", "bootstrap.tmpl", "deeper_suite_test.go"),
+			Entry("generate", "generate", "generate.tmpl", "deeper_test.go"),
+		)
+
+		DescribeTable("lets --template override the default template",
+			func(command, templateName, generatedFile string) {
+				writeDefaultTemplate(templateName, "package {{.Package}}\n\n// from the default "+command+" template\n")
+				fm.WriteFile(workingDir, ".custom", "package {{.Package}}\n\n// from the custom "+command+" template\n")
+
+				session := startGinkgo(fm.PathTo(workingDir), command, "--template", ".custom")
+				Eventually(session).Should(gexec.Exit(0))
+
+				Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("Using template"))
+				content := fm.ContentOf(workingDir, generatedFile)
+				Ω(content).Should(ContainSubstring("// from the custom " + command + " template"))
+				Ω(content).ShouldNot(ContainSubstring("// from the default"))
+			},
+			Entry("bootstrap", "bootstrap", "bootstrap.tmpl", "defaults_suite_test.go"),
+			Entry("generate", "generate", "generate.tmpl", "defaults_test.go"),
+		)
+
+		DescribeTable("renders the default template with --template-data",
+			func(command, templateName, generatedFile string) {
+				writeDefaultTemplate(templateName, "package {{.Package}}\n\n// component: {{.CustomData.component}}\n")
+				fm.WriteFile(workingDir, "custom.json", `{"component": "gadget"}`)
+
+				session := startGinkgo(fm.PathTo(workingDir), command, "--template-data", "custom.json")
+				Eventually(session).Should(gexec.Exit(0))
+
+				Ω(fm.ContentOf(workingDir, generatedFile)).Should(ContainSubstring("// component: gadget"))
+			},
+			Entry("bootstrap", "bootstrap", "bootstrap.tmpl", "defaults_suite_test.go"),
+			Entry("generate", "generate", "generate.tmpl", "defaults_test.go"),
+		)
+
+		DescribeTable("generates the built-in file when the module has no default template",
+			func(command, generatedFile, builtInContent string) {
+				session := startGinkgo(fm.PathTo(workingDir), command)
+				Eventually(session).Should(gexec.Exit(0))
+
+				Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("Using template"))
+				Ω(fm.ContentOf(workingDir, generatedFile)).Should(ContainSubstring(builtInContent))
+			},
+			Entry("bootstrap", "bootstrap", "defaults_suite_test.go", "RunSpecs"),
+			Entry("generate", "generate", "defaults_test.go", `var _ = Describe("Defaults"`),
+		)
+
+		DescribeTable("fails and names the file when the default template is broken",
+			func(command, templateName, content, problem string) {
+				writeDefaultTemplate(templateName, content)
+
+				session := startGinkgo(fm.PathTo(workingDir), command)
+				Eventually(session).Should(gexec.Exit(1))
+
+				output := string(session.Err.Contents())
+				Ω(output).Should(ContainSubstring(filepath.Join(".ginkgo", templateName)))
+				Ω(output).Should(ContainSubstring(problem))
+			},
+			Entry("bootstrap that does not parse", "bootstrap", "bootstrap.tmpl", "package {{.Package", "Failed to parse"),
+			Entry("generate that does not parse", "generate", "generate.tmpl", "package {{.Package", "Failed to parse"),
+			Entry("bootstrap that does not render", "bootstrap", "bootstrap.tmpl", "package {{.Package}}\n// {{.CustomData.missing}}", "Failed to render"),
+			Entry("generate that does not render", "generate", "generate.tmpl", "package {{.Package}}\n// {{.CustomData.missing}}", "Failed to render"),
+		)
 	})
 
 	Describe("ginkgo unfocus", func() {
