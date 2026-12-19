@@ -9,6 +9,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	"github.com/onsi/ginkgo/v2/types"
 	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/gbytes"
 	"github.com/onsi/gomega/gexec"
 )
 
@@ -115,7 +116,9 @@ var _ = Describe("Running test binaries through --exec", func() {
 		session := startGinkgo(fm.PathTo("watch", "A"), "watch", "--no-color", execFlag)
 		DeferCleanup(func() { session.Kill().Wait() })
 
-		Eventually(wrapperRuns, 60*time.Second).Should(ConsistOf(MatchRegexp(`A\.test --test\.timeout=0`)))
+		// killing ginkgo leaves the wrapper and the test binary running, and gexec waits for them to close the session's pipes
+		Eventually(session, 60*time.Second).Should(gbytes.Say(`PASS`))
+		Expect(wrapperRuns()).To(ConsistOf(MatchRegexp(`A\.test --test\.timeout=0`)))
 	})
 
 	It("runs each suite through a program given by a relative path, resolved from where ginkgo is run", func() {

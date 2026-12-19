@@ -116,7 +116,8 @@ var _ = Describe("Watch", MarkSlow, func() {
 	Context("when watching several test suites", func() {
 		It("should not immediately run, but should rerun a test when its code changes", func() {
 			session = startGinkgo(fm.PathTo("watch"), "watch", "-succinct", "-r")
-			Eventually(session).Should(gbytes.Say("Identified 3 test suites"))
+			// the baseline of every suite is taken before "Watching" is printed; an edit made earlier is never detected
+			Eventually(session).Should(gbytes.Say("Watching 3 suites"))
 			Consistently(session).ShouldNot(gbytes.Say("A Suite|B Suite|C Suite"))
 			modifyCode("A")
 			Eventually(session).Should(gbytes.Say("Detected changes in"))
