@@ -79,6 +79,8 @@ Ginkgo and Gomega are DSLs, so the docs dot-import both into the suite's namespa
 ginkgo generate book      # generates book_test.go with a top-level Describe + the books import
 ```
 
+`ginkgo bootstrap` and `ginkgo generate` use `.ginkgo/bootstrap.tmpl` / `.ginkgo/generate.tmpl` at the Go module root as their template when present (from any package in the module; `--template` wins), so a team can check its own scaffolding into the repo.
+
 You can write specs directly in the suite file, but `ginkgo generate <subject>` scaffolds a per-file `Describe` in the same `_test` package. Now write specs → `ginkgo:writing-specs`.
 
 ## 6. Third-party libraries that want a `*testing.T`

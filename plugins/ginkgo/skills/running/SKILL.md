@@ -25,7 +25,7 @@ ginkgo <GINKGO-FLAGS> <PACKAGES> -- <PASS-THROUGHS>   # the full grammar
 | Command | Does |
 |---|---|
 | `ginkgo build path/...` | Precompile each suite to a `package.test` binary (accepts a subset of `run` flags — compile-time only) |
-| `ginkgo watch -r -p` | Re-run suites when they or their dependencies change (`-depth` tunes dependency monitoring) |
+| `ginkgo watch -r -p` | Re-run suites when they or their dependencies change (`-depth` tunes dependency monitoring; honours `--tags` and `-tags` in `GOFLAGS`) |
 | `ginkgo bootstrap` / `ginkgo generate <subject>` | Scaffold a suite / a spec file (→ `ginkgo:setup`); both take `--template`/`--template-data` |
 | `ginkgo outline <file>` | Static (AST-parsed) spec outline as `csv`/`indent`/`json` — no compile needed |
 | `ginkgo unfocus` | Strip all programmatic `F`-focus from the tree (→ `ginkgo:filtering`) |
@@ -33,6 +33,8 @@ ginkgo <GINKGO-FLAGS> <PACKAGES> -- <PASS-THROUGHS>   # the full grammar
 | `ginkgo version` | Print the CLI version |
 
 **Precompiled binaries** run via `ginkgo package.test` or `./package.test` — but **to run a precompiled suite in parallel you must go back through the CLI**: `ginkgo -p ./package.test`. Cross-compile with the usual `GOOS`/`GOARCH`.
+
+`--exec='sudo -E'` runs every test binary through a program, as `go test -exec` does (serial, parallel, precompiled, watch); unlike `--toolexec` it wraps only the run, not compilation. To rerun just the specs that failed in an earlier `--json-report`, use `--focus-failures=report.json` (→ `ginkgo:filtering`).
 
 ## Randomization
 
@@ -50,6 +52,7 @@ With `-r` or multiple package args, Ginkgo **compiles suites in parallel but alw
 
 - `--compilers=N` — number of parallel compile workers (default: one per core).
 - `--skip-package=a,b,c` — comma-separated; skips any suite whose **path** contains a listed substring (not compiled, not run).
+- `-r`/`./...` **skip packages whose Go files are all excluded by build tags** (e.g. `//go:build e2e` without `--tags=e2e`; tags may also come from `GOFLAGS`), as `go test ./...` does; a package you name explicitly still fails to compile, and `ginkgo labels` doesn't skip them.
 - `--keep-going` — run *all* suites even after one fails (default stops after the first failed suite), to collect every failure. (`--fail-fast` controls stopping *within* a suite.)
 
 You can also run several suites **within one process** by calling `RunSpecs` more than once, resetting Ginkgo's global state between calls with `extensions/globals.Reset()` (a niche orchestration escape hatch — your package-level state is *not* reset, only Ginkgo's).

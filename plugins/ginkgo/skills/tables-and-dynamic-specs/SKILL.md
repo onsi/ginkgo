@@ -124,13 +124,12 @@ func TestBooks(t *testing.T) {
 
 var _ = Describe("fixtures", func() {
 	for _, book := range fixtureBooks { // populated before construction — works
-		book := book
 		It("stores "+book.Title, func() { Expect(library.Store(book)).To(Succeed()) })
 	}
 })
 ```
 
-This works because `TestBooks` runs before tree construction, so `fixtureBooks` is populated when the loop runs, and because the function passed to `Describe` is not invoked until tree construction time. Don't load it in `BeforeSuite` — it's too late, and the loop generates no specs.
+Each `It` closure gets its own `book` (Go 1.22+; copy the loop variable first if `go.mod` declares an older Go). This works because `TestBooks` runs before tree construction, so `fixtureBooks` is populated when the loop runs, and because the function passed to `Describe` is not invoked until tree construction time. Don't load it in `BeforeSuite` — it's too late, and the loop generates no specs.
 
 Docs: <https://onsi.github.io/ginkgo/#dynamically-generating-specs>.
 

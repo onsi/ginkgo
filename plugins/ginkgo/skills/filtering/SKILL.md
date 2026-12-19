@@ -1,6 +1,6 @@
 ---
 name: filtering
-description: Run a subset of a Ginkgo suite — Pending/PIt/XIt, runtime Skip, programmatic Focus/FIt (and ginkgo unfocus), Label with the --label-filter query language and label sets, suite-level labels, SemVerConstraint/--sem-ver-filter, --focus/--skip and --focus-file/--skip-file, the filtering precedence rules, and --fail-on-pending/--fail-on-empty. Use when you want to run, skip, focus, label, or version-gate specs, or debug why specs were or weren't selected.
+description: Run a subset of a Ginkgo suite — Pending/PIt/XIt, runtime Skip, programmatic Focus/FIt (and ginkgo unfocus), Label with the --label-filter query language and label sets, suite-level labels, SemVerConstraint/--sem-ver-filter, --focus/--skip, --focus-file/--skip-file, --focus-failures (rerun last run's failures), the filtering precedence rules, and --fail-on-pending/--fail-on-empty. Use when you want to run, skip, focus, label, or version-gate specs, or debug why specs were or weren't selected.
 ---
 
 # Filtering specs: running a subset
@@ -102,14 +102,15 @@ ginkgo --sem-ver-filter="2.1.1, redis=8.2.0"
 ## CLI file and description filters
 
 - `--focus=REGEXP` / `--skip=REGEXP` — match the **full concatenated spec description** (all container texts + `It` text). Multiple `--focus` are ORed; multiple `--skip` ORed; runs specs matching focus AND not matching skip. (Labels are usually preferable.)
-- `--focus-file=FILTER` / `--skip-file=FILTER` — by source location. Forms: `FILE_REGEX`, `FILE_REGEX:LINE`, `FILE_REGEX:LINE1-LINE2` (half-open). Comma-separate lines/ranges in one flag; repeat the flag for multiple files. **`LINE` must be the exact line a node (e.g. `It()`) is called on**, not "near" it.
+- `--focus-file=FILTER` / `--skip-file=FILTER` — by source location. Forms: `FILE_REGEX`, `FILE_REGEX:LINE`, `FILE_REGEX:LINE1-LINE2` (half-open). Comma-separate lines/ranges in one flag; repeat the flag for multiple files. **A single `LINE` selects the nearest node declared at or above it** (container, subject or setup node) and runs the specs containing it, so the line a failure reports (inside the `It` body) works; a line above every node selects nothing. Ranges still match only nodes constructed within them.
+- `--focus-failures=report.json` — rerun only the specs that failed, panicked, timed out, were interrupted or aborted in an earlier `--json-report`. A failed suite-level node (`BeforeSuite`…) or a compile failure reruns the whole suite; a passing rerun exits 0.
 
 ## Precedence — how filters combine
 
 1. **`Pending`** — never runs; uncoercible by anything.
 2. **`Skip()`** — always skipped at runtime, regardless of other filters.
 3. **Programmatic `Focus`** — always applies and forces a **non-zero exit**. CLI filters only narrow the focused subset.
-4. **CLI filters** (`--label-filter`, `--focus-file`/`--skip-file`, `--focus`/`--skip`) are **ANDed** — a spec must satisfy all of them.
+4. **CLI filters** (`--label-filter`, `--focus-file`/`--skip-file`, `--focus`/`--skip`, `--focus-failures`) are **ANDed** — a spec must satisfy all of them.
 
 ## Catching filtering mistakes
 

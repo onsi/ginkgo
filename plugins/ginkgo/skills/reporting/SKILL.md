@@ -30,6 +30,7 @@ ginkgo -r --json-report=report.json --output-dir=./.reports
 - **`--json-report` is native and richest** — an array of `types.Report`, each with `SpecReports[]` of `types.SpecReport` ([godoc](https://pkg.go.dev/github.com/onsi/ginkgo/v2/types)); build tooling against the `types` package.
 - `--junit-report=x.xml`, `--teamcity-report=x`, `--gojson-report=x.go.json` exist for external CI but **lose Ginkgo metadata** — use them to feed a system, not to diagnose. (JUnit maps a `Label("owner:XYZ")` to the `Owner` attribute.)
 - `--output-dir=DIR` collects all files in one place; under `-r` all suites **merge into one report file**. `--keep-separate-reports` writes one `PACKAGE_report.json` per package instead.
+- **Captured output is capped** at 10MB per spec for `GinkgoWriter` and 10MB for stdout/stderr: past that Ginkgo keeps the first and last halves and marks the gap `…[N bytes truncated, see --output-capture-limit]…` (also in the report). `--output-capture-limit=50MB` raises it; `=0` removes it.
 - **Every machine-readable report embeds the full `-vv` timeline regardless of console verbosity.** Run the suite quiet and mine the file — you don't need `-vv` on the console to get rich detail in the report.
 
 ## Programmatic reporting nodes

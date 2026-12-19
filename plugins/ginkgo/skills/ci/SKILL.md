@@ -49,6 +49,8 @@ Point reports and profiles at one directory and upload it as a build artifact:
 
 - `--output-dir=.ginkgo-report` collects the JSON report (and, under `-r`, merges all suites into one `report.json`) plus coverage/profiles into one place. → `ginkgo:reporting` for `--keep-separate-reports` and the other formats.
 - `--junit-report=junit.xml` *additionally* if your CI system renders JUnit — but keep `--json-report` as the source of truth; JUnit loses Ginkgo metadata.
+- `--gocoverdir=DIR` additionally has every process write Go binary coverage data (for `go tool covdata`) to `DIR` and implies `--cover`; `GOCOVERDIR` is ignored by test binaries, so pass the flag, not the env var. It isn't placed under `--output-dir`.
+- To retry only what failed, keep `report.json` and rerun with `--focus-failures=report.json` (→ `ginkgo:filtering`).
 - An agent or human then diagnoses failures straight from `report.json` with `jq` → `ginkgo:debugging-failures`.
 
 ## CI-friendly console output

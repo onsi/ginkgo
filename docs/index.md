@@ -3124,7 +3124,7 @@ Label sets are helpful for organizing and filtering large spec suites in which d
 
 ##### Listing Labels
 
-You can list the labels used in a given package using the `ginkgo labels` subcommand.  This does a simple/naive scan of your test files for calls to `Label` and returns any labels it finds.
+You can list the labels used in a given package using the `ginkgo labels` subcommand.  This does a simple/naive scan of your test files for calls to `Label` and returns any labels it finds.  Unlike `ginkgo -r` and `ginkgo ./...`, which [skip packages that build tags exclude](#running-multiple-suites), `ginkgo labels` compiles nothing, has no `--tags` and so lists the labels of every package it finds.
 
 You can iterate on different filters quickly with `ginkgo --dry-run -v --label-filter=FILTER`.  This will cause Ginkgo to tell you which specs it will run for a given filter without actually running anything.
 
@@ -3247,7 +3247,7 @@ The argument passed to `--focus-file`/`--skip-file` is a file filter and takes o
 
 You can specify multiple comma-separated `LINE` and `LINE1-LINE2` arguments in a single `--focus-file/--skip-file` (e.g. `--focus-file=foo:1,2,10-12` will apply filters for line 1, line 2, and the range [10-12)).  To specify multiple files, pass in multiple `--focus-file` or `--skip-file` flags.
 
-A `LINE` selects the nearest node declared at or above that line in the file - any node: a container (`Describe`, `Context`, ...), a subject (`It`, ...) or a setup node (`BeforeEach`, `AfterEach`, ...) - and runs every spec that contains that node.  An `It` selects its spec, a container selects the specs inside it, and a setup node selects the specs it applies to.  This means you can hand Ginkgo the line that a failure reports - which is inside the `It`'s body - and it will run that spec.  A line above every node in a file selects nothing.  If `FILE_REGEX` matches several files, the nearest node is found separately in each.  `LINE1-LINE2` ranges are not resolved this way: they only match nodes constructed at a line within the range.
+A `LINE` selects the nearest node declared at or above that line in the file - any node: a container (`Describe`, `Context`, ...), a subject (`It`, ...) or a setup node (`BeforeEach`, `AfterEach`, ...) - and runs every spec that contains that node.  An `It` selects its spec, a container selects the specs inside it, and a setup node selects the specs it applies to.  This means you can hand Ginkgo the line that a failure reports - which is inside the `It`'s body - and it will run that spec.  A line above every node in a file selects nothing.  If `FILE_REGEX` matches several files, the nearest node is found separately in each.  `LINE1-LINE2` ranges are not resolved this way: they only match nodes constructed at a line within the range.  (A range one line wide, such as `13-14`, is the same as the single line `13`.)
 
 Ginkgo doesn't know where a node's body ends, so a line in blank space after a node, or in a helper function or other code outside any node, selects the nearest node above it.
 
@@ -3298,7 +3298,7 @@ ginkgo -r --focus-failures=report.json ./...
 
 `--focus-failures` runs only the specs the report records as failed, panicked, timed out, interrupted or aborted.  Specs that passed, were skipped or were pending don't count.  The path is relative to the directory you run `ginkgo` in; when you run a test binary directly with `-ginkgo.focus-failures` it is relative to the binary's working directory.
 
-Each suite takes only its own entries from the report, identifying them by the suite's path.  A report written in another checkout (a git worktree, say, or a CI machine) works too: failing an exact match, Ginkgo takes the entries whose recorded path ends with the suite's path within its module (the nearest directory above it that holds a `go.mod`).  If entries come from differently named module directories, only the one named like yours counts, and a suite in the module's root package always requires that name.  A lone entry from a differently named directory (a worktree) must also carry the suite's description.
+Each suite takes only its own entries from the report, identifying them by the suite's path.  A report written in another checkout (a git worktree, say, or a CI machine) works too: failing an exact match, Ginkgo takes the entries whose recorded path ends with the suite's path within its module (the nearest directory above it that holds a `go.mod`).  If entries come from differently named module directories, only the one named like yours counts, and a suite in the module's root package always requires that name.  A lone entry from a differently named directory (a worktree) must also have the suite's description, unless it has none because the suite never ran.
 
 Within those entries, a spec matches a recorded failure when its container and `It` texts agree and its `It` is at the same file and line - and if several specs have the same texts and the same location, they all rerun.  If you've moved the spec since, the text alone is enough - as long as no other spec in the suite has the same text.  When several do, Ginkgo can't tell which one failed, so it warns and doesn't rerun any of them.
 
@@ -3306,7 +3306,7 @@ A few cases are worth knowing about:
 
 - A recorded failure that no longer matches any spec (perhaps you renamed or deleted it) is reported with a warning and otherwise ignored.
 - If the report records no failures for a suite, Ginkgo runs none of its specs and says so, rather than running all of them.  The suite passes with 0 specs run, just as it would if `--focus` matched nothing.
-- If a suite-level node (`BeforeSuite`, `AfterSuite` and the like) failed, or the suite didn't run at all (for example because an earlier suite failed and `--keep-going` wasn't set), every spec in that suite counts as a failure.
+- If a suite-level node (`BeforeSuite`, `AfterSuite` and the like) failed, or the suite didn't run at all (it failed to compile, say, or an earlier suite failed and `--keep-going` wasn't set), every spec in that suite counts as a failure.
 - A missing or unreadable report is a configuration error, and nothing runs.
 - `--focus-failures` takes one report.  Ginkgo merges the reports of a `-r` run into one file, but with `--keep-separate-reports` each suite writes its own, so pass a combined report instead (or run each suite with its own).
 
@@ -3996,7 +3996,7 @@ ginkgo <flags> ./...
 
 Now Ginkgo will walk the file tree and search for spec suites.  It will compile any it finds and run them.
 
-As with `go test ./...`, a recursive walk skips a package whose files are all excluded by build constraints, such as a package guarded by `//go:build e2e` when you don't pass `--tags=e2e`.  Ginkgo takes the tags from `--tags`, or from `-tags` in `GOFLAGS` when you omit it.  A package you name explicitly is not skipped, so `ginkgo ./e2e` fails to compile without the tag, as `go test ./e2e` does.
+As with `go test ./...`, a recursive walk (`ginkgo -r` or `ginkgo ./...`, and likewise `ginkgo build` and `ginkgo watch`) skips a package whose files are all excluded by build constraints, such as a package guarded by `//go:build e2e` when you don't pass `--tags=e2e`.  Ginkgo takes the tags from `--tags`, or from `-tags` in `GOFLAGS` when you omit it.  A package you name explicitly is not skipped, so `ginkgo ./e2e` fails to compile without the tag, as `go test ./e2e` does.
 
 When there are multiple suites to run, Ginkgo attempts to compile the suites in parallel but **always** runs them sequentially.  You can control the number of parallel compilation workers using the `ginkgo --compilers=N` flag, by default Ginkgo runs as many compilers as you have cores.
 

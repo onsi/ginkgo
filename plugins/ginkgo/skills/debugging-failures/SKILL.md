@@ -85,7 +85,7 @@ jq '.[0].SpecReports | map([(.ContainerHierarchyTexts+[.LeafNodeText])|join(" ")
 ## Reproduce, then narrow
 
 - Every run prints its **random seed**. Reproduce the exact order with `ginkgo --seed=N`.
-- Narrow to the failing spec with `--focus="<regex over the full name>"` or `--focus-file=file:line` (→ `ginkgo:filtering`). Avoid committing `FIt`.
+- Narrow to the failing spec with `--focus="<regex over the full name>"` or `--focus-file=file:line` (the failure's own line works), or rerun only last run's failures with `--focus-failures=report.json` (→ `ginkgo:filtering`). Avoid committing `FIt`.
 - Re-run the one spec with `-v` (or `-vv --trace`) for the full inline **timeline** — `By` steps, `GinkgoWriter` output, and the failure point in execution order. Reserve this verbosity for a specific elusive spec; it's noise across a whole suite.
 
 ## When teardown destroys the evidence
