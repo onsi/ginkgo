@@ -127,6 +127,10 @@ func writeBackup(path string, data []byte) (string, error) {
 }
 
 func updateFile(path string, data []byte, eliminations [][]int64) error {
+	if err := validateEliminations(data, eliminations); err != nil {
+		return err
+	}
+
 	to, err := os.Create(path)
 	if err != nil {
 		return fmt.Errorf("error opening file for writing '%s': %w\n", path, err)
@@ -155,8 +159,24 @@ func updateFile(path string, data []byte, eliminations [][]int64) error {
 	return nil
 }
 
+// validateEliminations runs before the file is truncated, so a bad range can never cost the user their file.
+func validateEliminations(data []byte, eliminations [][]int64) error {
+	var cursor int64
+	for _, eliminationRange := range eliminations {
+		position, length := eliminationRange[0]-1, eliminationRange[1]
+		if position < cursor || length < 0 || position+length > int64(len(data)) {
+			return fmt.Errorf("invalid range to eliminate: %d bytes at offset %d", length, position)
+		}
+		cursor = position + length
+	}
+	return nil
+}
+
 func scanForFocus(file *ast.File, data []byte) (eliminations [][]int64) {
 	packages := ginkgoPackageNames(file)
+	// Dot imports are file-scoped: a bare Focus is the decorator only in a file that dot-imports Ginkgo,
+	// anywhere else it is the user's own identifier.
+	dotImported := dotImportsFocus(file)
 
 	ast.Inspect(file, func(n ast.Node) bool {
 		c, ok := n.(*ast.CallExpr)
@@ -168,11 +188,13 @@ func scanForFocus(file *ast.File, data []byte) (eliminations [][]int64) {
 			eliminations = append(eliminations, []int64{int64(i.Pos()), 1})
 		}
 
+		var focusArgs []int
 		for idx, arg := range c.Args {
-			if i := ginkgoIdent(arg, packages); i != nil && i.Name == "Focus" {
-				eliminations = append(eliminations, focusDecoratorElimination(c, idx, data))
+			if isFocusDecorator(arg, packages, dotImported) {
+				focusArgs = append(focusArgs, idx)
 			}
 		}
+		eliminations = append(eliminations, focusDecoratorEliminations(c, focusArgs, data)...)
 
 		return true
 	})
@@ -220,30 +242,88 @@ func ginkgoIdent(expr ast.Expr, packages map[string]bool) *ast.Ident {
 	return nil
 }
 
-// focusDecoratorElimination removes the Focus argument at idx, along with the comma that goes with it.
-func focusDecoratorElimination(c *ast.CallExpr, idx int, data []byte) []int64 {
-	start, end := int64(c.Args[idx].Pos()), int64(c.Args[idx].End())
-
-	if idx == len(c.Args)-1 && idx > 0 {
-		// the last argument: remove the comma before it
-		start = int64(c.Args[idx-1].End())
-		return []int64{start, end - start}
+func dotImportsFocus(file *ast.File) bool {
+	for _, spec := range file.Imports {
+		if spec.Name == nil || spec.Name.Name != "." {
+			continue
+		}
+		switch strings.Trim(spec.Path.Value, "\"`") {
+		case "github.com/onsi/ginkgo/v2", "github.com/onsi/ginkgo/v2/dsl/decorators":
+			return true
+		}
 	}
+	return false
+}
 
-	// remove the comma after it, if it has one, and the spaces up to the next argument
-	offset := end - 1
-	for offset < int64(len(data)) && isSpace(data[offset], true) {
-		offset++
+func isFocusDecorator(arg ast.Expr, packages map[string]bool, dotImported bool) bool {
+	switch e := arg.(type) {
+	case *ast.Ident:
+		return dotImported && e.Name == "Focus"
+	case *ast.SelectorExpr:
+		x, ok := e.X.(*ast.Ident)
+		return ok && packages[x.Name] && e.Sel.Name == "Focus"
 	}
-	if offset < int64(len(data)) && data[offset] == ',' {
-		offset++
-		for offset < int64(len(data)) && isSpace(data[offset], false) {
+	return false
+}
+
+// Each run of adjacent Focus arguments is removed as one range: the ranges must not overlap
+// because updateFile copies the data between them in order.
+func focusDecoratorEliminations(c *ast.CallExpr, focusArgs []int, data []byte) (eliminations [][]int64) {
+	for i := 0; i < len(focusArgs); {
+		first, last := focusArgs[i], focusArgs[i]
+		for i++; i < len(focusArgs) && focusArgs[i] == last+1; i++ {
+			last = focusArgs[i]
+		}
+
+		start, end := int64(c.Args[first].Pos()), int64(c.Args[last].End())
+
+		if last == len(c.Args)-1 && first > 0 {
+			// the last arguments: remove the comma before them
+			start = int64(c.Args[first-1].End())
+			eliminations = append(eliminations, []int64{start, end - start})
+			continue
+		}
+
+		// remove the comma after them, if there is one, and the spaces up to the next argument
+		offset := end - 1
+		for offset < int64(len(data)) && isSpace(data[offset], true) {
 			offset++
 		}
-		end = offset + 1
-	}
+		if offset < int64(len(data)) && data[offset] == ',' {
+			offset++
+			for offset < int64(len(data)) && isSpace(data[offset], false) {
+				offset++
+			}
+			if newline := lineBreakLength(data, offset); newline > 0 && startsOwnLine(data, start-1) {
+				// the arguments fill their lines: take the lines whole
+				for start > 1 && isSpace(data[start-2], false) {
+					start--
+				}
+				offset += newline
+			}
+			end = offset + 1
+		}
 
-	return []int64{start, end - start}
+		eliminations = append(eliminations, []int64{start, end - start})
+	}
+	return eliminations
+}
+
+func lineBreakLength(data []byte, offset int64) int64 {
+	switch {
+	case offset < int64(len(data)) && data[offset] == '\n':
+		return 1
+	case offset+1 < int64(len(data)) && data[offset] == '\r' && data[offset+1] == '\n':
+		return 2
+	}
+	return 0
+}
+
+func startsOwnLine(data []byte, offset int64) bool {
+	for offset > 0 && isSpace(data[offset-1], false) {
+		offset--
+	}
+	return offset == 0 || data[offset-1] == '\n'
 }
 
 func isSpace(b byte, orNewline bool) bool {

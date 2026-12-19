@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"go/format"
 	"os"
 	"path/filepath"
 	"strings"
@@ -778,6 +779,51 @@ var _ = Describe("Subcommand", func() {
 			Ω(namedImport).Should(ContainSubstring("options{Focus: true}"))
 			Ω(namedImport).Should(ContainSubstring(`(page{}).Focus("#name")`))
 		})
+
+		It("should remove repeated Focus decorators without leaving a stray comma", func() {
+			fm.MountFixture("unfocus_scope")
+
+			session := startGinkgo(fm.PathTo("unfocus_scope"), "--no-color")
+			Eventually(session).Should(gexec.Exit(types.GINKGO_FOCUS_EXIT_CODE))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring("Ran 6 of 7 Specs"))
+
+			session = startGinkgo(fm.PathTo("unfocus_scope"), "unfocus")
+			Eventually(session).Should(gexec.Exit(0))
+
+			session = startGinkgo(fm.PathTo("unfocus_scope"), "--no-color")
+			Eventually(session).Should(gexec.Exit(0))
+			output := string(session.Out.Contents())
+			Ω(output).Should(ContainSubstring("Ran 7 of 7 Specs"))
+			Ω(output).ShouldNot(ContainSubstring("Detected Programmatic Focus"))
+
+			repeated := fm.ContentOf("unfocus_scope", "repeated_focus_fixture_test.go")
+			Ω(repeated).Should(ContainSubstring(`It("twolast", func() {})`))
+			Ω(repeated).Should(ContainSubstring(`It("threelast", func() {})`))
+			Ω(repeated).Should(ContainSubstring(`It("twofirst", func() {})`))
+			Ω(repeated).Should(ContainSubstring(`It("split", Label("a"), func() {})`))
+			Ω(repeated).Should(ContainSubstring("It(\"ownlines\",\n\t\tfunc() {},\n\t)"))
+			Ω(repeated).ShouldNot(MatchRegexp(`\bFocus\b`))
+
+			By("leaving the file gofmt-clean")
+			formatted, err := format.Source([]byte(repeated))
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(string(formatted)).Should(Equal(repeated))
+		})
+
+		DescribeTable("should leave a Focus identifier alone in a file that does not dot-import Ginkgo V2",
+			func(file string, usage string) {
+				fm.MountFixture("unfocus_scope")
+
+				session := startGinkgo(fm.PathTo("unfocus_scope"), "unfocus")
+				Eventually(session).Should(gexec.Exit(0))
+
+				original := fm.ContentOfFixture("unfocus_scope", file)
+				Ω(original).Should(ContainSubstring(usage))
+				Ω(fm.ContentOf("unfocus_scope", file)).Should(Equal(original))
+			},
+			Entry("a file with no Ginkgo import", "plain/plain.go", "f(Focus)"),
+			Entry("a file that dot-imports Ginkgo V1, which has no Focus", "plain/v1_dot_import.go", "f(1, Focus)"),
+		)
 
 		It("should ignore the 'vendor' folder", func() {
 			fm.MountFixture("focused_with_vendor")
