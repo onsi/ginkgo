@@ -1,6 +1,8 @@
 package integration_test
 
 import (
+	"os"
+	"regexp"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -67,6 +69,17 @@ var _ = Describe("Repeat", func() {
 				//it should change the random seed between each test
 				randomSeeds := extractRandomSeeds(string(session.Out.Contents()))
 				Ω(randomSeeds[0]).ShouldNot(Equal(randomSeeds[1]))
+			})
+
+			It("prints the compiler's output once, not on every attempt", func() {
+				session := startGinkgo(fm.PathTo("eventually_failing"), "--repeat=1", "--no-color", "--work")
+				Eventually(session).Should(gexec.Exit(0))
+
+				output := string(session.Out.Contents())
+				Ω(output).Should(ContainSubstring("This was attempt 1 of 2"))
+				workDirs := regexp.MustCompile(`WORK=(\S+)`).FindAllStringSubmatch(output, -1)
+				Ω(workDirs).Should(HaveLen(1))
+				DeferCleanup(os.RemoveAll, workDirs[0][1])
 			})
 		})
 

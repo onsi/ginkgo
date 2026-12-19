@@ -302,7 +302,7 @@ func RunScenarioWithGinkgoInternals(stopwatch *gmeasure.Stopwatch, settings Scen
 			for suite := range compile {
 				if !suite.State.Is(internal.TestSuiteStateCompiled) {
 					subStopwatch := stopwatch.NewStopwatch()
-					suite = internal.CompileSuite(suite, goFlagsConfig, false)
+					suite = internal.CompileSuite(suite, goFlagsConfig, false, os.Stdout)
 					subStopwatch.Record("compile-test: "+suite.PackageName, annotation)
 					Ω(suite.CompilationError).Should(BeNil())
 				}

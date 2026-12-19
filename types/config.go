@@ -95,6 +95,7 @@ type ReporterConfig struct {
 	ShowNodeEvents bool
 	GithubOutput   bool
 	SilenceSkips   bool
+	Mute           bool
 	ForceNewlines  bool
 	FdOutput       bool
 
@@ -362,6 +363,8 @@ var ReporterConfigFlags = GinkgoFlags{
 		Usage: "If set, default reporter prints easier to manage output in Github Actions."},
 	{KeyPath: "R.SilenceSkips", Name: "silence-skips", SectionKey: "output",
 		Usage: "If set, default reporter will not print out skipped tests."},
+	{KeyPath: "R.Mute", Name: "mute", SectionKey: "output",
+		Usage: "If set, Ginkgo's default reporter prints nothing, and `ginkgo` and `ginkgo run` print nothing of their own except errors.  Report files are still written, and a serial run still shows what your reporting nodes and specs print.  `ginkgo watch` still prints its own status lines."},
 	{KeyPath: "R.ForceNewlines", Name: "force-newlines", SectionKey: "output",
 		Usage: "If set, default reporter will ensure a newline appears after each test."},
 	{KeyPath: "R.FdOutput", Name: "fd", SectionKey: "output",

@@ -2,6 +2,7 @@ package run
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -41,7 +42,7 @@ func BuildRunCommand() command.Command {
 			command.AbortIfErrors("Ginkgo detected configuration issues:", errors)
 
 			if types.ReconcileFdOutputConfiguration(reporterConfig, &suiteConfig, &cliConfig) {
-				fmt.Println("--fd is incompatible with parallel runs (-p/-procs) and -randomize-all; ignoring those flags and running specs in series, in declaration order.")
+				fmt.Fprintln(internal.ChatterWriter(reporterConfig), "--fd is incompatible with parallel runs (-p/-procs) and -randomize-all; ignoring those flags and running specs in series, in declaration order.")
 			}
 
 			runner := &SpecRunner{
@@ -77,12 +78,17 @@ func (r *SpecRunner) RunSpecs(args []string, additionalArgs []string) {
 	suites = suites.WithoutState(internal.TestSuiteStateSkippedByFilter)
 	internal.AssignReportPrefixes(suites)
 
-	internal.VerifyCLIAndFrameworkVersion(suites)
+	chatter := internal.ChatterWriter(r.reporterConfig)
+	errorsOut := io.Writer(os.Stdout)
+	if r.reporterConfig.Mute {
+		errorsOut = os.Stderr
+	}
+	internal.VerifyCLIAndFrameworkVersion(suites, errorsOut)
 
 	if len(skippedSuites) > 0 {
-		fmt.Println("Will skip:")
+		fmt.Fprintln(chatter, "Will skip:")
 		for _, skippedSuite := range skippedSuites {
-			fmt.Println("  " + skippedSuite.Path)
+			fmt.Fprintln(chatter, "  "+skippedSuite.Path)
 		}
 	}
 
@@ -115,7 +121,7 @@ OUTER_LOOP:
 		}
 
 		opc := internal.NewOrderedParallelCompiler(r.cliConfig.ComputedNumCompilers())
-		opc.StartCompiling(suites, r.goFlagsConfig, false)
+		opc.StartCompiling(suites, r.goFlagsConfig, false, chatter)
 
 	SUITE_LOOP:
 		for {
@@ -131,12 +137,12 @@ OUTER_LOOP:
 			}
 
 			if suites[suiteIdx].State.Is(internal.TestSuiteStateSkippedDueToEmptyCompilation) {
-				fmt.Printf("Skipping %s (no test files)\n", suite.Path)
+				fmt.Fprintf(chatter, "Skipping %s (no test files)\n", suite.Path)
 				continue SUITE_LOOP
 			}
 
 			if suites[suiteIdx].State.Is(internal.TestSuiteStateFailedToCompile) {
-				fmt.Println(suites[suiteIdx].CompilationError.Error())
+				fmt.Fprintln(errorsOut, suites[suiteIdx].CompilationError.Error())
 				if !r.cliConfig.KeepGoing {
 					opc.StopAndDrain()
 				}
@@ -163,15 +169,15 @@ OUTER_LOOP:
 
 		if suites.CountWithState(internal.TestSuiteStateFailureStates...) > 0 {
 			if iteration > 0 {
-				fmt.Printf("\nTests failed on attempt #%d\n\n", iteration+1)
+				fmt.Fprintf(chatter, "\nTests failed on attempt #%d\n\n", iteration+1)
 			}
 			break OUTER_LOOP
 		}
 
 		if r.cliConfig.UntilItFails {
-			fmt.Printf("\nAll tests passed...\nWill keep running them until they fail.\nThis was attempt #%d\n%s\n", iteration+1, orcMessage(iteration+1))
+			fmt.Fprintf(chatter, "\nAll tests passed...\nWill keep running them until they fail.\nThis was attempt #%d\n%s\n", iteration+1, orcMessage(iteration+1))
 		} else if r.cliConfig.Repeat > 0 && iteration < r.cliConfig.Repeat {
-			fmt.Printf("\nAll tests passed...\nThis was attempt %d of %d.\n", iteration+1, r.cliConfig.Repeat+1)
+			fmt.Fprintf(chatter, "\nAll tests passed...\nThis was attempt %d of %d.\n", iteration+1, r.cliConfig.Repeat+1)
 		} else {
 			break OUTER_LOOP
 		}
@@ -183,27 +189,39 @@ OUTER_LOOP:
 	messages, err := internal.FinalizeProfilesAndReportsForSuites(suites, r.cliConfig, r.suiteConfig, r.reporterConfig, r.goFlagsConfig)
 	command.AbortIfError("could not finalize profiles:", err)
 	for _, message := range messages {
-		fmt.Println(message)
+		fmt.Fprintln(chatter, message)
 	}
 
-	fmt.Printf("\nGinkgo ran %d %s in %s\n", len(suites), internal.PluralizedWord("suite", "suites", len(suites)), time.Since(t))
+	fmt.Fprintf(chatter, "\nGinkgo ran %d %s in %s\n", len(suites), internal.PluralizedWord("suite", "suites", len(suites)), time.Since(t))
+
+	if r.reporterConfig.Mute {
+		if notice := internal.MutedRunNotice(suites, r.interruptHandler.Status().Interrupted()); notice != "" {
+			fmt.Fprintln(os.Stderr, notice)
+		}
+	}
 
 	if suites.CountWithState(internal.TestSuiteStateFailureStates...) == 0 {
 		if suites.AnyHaveProgrammaticFocus() && strings.TrimSpace(os.Getenv("GINKGO_EDITOR_INTEGRATION")) == "" {
-			fmt.Printf("Test Suite Passed\n")
-			fmt.Printf("Detected Programmatic Focus - setting exit status to %d\n", types.GINKGO_FOCUS_EXIT_CODE)
+			fmt.Fprintf(chatter, "Test Suite Passed\n")
+			if r.reporterConfig.Mute {
+				fmt.Fprintf(os.Stderr, "Detected Programmatic Focus - setting exit status to %d\n", types.GINKGO_FOCUS_EXIT_CODE)
+			} else {
+				fmt.Printf("Detected Programmatic Focus - setting exit status to %d\n", types.GINKGO_FOCUS_EXIT_CODE)
+			}
 			command.Abort(command.AbortDetails{ExitCode: types.GINKGO_FOCUS_EXIT_CODE})
 		} else {
-			fmt.Printf("Test Suite Passed\n")
+			fmt.Fprintf(chatter, "Test Suite Passed\n")
 			command.Abort(command.AbortDetails{})
 		}
 	} else {
-		fmt.Fprintln(formatter.ColorableStdOut, "")
-		if len(suites) > 1 && suites.CountWithState(internal.TestSuiteStateFailureStates...) > 0 {
-			fmt.Fprintln(formatter.ColorableStdOut,
-				internal.FailedSuitesReport(suites, formatter.NewWithNoColorBool(r.reporterConfig.NoColor)))
+		if !r.reporterConfig.Mute {
+			fmt.Fprintln(formatter.ColorableStdOut, "")
+			if len(suites) > 1 && suites.CountWithState(internal.TestSuiteStateFailureStates...) > 0 {
+				fmt.Fprintln(formatter.ColorableStdOut,
+					internal.FailedSuitesReport(suites, formatter.NewWithNoColorBool(r.reporterConfig.NoColor)))
+			}
+			fmt.Printf("Test Suite Failed\n")
 		}
-		fmt.Printf("Test Suite Failed\n")
 		command.Abort(command.AbortDetails{ExitCode: 1})
 	}
 }

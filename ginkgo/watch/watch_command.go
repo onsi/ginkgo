@@ -2,6 +2,7 @@ package watch
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"time"
 
@@ -73,7 +74,7 @@ func (w *SpecWatcher) WatchSpecs(args []string, additionalArgs []string) {
 	suites := internal.FindSuites(args, w.cliConfig, false).WithoutState(internal.TestSuiteStateSkippedByFilter)
 	internal.AssignReportPrefixes(suites)
 
-	internal.VerifyCLIAndFrameworkVersion(suites)
+	internal.VerifyCLIAndFrameworkVersion(suites, os.Stdout)
 
 	if len(suites) == 0 {
 		command.AbortWith("Found no test suites")
@@ -167,7 +168,7 @@ func (w *SpecWatcher) finalize(suites internal.TestSuites) {
 }
 
 func (w *SpecWatcher) compileAndRun(suite internal.TestSuite, additionalArgs []string) internal.TestSuite {
-	suite = internal.CompileSuite(suite, w.goFlagsConfig, false)
+	suite = internal.CompileSuite(suite, w.goFlagsConfig, false, os.Stdout)
 	if suite.State.Is(internal.TestSuiteStateFailedToCompile) {
 		fmt.Println(suite.CompilationError.Error())
 		return suite

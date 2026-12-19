@@ -41,10 +41,10 @@ func buildSpecs(args []string, cliConfig types.CLIConfig, goFlagsConfig types.Go
 		command.AbortWith("Found no test suites")
 	}
 
-	internal.VerifyCLIAndFrameworkVersion(suites)
+	internal.VerifyCLIAndFrameworkVersion(suites, os.Stdout)
 
 	opc := internal.NewOrderedParallelCompiler(cliConfig.ComputedNumCompilers())
-	opc.StartCompiling(suites, goFlagsConfig, true)
+	opc.StartCompiling(suites, goFlagsConfig, true, os.Stdout)
 
 	for {
 		suiteIdx, suite := opc.Next()
