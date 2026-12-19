@@ -810,7 +810,7 @@ var _ = Describe("Subcommand", func() {
 			Ω(string(formatted)).Should(Equal(repeated))
 		})
 
-		DescribeTable("should leave a Focus identifier alone in a file that does not dot-import Ginkgo V2",
+		DescribeTable("should leave Focus and FIt identifiers alone in a file that does not dot-import Ginkgo",
 			func(file string, usage string) {
 				fm.MountFixture("unfocus_scope")
 
@@ -823,7 +823,18 @@ var _ = Describe("Subcommand", func() {
 			},
 			Entry("a file with no Ginkgo import", "plain/plain.go", "f(Focus)"),
 			Entry("a file that dot-imports Ginkgo V1, which has no Focus", "plain/v1_dot_import.go", "f(1, Focus)"),
+			Entry("a file that declares its own FIt", "ownf/own_f.go", `FIt("focused", 1)`),
 		)
+
+		It("should rename a bare FIt in a file that dot-imports Ginkgo V1", func() {
+			fm.MountFixture("unfocus_scope")
+
+			session := startGinkgo(fm.PathTo("unfocus_scope"), "unfocus")
+			Eventually(session).Should(gexec.Exit(0))
+
+			Ω(fm.ContentOfFixture("unfocus_scope", "plain/v1_focused_call.go")).Should(ContainSubstring(`FIt("focused"`))
+			Ω(fm.ContentOf("unfocus_scope", "plain/v1_focused_call.go")).Should(ContainSubstring(`= It("focused"`))
+		})
 
 		It("should ignore the 'vendor' folder", func() {
 			fm.MountFixture("focused_with_vendor")

@@ -177,6 +177,7 @@ func scanForFocus(file *ast.File, data []byte) (eliminations [][]int64) {
 	// Dot imports are file-scoped: a bare Focus is the decorator only in a file that dot-imports Ginkgo,
 	// anywhere else it is the user's own identifier.
 	dotImported := dotImportsFocus(file)
+	dotFocused := dotImportedFocusedNames(file)
 
 	ast.Inspect(file, func(n ast.Node) bool {
 		c, ok := n.(*ast.CallExpr)
@@ -184,7 +185,7 @@ func scanForFocus(file *ast.File, data []byte) (eliminations [][]int64) {
 			return true
 		}
 
-		if i := ginkgoIdent(c.Fun, packages); i != nil && isFocus(i.Name) {
+		if i := focusedCallIdent(c.Fun, packages, dotFocused); i != nil {
 			eliminations = append(eliminations, []int64{int64(i.Pos()), 1})
 		}
 
@@ -229,17 +230,42 @@ func ginkgoPackageNames(file *ast.File) map[string]bool {
 	return names
 }
 
-// ginkgoIdent returns the identifier in `Name` or `pkg.Name`, where pkg is one of the Ginkgo packages.
-func ginkgoIdent(expr ast.Expr, packages map[string]bool) *ast.Ident {
-	switch e := expr.(type) {
+// focusedCallIdent returns the identifier of a call to an F-function: `pkg.FIt` for one of the Ginkgo packages,
+// or a bare `FIt` that a dot import of a Ginkgo package provides.
+func focusedCallIdent(fun ast.Expr, packages map[string]bool, dotFocused map[string]bool) *ast.Ident {
+	switch e := fun.(type) {
 	case *ast.Ident:
-		return e
+		if dotFocused[e.Name] {
+			return e
+		}
 	case *ast.SelectorExpr:
-		if x, ok := e.X.(*ast.Ident); ok && packages[x.Name] {
+		if x, ok := e.X.(*ast.Ident); ok && packages[x.Name] && isFocus(e.Sel.Name) {
 			return e.Sel
 		}
 	}
 	return nil
+}
+
+// The F-functions each package exports: Ginkgo V1 has FIt and friends, but no Focus decorator or FDescribeTableSubtree.
+var focusedNamesByPackage = map[string][]string{
+	"github.com/onsi/ginkgo":                  {"FDescribe", "FContext", "FWhen", "FIt", "FSpecify"},
+	"github.com/onsi/ginkgo/extensions/table": {"FDescribeTable", "FEntry"},
+	"github.com/onsi/ginkgo/v2":               {"FDescribe", "FContext", "FWhen", "FIt", "FSpecify", "FDescribeTable", "FDescribeTableSubtree", "FEntry"},
+	"github.com/onsi/ginkgo/v2/dsl/core":      {"FDescribe", "FContext", "FWhen", "FIt", "FSpecify"},
+	"github.com/onsi/ginkgo/v2/dsl/table":     {"FDescribeTable", "FDescribeTableSubtree", "FEntry"},
+}
+
+func dotImportedFocusedNames(file *ast.File) map[string]bool {
+	names := map[string]bool{}
+	for _, spec := range file.Imports {
+		if spec.Name == nil || spec.Name.Name != "." {
+			continue
+		}
+		for _, name := range focusedNamesByPackage[strings.Trim(spec.Path.Value, "\"`")] {
+			names[name] = true
+		}
+	}
+	return names
 }
 
 func dotImportsFocus(file *ast.File) bool {
