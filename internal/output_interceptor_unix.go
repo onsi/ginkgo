@@ -12,9 +12,10 @@ import (
 
 func NewOutputInterceptor() OutputInterceptor {
 	return &genericOutputInterceptor{
-		interceptedContent: make(chan string),
+		interceptedContent: make(chan *BoundedBuffer),
 		pipeChannel:        make(chan pipePair),
 		shutdown:           make(chan any),
+		limit:              defaultOutputCaptureLimit(),
 		implementation:     &dupSyscallOutputInterceptorImpl{},
 	}
 }

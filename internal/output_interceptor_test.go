@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -22,7 +23,7 @@ var _ = Describe("OutputInterceptor", Label("SLOW"), func() {
 				interceptor.StartInterceptingOutput()
 				fmt.Println("hi stdout")
 				fmt.Fprintln(os.Stderr, "hi stderr")
-				output := interceptor.StopInterceptingAndReturnOutput()
+				output := interceptor.StopInterceptingAndReturnOutput().String()
 				Ω(output).Should(Equal("hi stdout\nhi stderr\n"))
 			}
 		})
@@ -32,7 +33,7 @@ var _ = Describe("OutputInterceptor", Label("SLOW"), func() {
 			interceptor.StartInterceptingOutputAndForwardTo(buffer)
 			fmt.Println("hi stdout")
 			fmt.Fprintln(os.Stderr, "hi stderr")
-			output := interceptor.StopInterceptingAndReturnOutput()
+			output := interceptor.StopInterceptingAndReturnOutput().String()
 			Ω(output).Should(Equal("hi stdout\nhi stderr\n"))
 			Ω(buffer).Should(gbytes.Say("hi stdout\nhi stderr\n"))
 		})
@@ -43,7 +44,7 @@ var _ = Describe("OutputInterceptor", Label("SLOW"), func() {
 				interceptor.StartInterceptingOutput()
 				fmt.Println("hi stdout")
 				fmt.Fprintln(os.Stderr, "hi stderr")
-				output := interceptor.StopInterceptingAndReturnOutput()
+				output := interceptor.StopInterceptingAndReturnOutput().String()
 				Ω(output).Should(Equal("hi stdout\nhi stderr\n"))
 				interceptor.Shutdown()
 			}
@@ -63,7 +64,7 @@ var _ = Describe("OutputInterceptor", Label("SLOW"), func() {
 			// we try to stop here and see that we bail out eventually:
 			outputChan := make(chan string)
 			go func() {
-				outputChan <- interceptor.StopInterceptingAndReturnOutput()
+				outputChan <- interceptor.StopInterceptingAndReturnOutput().String()
 			}()
 			var output string
 			Eventually(outputChan, internal.BAILOUT_TIME*2).Should(Receive(&output))
@@ -73,7 +74,7 @@ var _ = Describe("OutputInterceptor", Label("SLOW"), func() {
 			interceptor.StartInterceptingOutput()
 			fmt.Println("hi stdout, again")
 			fmt.Fprintln(os.Stderr, "hi stderr, again")
-			output = interceptor.StopInterceptingAndReturnOutput()
+			output = interceptor.StopInterceptingAndReturnOutput().String()
 			Ω(output).Should(Equal("hi stdout, again\nhi stderr, again\n"))
 
 			cmd.Process.Kill()
@@ -81,7 +82,7 @@ var _ = Describe("OutputInterceptor", Label("SLOW"), func() {
 			interceptor.StartInterceptingOutput()
 			fmt.Println("hi stdout, once more")
 			fmt.Fprintln(os.Stderr, "hi stderr, once more")
-			output = interceptor.StopInterceptingAndReturnOutput()
+			output = interceptor.StopInterceptingAndReturnOutput().String()
 			Ω(output).Should(Equal("hi stdout, once more\nhi stderr, once more\n"))
 		})
 
@@ -97,11 +98,36 @@ var _ = Describe("OutputInterceptor", Label("SLOW"), func() {
 			interceptor.ResumeIntercepting()
 			fmt.Println("hi stdout")
 			fmt.Fprintln(os.Stderr, "hi stderr")
-			output := interceptor.StopInterceptingAndReturnOutput()
+			output := interceptor.StopInterceptingAndReturnOutput().String()
 
 			Ω(output).Should(Equal("hi stdout\nhi stderr\n"))
 			Ω(output).ShouldNot(ContainSubstring(internal.BAILOUT_MESSAGE))
 			cmd.Process.Kill()
+		})
+
+		It("holds a bounded amount of what it intercepts, even before it is stopped", func() {
+			const chunkSize = 1024 * 1024
+			const chunks = 32
+			chunk := []byte(strings.Repeat("x", chunkSize))
+			liveHeap := func() int64 {
+				runtime.GC()
+				var stats runtime.MemStats
+				runtime.ReadMemStats(&stats)
+				return int64(stats.HeapAlloc)
+			}
+
+			interceptor.SetOutputCaptureLimit(1024)
+			before := liveHeap()
+			interceptor.StartInterceptingOutput()
+			for i := 0; i < chunks; i++ {
+				_, err := os.Stdout.Write(chunk)
+				Ω(err).ShouldNot(HaveOccurred())
+			}
+			Ω(liveHeap() - before).Should(BeNumerically("<", chunkSize*chunks/4))
+
+			output := interceptor.StopInterceptingAndReturnOutput()
+			Ω(output.Len()).Should(Equal(chunkSize * chunks))
+			Ω(output.String()).Should(HaveLen(1024 + len(internal.TruncationMarker(chunkSize*chunks-1024))))
 		})
 
 		It("can start/stop/pause/resume correctly", func() {
@@ -130,7 +156,7 @@ var _ = Describe("OutputInterceptor", Label("SLOW"), func() {
 			fmt.Fprint(os.Stdout, "O-H")
 			fmt.Fprint(os.Stderr, "E-H")
 			interceptor.PauseIntercepting()
-			output := interceptor.StopInterceptingAndReturnOutput()
+			output := interceptor.StopInterceptingAndReturnOutput().String()
 			Ω(output).Should(Equal("O-AE-AO-CE-CO-DE-DO-GE-GO-HE-H"))
 		})
 	}

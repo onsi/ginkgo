@@ -3,12 +3,15 @@ package test_helpers
 import (
 	"io"
 	"sync"
+
+	"github.com/onsi/ginkgo/v2/internal"
 )
 
 type FakeOutputInterceptor struct {
 	intercepting      bool
 	forwardingWriter  io.Writer
 	interceptedOutput string
+	limit             int
 	lock              *sync.Mutex
 }
 
@@ -50,11 +53,19 @@ func (interceptor *FakeOutputInterceptor) ResumeIntercepting() {
 	interceptor.intercepting = true
 }
 
-func (interceptor *FakeOutputInterceptor) StopInterceptingAndReturnOutput() string {
+func (interceptor *FakeOutputInterceptor) StopInterceptingAndReturnOutput() *internal.BoundedBuffer {
 	interceptor.lock.Lock()
 	defer interceptor.lock.Unlock()
 	interceptor.intercepting = false
-	return interceptor.interceptedOutput
+	output := internal.NewBoundedBuffer(interceptor.limit)
+	output.WriteString(interceptor.interceptedOutput)
+	return output
+}
+
+func (interceptor *FakeOutputInterceptor) SetOutputCaptureLimit(limit int) {
+	interceptor.lock.Lock()
+	defer interceptor.lock.Unlock()
+	interceptor.limit = limit
 }
 
 func (interceptor *FakeOutputInterceptor) Shutdown() {

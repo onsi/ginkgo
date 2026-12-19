@@ -7,6 +7,7 @@ package types
 
 import (
 	"flag"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -37,6 +38,7 @@ type SuiteConfig struct {
 	Timeout               time.Duration
 	EmitSpecProgress      bool // this is deprecated but its removal is causing compile issue for some users that were setting it manually
 	OutputInterceptorMode string
+	OutputCaptureLimit    string
 	SourceRoots           []string
 	GracePeriod           time.Duration
 	SleepOnFailure        time.Duration
@@ -44,6 +46,31 @@ type SuiteConfig struct {
 	ParallelProcess int
 	ParallelTotal   int
 	ParallelHost    string
+}
+
+// defaultOutputCaptureLimit is how many bytes of a spec's GinkgoWriter output, and of its stdout/stderr output, Ginkgo keeps unless --output-capture-limit says otherwise
+const defaultOutputCaptureLimit = 10 * 1024 * 1024
+
+var outputCaptureLimitRegexp = regexp.MustCompile(`(?i)^\s*(\d+)\s*(b|kb|mb|gb)?\s*$`)
+
+// ParseOutputCaptureLimit converts an --output-capture-limit value, such as 512KB or 10MB, into bytes.  KB, MB and GB are powers of 1024, "" is the default and 0 means no limit.
+func ParseOutputCaptureLimit(limit string) (int, error) {
+	if strings.TrimSpace(limit) == "" {
+		return defaultOutputCaptureLimit, nil
+	}
+	match := outputCaptureLimitRegexp.FindStringSubmatch(limit)
+	if match == nil {
+		return 0, GinkgoErrors.InvalidOutputCaptureLimitConfiguration(limit)
+	}
+	n, err := strconv.ParseInt(match[1], 10, 64)
+	if err != nil {
+		return 0, GinkgoErrors.InvalidOutputCaptureLimitConfiguration(limit)
+	}
+	multiplier := map[string]int64{"": 1, "b": 1, "kb": 1 << 10, "mb": 1 << 20, "gb": 1 << 30}[strings.ToLower(match[2])]
+	if n > math.MaxInt/multiplier {
+		return 0, GinkgoErrors.InvalidOutputCaptureLimitConfiguration(limit)
+	}
+	return int(n * multiplier), nil
 }
 
 func NewDefaultSuiteConfig() SuiteConfig {
@@ -315,6 +342,8 @@ var SuiteConfigFlags = GinkgoFlags{
 		Usage: "When interrupted, Ginkgo will wait for GracePeriod for the current running node to exit before moving on to the next one."},
 	{KeyPath: "S.OutputInterceptorMode", Name: "output-interceptor-mode", SectionKey: "debug", UsageArgument: "dup, swap, or none",
 		Usage: "If set, ginkgo will use the specified output interception strategy.  Only applies to parallel runs: serial runs never intercept stdout/stderr, and ginkgo warns if this is set in one.  Defaults to dup on unix and swap on windows."},
+	{KeyPath: "S.OutputCaptureLimit", Name: "output-capture-limit", SectionKey: "debug", UsageArgument: "size, e.g. 512KB or 10MB", UsageDefaultValue: "10MB",
+		Usage: "The most output Ginkgo keeps for each spec: of its GinkgoWriter output, and separately of its intercepted stdout/stderr.  The CLI keeps as much of each parallel process's own output.  Past the limit Ginkgo keeps the first and last halves and replaces the middle with a note of how many bytes it dropped.  0 means no limit."},
 
 	{KeyPath: "S.LabelFilter", Name: "label-filter", SectionKey: "filter", UsageArgument: "expression",
 		Usage: "If set, ginkgo will only run specs with labels that match the label-filter.  The passed-in expression can include boolean operations (!, &&, ||, ','), groupings via '()', and regular expressions '/regexp/'.  e.g. '(cat || dog) && !fruit'"},
@@ -497,6 +526,10 @@ func VetConfig(flagSet GinkgoFlagSet, suiteConfig SuiteConfig, reporterConfig Re
 	case "", "dup", "swap", "none":
 	default:
 		errors = append(errors, GinkgoErrors.InvalidOutputInterceptorModeConfiguration(suiteConfig.OutputInterceptorMode))
+	}
+
+	if _, err := ParseOutputCaptureLimit(suiteConfig.OutputCaptureLimit); err != nil {
+		errors = append(errors, err)
 	}
 
 	numVerbosity := 0

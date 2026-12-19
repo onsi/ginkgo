@@ -13,6 +13,7 @@ import (
 
 	"github.com/onsi/ginkgo/v2/formatter"
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
+	"github.com/onsi/ginkgo/v2/internal"
 	"github.com/onsi/ginkgo/v2/internal/parallel_support"
 	"github.com/onsi/ginkgo/v2/reporters"
 	"github.com/onsi/ginkgo/v2/types"
@@ -34,14 +35,14 @@ func RunCompiledSuite(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterC
 	} else if suite.IsGinkgo {
 		suite = runSerial(suite, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs)
 	} else {
-		suite = runGoTest(suite, reporterConfig, cliConfig, goFlagsConfig)
+		suite = runGoTest(suite, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig)
 	}
 	runAfterRunHook(cliConfig.AfterRunHook, reporterConfig, suite)
 	return suite
 }
 
-func buildAndStartCommand(suite TestSuite, args []string, pipeToStdout bool) (*exec.Cmd, *bytes.Buffer) {
-	cmd, buf := buildCommand(suite, args, pipeToStdout)
+func buildAndStartCommand(suite TestSuite, args []string, pipeToStdout bool, outputCaptureLimit int) (*exec.Cmd, *internal.BoundedBuffer) {
+	cmd, buf := buildCommand(suite, args, pipeToStdout, outputCaptureLimit)
 	startCommand(cmd)
 
 	return cmd, buf
@@ -52,8 +53,8 @@ func startCommand(cmd *exec.Cmd) {
 	command.AbortIfError("Failed to start test suite", err)
 }
 
-func buildCommand(suite TestSuite, args []string, pipeToStdout bool) (*exec.Cmd, *bytes.Buffer) {
-	buf := &bytes.Buffer{}
+func buildCommand(suite TestSuite, args []string, pipeToStdout bool, outputCaptureLimit int) (*exec.Cmd, *internal.BoundedBuffer) {
+	buf := internal.NewBoundedBuffer(outputCaptureLimit)
 	cmd := exec.Command(suite.PathToCompiledTest, args...)
 	cmd.Dir = suite.Path
 	if pipeToStdout {
@@ -69,7 +70,7 @@ func buildCommand(suite TestSuite, args []string, pipeToStdout bool) (*exec.Cmd,
 
 // muteSerialOutput returns nil when the run is not muted; otherwise call it before starting cmd and Flush the filter after cmd exits.
 // An unmuted run merges the binary's stderr into the CLI's stdout on purpose, so a muted run sends it to stderr instead.
-func muteSerialOutput(cmd *exec.Cmd, buf *bytes.Buffer, reporterConfig types.ReporterConfig) *goTestFramingFilter {
+func muteSerialOutput(cmd *exec.Cmd, buf *internal.BoundedBuffer, reporterConfig types.ReporterConfig) *goTestFramingFilter {
 	if !reporterConfig.Mute {
 		return nil
 	}
@@ -120,7 +121,14 @@ func (f *goTestFramingFilter) Flush() {
 	}
 }
 
-func checkForNoTestsWarning(buf *bytes.Buffer) bool {
+// the CLI keeps as much of a process's own output as the process keeps of a spec's
+func cliOutputCaptureLimit(ginkgoConfig types.SuiteConfig) int {
+	limit, err := types.ParseOutputCaptureLimit(ginkgoConfig.OutputCaptureLimit)
+	command.AbortIfError("Invalid --output-capture-limit", err)
+	return limit
+}
+
+func checkForNoTestsWarning(buf *internal.BoundedBuffer) bool {
 	if strings.Contains(buf.String(), "warning: no tests to run") {
 		fmt.Fprintf(os.Stderr, `Found no test suites, did you forget to run "ginkgo bootstrap"?`)
 		return true
@@ -128,7 +136,7 @@ func checkForNoTestsWarning(buf *bytes.Buffer) bool {
 	return false
 }
 
-func runGoTest(suite TestSuite, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig) TestSuite {
+func runGoTest(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig) TestSuite {
 	// As we run the go test from the suite directory, make sure the cover profile is absolute
 	// and placed into the expected output directory when one is configured.
 	if goFlagsConfig.Cover && !filepath.IsAbs(goFlagsConfig.CoverProfile) {
@@ -140,7 +148,7 @@ func runGoTest(suite TestSuite, reporterConfig types.ReporterConfig, cliConfig t
 
 	args, err := types.GenerateGoTestRunArgs(goFlagsConfig)
 	command.AbortIfError("Failed to generate test run arguments", err)
-	cmd, buf := buildCommand(suite, args, true)
+	cmd, buf := buildCommand(suite, args, true, cliOutputCaptureLimit(ginkgoConfig))
 	filter := muteSerialOutput(cmd, buf, reporterConfig)
 	startCommand(cmd)
 
@@ -197,7 +205,7 @@ func runSerial(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig t
 	args = append([]string{"--test.timeout=0"}, args...)
 	args = append(args, additionalArgs...)
 
-	cmd, buf := buildCommand(suite, args, true)
+	cmd, buf := buildCommand(suite, args, true, cliOutputCaptureLimit(ginkgoConfig))
 	filter := muteSerialOutput(cmd, buf, reporterConfig)
 	startCommand(cmd)
 
@@ -291,6 +299,7 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 		reporterConfig.TeamcityReport = AbsPathForGeneratedReport(reporterConfig.TeamcityReport, suite, cliConfig)
 	}
 
+	outputCaptureLimit := cliOutputCaptureLimit(ginkgoConfig)
 	for proc := 1; proc <= numProcs; proc++ {
 		procGinkgoConfig := ginkgoConfig
 		procGinkgoConfig.ParallelProcess, procGinkgoConfig.ParallelTotal, procGinkgoConfig.ParallelHost = proc, numProcs, server.Address()
@@ -327,7 +336,7 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 		}
 		args = append(args, additionalArgs...)
 
-		procs[proc-1] = startParallelProc(suite, proc, args, server)
+		procs[proc-1] = startParallelProc(suite, proc, args, server, outputCaptureLimit)
 	}
 
 	passed := true

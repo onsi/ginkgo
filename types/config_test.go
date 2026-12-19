@@ -150,6 +150,21 @@ var _ = Describe("Config", func() {
 		})
 	})
 
+	Describe("ParseOutputCaptureLimit", func() {
+		DescribeTable("converts a size into bytes",
+			func(limit string, expected int) {
+				Ω(types.ParseOutputCaptureLimit(limit)).Should(Equal(expected))
+			},
+			Entry("the default", "", 10*1024*1024),
+			Entry("no limit", "0", 0),
+			Entry("bytes", "512", 512),
+			Entry("bytes, with a unit", "512B", 512),
+			Entry("kilobytes", "64KB", 64*1024),
+			Entry("megabytes", "10MB", 10*1024*1024),
+			Entry("gigabytes, in lower case and with spaces", " 1 gb ", 1024*1024*1024),
+		)
+	})
+
 	Describe("VetConfig", func() {
 		var suiteConf types.SuiteConfig
 		var repConf types.ReporterConfig
@@ -341,6 +356,21 @@ var _ = Describe("Config", func() {
 					suiteConf.OutputInterceptorMode = value
 					errors = types.VetConfig(flagSet, suiteConf, repConf)
 					Ω(errors).Should(BeEmpty())
+				}
+			})
+		})
+
+		Describe("validating --output-capture-limit", func() {
+			It("errors if the limit is not a size", func() {
+				for _, value := range []string{"lots", "-1", "10TB", "1.5MB", "MB", "99999999999999999999GB"} {
+					suiteConf.OutputCaptureLimit = value
+					errors := types.VetConfig(flagSet, suiteConf, repConf)
+					Ω(errors).Should(ConsistOf(types.GinkgoErrors.InvalidOutputCaptureLimitConfiguration(value)), value)
+				}
+
+				for _, value := range []string{"", "0", "512", "64B", "64KB", "10mb", " 2 GB "} {
+					suiteConf.OutputCaptureLimit = value
+					Ω(types.VetConfig(flagSet, suiteConf, repConf)).Should(BeEmpty(), value)
 				}
 			})
 		})

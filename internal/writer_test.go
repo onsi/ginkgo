@@ -74,6 +74,33 @@ var _ = Describe("Writer", func() {
 		})
 	})
 
+	Describe("limiting what it keeps", func() {
+		BeforeEach(func() {
+			writer.SetMode(internal.WriterModeBufferOnly)
+			writer.SetOutputCaptureLimit(10)
+		})
+
+		It("keeps the first and last halves of the limit, still counts every byte written, and starts over when truncated", func() {
+			writer.Write([]byte("01234"))
+			writer.Write([]byte("middle"))
+			writer.Write([]byte("56789"))
+			Ω(string(writer.Bytes())).Should(Equal("01234" + internal.TruncationMarker(6) + "56789"))
+			Ω(writer.Len()).Should(Equal(16))
+			Ω(writer.Captured().String()).Should(Equal(string(writer.Bytes())))
+
+			writer.Truncate()
+			writer.Write([]byte("short"))
+			Ω(string(writer.Bytes())).Should(Equal("short"))
+			Ω(writer.Len()).Should(Equal(5))
+		})
+
+		It("streams everything it is given even when it does not keep it", func() {
+			writer.SetMode(internal.WriterModeStreamAndBuffer)
+			writer.Write([]byte("0123456789abcdef"))
+			Ω(out).Should(gbytes.Say("  0123456789abcdef"))
+		})
+	})
+
 	Describe("Teeing to additional writers", func() {
 		var tee1, tee2 *gbytes.Buffer
 		BeforeEach(func() {

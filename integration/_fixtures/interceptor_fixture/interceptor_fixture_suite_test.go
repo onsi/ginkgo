@@ -31,7 +31,7 @@ var _ = Describe("Ensuring the OutputInterceptor handles the edge case where an 
 			By("Bailing out because the pipe is stuck")
 			outputChan := make(chan string)
 			go func() {
-				outputChan <- interceptor.StopInterceptingAndReturnOutput()
+				outputChan <- interceptor.StopInterceptingAndReturnOutput().String()
 			}()
 			var output string
 			Eventually(outputChan, internal.BAILOUT_TIME*2).Should(Receive(&output))
@@ -39,7 +39,7 @@ var _ = Describe("Ensuring the OutputInterceptor handles the edge case where an 
 
 			By("Not subsequently bailing out because the new pipe isn't tied to an external process")
 			interceptor.StartInterceptingOutput()
-			output = interceptor.StopInterceptingAndReturnOutput()
+			output = interceptor.StopInterceptingAndReturnOutput().String()
 			Ω(output).ShouldNot(ContainSubstring("STDOUT"), "we're no longer capturing this output")
 			Ω(output).ShouldNot(ContainSubstring("STDERR"), "we're no longer capturing this output")
 			Ω(output).ShouldNot(ContainSubstring(internal.BAILOUT_MESSAGE), "we didn't have to bail out")
@@ -67,11 +67,11 @@ var _ = Describe("Ensuring the OutputInterceptor handles the edge case where an 
 			Ω(cmd.Start()).Should(Succeed())
 
 			interceptor.ResumeIntercepting()
-			output := interceptor.StopInterceptingAndReturnOutput()
+			output := interceptor.StopInterceptingAndReturnOutput().String()
 			Ω(output).ShouldNot(ContainSubstring(internal.BAILOUT_MESSAGE), "we didn't have to bail out")
 
 			interceptor.StartInterceptingOutput()
-			output = interceptor.StopInterceptingAndReturnOutput()
+			output = interceptor.StopInterceptingAndReturnOutput().String()
 			Ω(output).ShouldNot(ContainSubstring(internal.BAILOUT_MESSAGE), "we still didn't have to bail out")
 
 			expected := ""

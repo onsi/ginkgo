@@ -1012,8 +1012,7 @@ func (g *group) tearDownScopesEndingAt(idx int) {
 
 	g.suite.currentSpecReport.EndTime = time.Now()
 	g.suite.currentSpecReport.RunTime = g.suite.currentSpecReport.EndTime.Sub(g.suite.currentSpecReport.StartTime)
-	g.suite.currentSpecReport.CapturedGinkgoWriterOutput += string(g.suite.writer.Bytes())
-	g.suite.currentSpecReport.CapturedStdOutErr += g.suite.outputInterceptor.StopInterceptingAndReturnOutput()
+	g.suite.captureOutput()
 }
 
 func (g *group) run(specs Specs) {
@@ -1083,8 +1082,7 @@ func (g *group) run(specs Specs) {
 
 				g.suite.currentSpecReport.EndTime = time.Now()
 				g.suite.currentSpecReport.RunTime = g.suite.currentSpecReport.EndTime.Sub(g.suite.currentSpecReport.StartTime)
-				g.suite.currentSpecReport.CapturedGinkgoWriterOutput += string(g.suite.writer.Bytes())
-				g.suite.currentSpecReport.CapturedStdOutErr += g.suite.outputInterceptor.StopInterceptingAndReturnOutput()
+				g.suite.captureOutput()
 
 				if skipped {
 					break

@@ -7,6 +7,7 @@
 - Add `--gocoverdir=<dir>`, which has Ginkgo pass `-test.gocoverdir` to every process of every suite so the test binaries write Go binary coverage data for `go tool covdata` to `<dir>`.  Go ignores the `GOCOVERDIR` environment variable here, so this was only possible by hand with `-- -test.gocoverdir=<absolute path>`.  A relative `<dir>` is relative to where you ran `ginkgo`, and `--gocoverdir` implies `--cover`.  Thanks @gfyrag for the report and @bradleygore for the workaround! (#1175)
 
 ### Fixes
+- Ginkgo no longer holds all of a spec's captured output in memory.  A spec stuck in a loop printing to stdout under `ginkgo -p` could make Ginkgo use tens of gigabytes.  Ginkgo now keeps up to 10MB of each spec's `GinkgoWriter` output and 10MB of its stdout/stderr, as does the CLI of each parallel process's own output: past that it keeps the first and last 5MB and marks what it dropped with `…[N bytes truncated, see --output-capture-limit]…`.  Timeline events in the dropped stretch are shown at the mark.  The new `--output-capture-limit` flag changes the cap (`--output-capture-limit=50MB`) or turns it off (`--output-capture-limit=0`). (#1460)
 
 ### Maintenance
 

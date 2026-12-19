@@ -29,11 +29,15 @@ var _ = Describe("a supervised parallel process", func() {
 		DeferCleanup(server.Close)
 	})
 
-	startScript := func(contents string) *internal.ParallelProc {
+	startScriptWithOutputCaptureLimit := func(contents string, outputCaptureLimit int) *internal.ParallelProc {
 		dir := GinkgoT().TempDir()
 		path := filepath.Join(dir, "suite.test")
 		Ω(os.WriteFile(path, []byte("#!/bin/sh\n"+contents+"\n"), 0o755)).Should(Succeed())
-		return internal.StartParallelProc(internal.TestSuite{Path: dir, PathToCompiledTest: path}, 2, nil, server)
+		return internal.StartParallelProc(internal.TestSuite{Path: dir, PathToCompiledTest: path}, 2, nil, server, outputCaptureLimit)
+	}
+
+	startScript := func(contents string) *internal.ParallelProc {
+		return startScriptWithOutputCaptureLimit(contents, 10*1024*1024)
 	}
 
 	It("records its exit and output once it has exited", func() {
@@ -42,6 +46,15 @@ var _ = Describe("a supervised parallel process", func() {
 		Ω(proc.ExitResult()).Should(Equal("exit status 3"))
 		Ω(proc.Output()).Should(Equal("hello\n"))
 		Ω(proc.Passed()).Should(BeFalse())
+	})
+
+	It("keeps the start and the end of output past its limit, and says how much it dropped", func() {
+		proc := startScriptWithOutputCaptureLimit("echo first; i=0; while [ $i -lt 1000 ]; do echo 123456789; i=$((i+1)); done; echo last", 64)
+		Eventually(proc.Exited(), 10*time.Second).Should(BeClosed())
+		// 6 bytes of "first\n", 1000 lines of 10 bytes and 5 bytes of "last\n", of which 64 are kept
+		Ω(proc.Output()).Should(Equal("first\n123456789\n123456789\n123456" +
+			"\n…[9947 bytes truncated, see --output-capture-limit]…\n" +
+			"456789\n123456789\n123456789\nlast\n"))
 	})
 
 	It("tells the server it exited before it publishes the exit", func() {
