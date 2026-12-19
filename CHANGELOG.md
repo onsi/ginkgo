@@ -3,9 +3,13 @@
 ### Features
 
 ### Fixes
-- `ginkgo unfocus` removes only `Focus` decorators, including through a named Ginkgo import, and also unfocuses `FDescribeTableSubtree`.  It keeps the file compiling when `Focus` is the last argument or is repeated, and unfocuses a bare `Focus`, `FIt` or other F-call only in files that dot-import Ginkgo (`Focus` needs V2).  Thanks @Mohanad49! (#1716, #1717)
 
 ### Maintenance
+
+## 2.39.1
+
+### Fixes
+- `ginkgo unfocus` removes only `Focus` decorators, including through a named Ginkgo import, and also unfocuses `FDescribeTableSubtree`.  It keeps the file compiling when `Focus` is the last argument or is repeated, and unfocuses a bare `Focus`, `FIt` or other F-call only in files that dot-import Ginkgo (`Focus` needs V2).  Thanks @Mohanad49! (#1716, #1717)
 
 ## 2.39.0
 
