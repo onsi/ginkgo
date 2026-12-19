@@ -33,7 +33,7 @@ var _ = Describe("a supervised parallel process", func() {
 		dir := GinkgoT().TempDir()
 		path := filepath.Join(dir, "suite.test")
 		Ω(os.WriteFile(path, []byte("#!/bin/sh\n"+contents+"\n"), 0o755)).Should(Succeed())
-		return internal.StartParallelProc(internal.TestSuite{Path: dir, PathToCompiledTest: path}, 2, nil, server, outputCaptureLimit)
+		return internal.StartParallelProc(internal.TestSuite{Path: dir, PathToCompiledTest: path}, nil, 2, nil, server, outputCaptureLimit)
 	}
 
 	startScript := func(contents string) *internal.ParallelProc {

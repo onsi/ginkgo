@@ -6079,6 +6079,14 @@ ginkgo <GINKGO-FLAGS> <PACKAGES> -- <PASS-THROUGHS>
 
 By default Ginkgo is running the `run` subcommand.  So all these examples can also be written as `ginkgo run <GINKGO-FLAGS> <PACKAGES> -- <PASS-THROUGHS>`.  To get help about Ginkgo's run flags you'll need to run `ginkgo help run`.
 
+To run each test binary through another program, such as `sudo` for specs that need privileges, pass `--exec`, which mirrors `go test -exec`:
+
+```bash
+ginkgo --exec='sudo -E' -p ./netns/...
+```
+
+Ginkgo then runs `sudo -E ./netns/netns.test <ARGS>` for every parallel process, for a precompiled `.test` binary, for plain Go test suites and on every run of `ginkgo watch`.  The value is split into words on whitespace and single or double quotes group a word that contains spaces (`--exec='ssh "my host"'`); a bare program name is looked up on your `PATH`, and a relative path to the program, such as `./wrap.sh`, is resolved from the directory you ran `ginkgo` in.  `--exec` is not applied when compiling, so unlike `--toolexec` - which wraps the Go toolchain's programs while the suite compiles - it affects only how the compiled test binary runs.  The wrapper is responsible for passing signals, the environment and the exit status through to the test binary.
+
 ### Precompiling Suites
 
 It is often convenient to precompile suites and distribute them as binaries.  You can do this with `ginkgo build`:

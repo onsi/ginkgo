@@ -527,4 +527,79 @@ var _ = Describe("Config", func() {
 			Ω(strings.Join(args, " ")).ShouldNot(ContainSubstring("gocoverdir"))
 		})
 	})
+
+	Describe("--exec", func() {
+		var invocationDir string
+
+		vetExec := func(value string) ([]string, []error) {
+			GinkgoHelper()
+			cliConfig := types.NewDefaultCLIConfig()
+			cliConfig.Exec = value
+			cliConfig, _, errs := types.VetAndInitializeCLIAndGoConfig(cliConfig, types.NewDefaultGoFlagsConfig())
+			return cliConfig.ExecPrefix(), errs
+		}
+
+		BeforeEach(func() {
+			originalDir, err := os.Getwd()
+			Ω(err).ShouldNot(HaveOccurred())
+			DeferCleanup(os.Chdir, originalDir)
+			Ω(os.Chdir(GinkgoT().TempDir())).Should(Succeed())
+			invocationDir, err = os.Getwd()
+			Ω(err).ShouldNot(HaveOccurred())
+		})
+
+		DescribeTable("splitting the value into words",
+			func(value string, expected []string) {
+				prefix, errs := vetExec(value)
+				Ω(errs).Should(BeEmpty())
+				Ω(prefix).Should(Equal(expected))
+			},
+			Entry("a single word", "sudo", []string{"sudo"}),
+			Entry("plain words", "sudo -E -u root", []string{"sudo", "-E", "-u", "root"}),
+			Entry("any run of whitespace between words", "  sudo \t -E\n-u   root  ", []string{"sudo", "-E", "-u", "root"}),
+			Entry("a double-quoted argument with spaces", `ssh "my host" -t`, []string{"ssh", "my host", "-t"}),
+			Entry("a single-quoted argument with spaces", `ssh 'my host' -t`, []string{"ssh", "my host", "-t"}),
+			Entry("the program in quotes", `"/path with spaces/wrapper" --flag`, []string{"/path with spaces/wrapper", "--flag"}),
+			Entry("the other kind of quote inside quotes", `sh -c "echo 'hi there'"`, []string{"sh", "-c", "echo 'hi there'"}),
+			Entry("backslashes inside quotes, untouched", `sudo 'C:\Program Files\wrap.exe' -x`, []string{"sudo", `C:\Program Files\wrap.exe`, "-x"}),
+			Entry("an empty quoted argument", `wrapper "" x`, []string{"wrapper", "", "x"}),
+			Entry("a quote in the middle of a word, kept as a character", `a"b c"d`, []string{`a"b`, `c"d`}),
+			Entry("empty input", "", []string(nil)),
+			Entry("only whitespace", " \t\n", []string(nil)),
+		)
+
+		DescribeTable("unbalanced quotes",
+			func(value string, message string) {
+				prefix, errs := vetExec(value)
+				Ω(errs).Should(HaveLen(1))
+				Ω(errs[0]).Should(MatchError(message))
+				Ω(prefix).Should(BeEmpty())
+			},
+			Entry("an unterminated double quote", `sudo "-E`, `--exec: unterminated " quote`),
+			Entry("an unterminated single quote", `sudo -E 'a b`, "--exec: unterminated ' quote"),
+			Entry("a lone quote", `'`, "--exec: unterminated ' quote"),
+			Entry("a quote closed by the other kind", `"abc'`, `--exec: unterminated " quote`),
+		)
+
+		It("resolves a relative path to the program against the directory ginkgo is run in", func() {
+			prefix, errs := vetExec("./wrap.sh -E 'a b'")
+			Ω(errs).Should(BeEmpty())
+			Ω(prefix).Should(Equal([]string{filepath.Join(invocationDir, "wrap.sh"), "-E", "a b"}))
+
+			prefix, errs = vetExec("../tools/wrap -E")
+			Ω(errs).Should(BeEmpty())
+			Ω(prefix).Should(Equal([]string{filepath.Join(filepath.Dir(invocationDir), "tools", "wrap"), "-E"}))
+		})
+
+		It("leaves an absolute path and a bare name alone, and does not touch the arguments", func() {
+			absolute := filepath.Join(invocationDir, "wrap")
+			prefix, errs := vetExec(absolute + " ./arg")
+			Ω(errs).Should(BeEmpty())
+			Ω(prefix).Should(Equal([]string{absolute, "./arg"}))
+
+			prefix, errs = vetExec("sudo ./arg")
+			Ω(errs).Should(BeEmpty())
+			Ω(prefix).Should(Equal([]string{"sudo", "./arg"}))
+		})
+	})
 })

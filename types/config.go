@@ -7,6 +7,7 @@ package types
 
 import (
 	"flag"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -163,6 +164,8 @@ type CLIConfig struct {
 	Procs                     int
 	Parallel                  bool
 	AfterRunHook              string
+	Exec                      string
+	execPrefix                []string
 	OutputDir                 string
 	KeepSeparateCoverprofiles bool
 	KeepSeparateReports       bool
@@ -183,6 +186,12 @@ func NewDefaultCLIConfig() CLIConfig {
 		Depth:       1,
 		WatchRegExp: `\.go$`,
 	}
+}
+
+// ExecPrefix is the program and arguments --exec runs each test binary through, empty when --exec is not set.
+// It is computed by VetAndInitializeCLIAndGoConfig.
+func (g CLIConfig) ExecPrefix() []string {
+	return g.execPrefix
 }
 
 func (g CLIConfig) ComputedProcs() int {
@@ -592,6 +601,8 @@ var GinkgoCLIRunAndWatchFlags = GinkgoFlags{
 		Usage: "If set, ginkgo will run in parallel with an auto-detected number of nodes."},
 	{KeyPath: "C.AfterRunHook", Name: "after-run-hook", SectionKey: "misc", DeprecatedName: "afterSuiteHook", DeprecatedDocLink: "changed-command-line-flags",
 		Usage: "Command to run when a test suite completes."},
+	{KeyPath: "C.Exec", Name: "exec", UsageArgument: "'cmd args'", SectionKey: "misc",
+		Usage: "Run each test binary through this program, as go test -exec does; for example --exec='sudo -E'.  Words are split on whitespace; a word that starts with a single or double quote runs to the matching quote, with no escapes.  Unlike --toolexec, which wraps the Go toolchain's programs during compilation, --exec wraps only the run of the compiled test binary."},
 	{KeyPath: "C.OutputDir", Name: "output-dir", SectionKey: "output", UsageArgument: "directory", DeprecatedName: "outputdir", DeprecatedDocLink: "improved-profiling-support",
 		Usage: "Directory for generated profiles and reports. Pass only the filename to each report flag, e.g. --junit-report=report.xml --output-dir=/tmp/reports.  A report flag given an absolute path ignores --output-dir."},
 	{KeyPath: "C.KeepSeparateCoverprofiles", Name: "keep-separate-coverprofiles", SectionKey: "code-and-coverage-analysis",
@@ -737,6 +748,22 @@ func VetAndInitializeCLIAndGoConfig(cliConfig CLIConfig, goFlagsConfig GoFlagsCo
 	if strings.ContainsRune(goFlagsConfig.MutexProfile, os.PathSeparator) {
 		errors = append(errors, GinkgoErrors.ExpectFilenameNotPath("--mutexprofile", goFlagsConfig.MutexProfile))
 	}
+
+	execPrefix, err := splitExecPrefix(cliConfig.Exec)
+	if err != nil {
+		errors = append(errors, fmt.Errorf("--exec: %w", err))
+	} else if len(execPrefix) > 0 {
+		// each suite runs in its own directory, so a relative path to the program must be resolved here
+		if program := execPrefix[0]; !filepath.IsAbs(program) && strings.ContainsAny(program, `/`+string(os.PathSeparator)) {
+			absProgram, err := filepath.Abs(program)
+			if err != nil {
+				errors = append(errors, fmt.Errorf("--exec: %w", err))
+			} else {
+				execPrefix[0] = absProgram
+			}
+		}
+	}
+	cliConfig.execPrefix = execPrefix
 
 	//initialize the output directory
 	if cliConfig.OutputDir != "" {
@@ -931,4 +958,43 @@ func BuildLabelsCommandFlagSet(cliConfig *CLIConfig) (GinkgoFlagSet, error) {
 	}
 
 	return NewGinkgoFlagSet(flags, bindings, flagSections)
+}
+
+// splitExecPrefix splits the value of --exec into words as go test -exec does: words are separated by whitespace, and a word that begins with a single or double quote runs to the matching quote with no unescaping.
+// A quote anywhere else in a word is an ordinary character.
+func splitExecPrefix(s string) ([]string, error) {
+	var words []string
+	for len(s) > 0 {
+		for len(s) > 0 && isExecSpace(s[0]) {
+			s = s[1:]
+		}
+		if len(s) == 0 {
+			break
+		}
+		if s[0] == '"' || s[0] == '\'' {
+			quote := s[0]
+			s = s[1:]
+			i := 0
+			for i < len(s) && s[i] != quote {
+				i++
+			}
+			if i == len(s) {
+				return nil, fmt.Errorf("unterminated %c quote", quote)
+			}
+			words = append(words, s[:i])
+			s = s[i+1:]
+			continue
+		}
+		i := 0
+		for i < len(s) && !isExecSpace(s[i]) {
+			i++
+		}
+		words = append(words, s[:i])
+		s = s[i:]
+	}
+	return words, nil
+}
+
+func isExecSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
