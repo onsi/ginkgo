@@ -8,6 +8,7 @@
 - `ginkgo bootstrap` and `ginkgo generate` now use `.ginkgo/bootstrap.tmpl` and `.ginkgo/generate.tmpl` in the root of your Go module as their template when you don't pass `--template`, from any package in the module, and print a line saying so.  A team can check its templates into the repo instead of passing `--template` every time, and `--template` still wins.  Thanks @james-lawrence for the request! (#1260)
 
 ### Fixes
+- `ginkgo watch` honours `--tags` (and `-tags` in `GOFLAGS`) when it finds a suite's dependencies, so suites and dependencies behind build constraints are watched.  Thanks @Jigokuraku01! (#954, #1712)
 - A broken bootstrap or generate template no longer leaves an empty test file behind.
 - Ginkgo no longer holds all of a spec's captured output in memory.  A spec stuck in a loop printing to stdout under `ginkgo -p` could make Ginkgo use tens of gigabytes.  Ginkgo now keeps up to 10MB of each spec's `GinkgoWriter` output and 10MB of its stdout/stderr, as does the CLI of each parallel process's own output: past that it keeps the first and last 5MB and marks what it dropped with `…[N bytes truncated, see --output-capture-limit]…`.  Timeline events in the dropped stretch are shown at the mark.  The new `--output-capture-limit` flag changes the cap (`--output-capture-limit=50MB`) or turns it off (`--output-capture-limit=0`). (#1460)
 
