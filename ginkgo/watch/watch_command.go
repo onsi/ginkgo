@@ -77,7 +77,7 @@ func (w *SpecWatcher) WatchSpecs(args []string, additionalArgs []string) {
 	suites := internal.FindSuites(args, w.cliConfig, false).WithoutState(internal.TestSuiteStateSkippedByFilter)
 	internal.AssignReportPrefixes(suites)
 
-	internal.VerifyCLIAndFrameworkVersion(suites, os.Stdout)
+	internal.VerifyCLIAndFrameworkVersion(suites)
 
 	if len(suites) == 0 {
 		command.AbortWith("Found no test suites")

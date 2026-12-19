@@ -1,7 +1,6 @@
 package internal
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -35,9 +34,9 @@ func RunCompiledSuite(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterC
 	} else if suite.IsGinkgo {
 		suite = runSerial(suite, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs)
 	} else {
-		suite = runGoTest(suite, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig)
+		suite = runGoTest(suite, ginkgoConfig, cliConfig, goFlagsConfig)
 	}
-	runAfterRunHook(cliConfig.AfterRunHook, reporterConfig, suite)
+	runAfterRunHook(cliConfig.AfterRunHook, reporterConfig.NoColor, suite)
 	return suite
 }
 
@@ -68,59 +67,6 @@ func buildCommand(suite TestSuite, args []string, pipeToStdout bool, outputCaptu
 	return cmd, buf
 }
 
-// muteSerialOutput returns nil when the run is not muted; otherwise call it before starting cmd and Flush the filter after cmd exits.
-// An unmuted run merges the binary's stderr into the CLI's stdout on purpose, so a muted run sends it to stderr instead.
-func muteSerialOutput(cmd *exec.Cmd, buf *internal.BoundedBuffer, reporterConfig types.ReporterConfig) *goTestFramingFilter {
-	if !reporterConfig.Mute {
-		return nil
-	}
-	cmd.Stderr = io.MultiWriter(os.Stderr, buf)
-	filter := &goTestFramingFilter{out: cmd.Stdout}
-	cmd.Stdout = filter
-	cmd.WaitDelay = parallelProcWaitDelay
-	return filter
-}
-
-func ChatterWriter(reporterConfig types.ReporterConfig) io.Writer {
-	if reporterConfig.Mute {
-		return io.Discard
-	}
-	return os.Stdout
-}
-
-var goTestFramingRegexp = regexp.MustCompile(`^(PASS|FAIL|--- (PASS|FAIL|SKIP): \S+ \(\d+(\.\d+)?s\)|=== (RUN   |PAUSE |CONT  |NAME  )\S+|coverage: (\d+(\.\d+)?% of statements( in .+)?|\[no statements\]))$`)
-
-// goTestFramingFilter drops the lines the testing package prints around a test binary's results (PASS, FAIL, "--- FAIL: TestName (0.00s)", "=== RUN   TestName" and the coverage summary), which only the CLI can silence.
-// Only whole lines that start at the left margin and match exactly are dropped.
-type goTestFramingFilter struct {
-	out     io.Writer
-	pending []byte
-}
-
-func (f *goTestFramingFilter) Write(p []byte) (int, error) {
-	f.pending = append(f.pending, p...)
-	for {
-		i := bytes.IndexByte(f.pending, '\n')
-		if i < 0 {
-			return len(p), nil
-		}
-		line := f.pending[:i+1]
-		if !goTestFramingRegexp.Match(bytes.TrimRight(line, "\r\n")) {
-			if _, err := f.out.Write(line); err != nil {
-				return 0, err
-			}
-		}
-		f.pending = f.pending[i+1:]
-	}
-}
-
-func (f *goTestFramingFilter) Flush() {
-	if f != nil && len(f.pending) > 0 {
-		f.out.Write(f.pending)
-		f.pending = nil
-	}
-}
-
 // the CLI keeps as much of a process's own output as the process keeps of a spec's
 func cliOutputCaptureLimit(ginkgoConfig types.SuiteConfig) int {
 	limit, err := types.ParseOutputCaptureLimit(ginkgoConfig.OutputCaptureLimit)
@@ -136,7 +82,7 @@ func checkForNoTestsWarning(buf *internal.BoundedBuffer) bool {
 	return false
 }
 
-func runGoTest(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig) TestSuite {
+func runGoTest(suite TestSuite, ginkgoConfig types.SuiteConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig) TestSuite {
 	// As we run the go test from the suite directory, make sure the cover profile is absolute
 	// and placed into the expected output directory when one is configured.
 	if goFlagsConfig.Cover && !filepath.IsAbs(goFlagsConfig.CoverProfile) {
@@ -148,12 +94,9 @@ func runGoTest(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig t
 
 	args, err := types.GenerateGoTestRunArgs(goFlagsConfig)
 	command.AbortIfError("Failed to generate test run arguments", err)
-	cmd, buf := buildCommand(suite, args, true, cliOutputCaptureLimit(ginkgoConfig))
-	filter := muteSerialOutput(cmd, buf, reporterConfig)
-	startCommand(cmd)
+	cmd, buf := buildAndStartCommand(suite, args, true, cliOutputCaptureLimit(ginkgoConfig))
 
 	cmd.Wait()
-	filter.Flush()
 	command.AbortIfError("Failed to collect Go coverage data", collectGoCoverData(sharedGoCoverDir, goFlagsConfig.GoCoverDir))
 
 	exitStatus := cmd.ProcessState.Sys().(syscall.WaitStatus).ExitStatus()
@@ -205,12 +148,9 @@ func runSerial(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig t
 	args = append([]string{"--test.timeout=0"}, args...)
 	args = append(args, additionalArgs...)
 
-	cmd, buf := buildCommand(suite, args, true, cliOutputCaptureLimit(ginkgoConfig))
-	filter := muteSerialOutput(cmd, buf, reporterConfig)
-	startCommand(cmd)
+	cmd, buf := buildAndStartCommand(suite, args, true, cliOutputCaptureLimit(ginkgoConfig))
 
 	cmd.Wait()
-	filter.Flush()
 	command.AbortIfError("Failed to collect Go coverage data", collectGoCoverData(sharedGoCoverDir, goFlagsConfig.GoCoverDir))
 
 	exitStatus := cmd.ProcessState.Sys().(syscall.WaitStatus).ExitStatus()
@@ -224,21 +164,20 @@ func runSerial(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig t
 	}
 
 	if suite.HasProgrammaticFocus {
-		chatter := ChatterWriter(reporterConfig)
 		if goFlagsConfig.Cover {
-			fmt.Fprintln(chatter, "coverage: no coverfile was generated because specs are programmatically focused")
+			fmt.Fprintln(os.Stdout, "coverage: no coverfile was generated because specs are programmatically focused")
 		}
 		if goFlagsConfig.BlockProfile != "" {
-			fmt.Fprintln(chatter, "no block profile was generated because specs are programmatically focused")
+			fmt.Fprintln(os.Stdout, "no block profile was generated because specs are programmatically focused")
 		}
 		if goFlagsConfig.CPUProfile != "" {
-			fmt.Fprintln(chatter, "no cpu profile was generated because specs are programmatically focused")
+			fmt.Fprintln(os.Stdout, "no cpu profile was generated because specs are programmatically focused")
 		}
 		if goFlagsConfig.MemProfile != "" {
-			fmt.Fprintln(chatter, "no mem profile was generated because specs are programmatically focused")
+			fmt.Fprintln(os.Stdout, "no mem profile was generated because specs are programmatically focused")
 		}
 		if goFlagsConfig.MutexProfile != "" {
-			fmt.Fprintln(chatter, "no mutex profile was generated because specs are programmatically focused")
+			fmt.Fprintln(os.Stdout, "no mutex profile was generated because specs are programmatically focused")
 		}
 	}
 
@@ -274,13 +213,7 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 	}
 	goTestFilterArgs := GoTestFilterArgs(entrypoint, additionalArgs)
 
-	// the CLI's server does the reporting in a parallel run, so it has to be muted here too
-	var serverReporter reporters.Reporter = reporters.NoopReporter{}
-	if !reporterConfig.Mute {
-		serverReporter = reporters.NewDefaultReporter(reporterConfig, formatter.ColorableStdOut)
-	}
-	reporter := &parallelSuiteReporter{Reporter: serverReporter}
-	chatter := ChatterWriter(reporterConfig)
+	reporter := &parallelSuiteReporter{Reporter: reporters.NewDefaultReporter(reporterConfig, formatter.ColorableStdOut)}
 	server, err := parallel_support.NewServer(numProcs, reporter)
 	command.AbortIfError("Failed to start parallel spec server", err)
 	server.Start()
@@ -363,7 +296,7 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 	case <-server.GetSuiteDone():
 		// SuiteDidEnd records the result before the server closes this channel.
 		reportProcessFailures = reporter.suiteSucceeded && !passed
-		fmt.Fprintln(chatter, "")
+		fmt.Println("")
 	default:
 		// every process has exited, so any process that was going to report back already has
 		if missing := server.FinishWithMissingProcs(); missing != nil {
@@ -386,13 +319,9 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 	}
 
 	// a parallel run does not show what its processes print, so surface the --focus-failures messages process 1 printed, as a serial run would
-	focusFailuresOut := io.Writer(os.Stdout)
-	if reporterConfig.Mute {
-		focusFailuresOut = os.Stderr
-	}
 	for _, line := range strings.Split(procs[0].output.String(), "\n") {
 		if strings.HasPrefix(line, "--focus-failures:") {
-			fmt.Fprintln(focusFailuresOut, line)
+			fmt.Println(line)
 		}
 	}
 
@@ -441,7 +370,7 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 
 	if len(coverProfiles) > 0 {
 		if suite.HasProgrammaticFocus {
-			fmt.Fprintln(chatter, "coverage: no coverfile was generated because specs are programmatically focused")
+			fmt.Fprintln(os.Stdout, "coverage: no coverfile was generated because specs are programmatically focused")
 		} else {
 			coverProfile := AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, suite, cliConfig, 0)
 			err := MergeAndCleanupCoverProfiles(coverProfiles, coverProfile)
@@ -450,15 +379,15 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 			coverage, err := GetCoverageFromCoverProfile(coverProfile)
 			command.AbortIfError("Failed to compute coverage", err)
 			if coverage == 0 {
-				fmt.Fprintln(chatter, "coverage: [no statements]")
+				fmt.Fprintln(os.Stdout, "coverage: [no statements]")
 			} else {
-				fmt.Fprintf(chatter, "coverage: %.1f%% of statements\n", coverage)
+				fmt.Fprintf(os.Stdout, "coverage: %.1f%% of statements\n", coverage)
 			}
 		}
 	}
 	if len(blockProfiles) > 0 {
 		if suite.HasProgrammaticFocus {
-			fmt.Fprintln(chatter, "no block profile was generated because specs are programmatically focused")
+			fmt.Fprintln(os.Stdout, "no block profile was generated because specs are programmatically focused")
 		} else {
 			blockProfile := AbsPathForGeneratedAsset(goFlagsConfig.BlockProfile, suite, cliConfig, 0)
 			err := MergeProfiles(blockProfiles, blockProfile)
@@ -467,7 +396,7 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 	}
 	if len(cpuProfiles) > 0 {
 		if suite.HasProgrammaticFocus {
-			fmt.Fprintln(chatter, "no cpu profile was generated because specs are programmatically focused")
+			fmt.Fprintln(os.Stdout, "no cpu profile was generated because specs are programmatically focused")
 		} else {
 			cpuProfile := AbsPathForGeneratedAsset(goFlagsConfig.CPUProfile, suite, cliConfig, 0)
 			err := MergeProfiles(cpuProfiles, cpuProfile)
@@ -476,7 +405,7 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 	}
 	if len(memProfiles) > 0 {
 		if suite.HasProgrammaticFocus {
-			fmt.Fprintln(chatter, "no mem profile was generated because specs are programmatically focused")
+			fmt.Fprintln(os.Stdout, "no mem profile was generated because specs are programmatically focused")
 		} else {
 			memProfile := AbsPathForGeneratedAsset(goFlagsConfig.MemProfile, suite, cliConfig, 0)
 			err := MergeProfiles(memProfiles, memProfile)
@@ -485,7 +414,7 @@ func runParallel(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig
 	}
 	if len(mutexProfiles) > 0 {
 		if suite.HasProgrammaticFocus {
-			fmt.Fprintln(chatter, "no mutex profile was generated because specs are programmatically focused")
+			fmt.Fprintln(os.Stdout, "no mutex profile was generated because specs are programmatically focused")
 		} else {
 			mutexProfile := AbsPathForGeneratedAsset(goFlagsConfig.MutexProfile, suite, cliConfig, 0)
 			err := MergeProfiles(mutexProfiles, mutexProfile)
@@ -531,11 +460,11 @@ func collectGoCoverData(sharedDir string, privateDir string) error {
 	return firstErr
 }
 
-func runAfterRunHook(command string, reporterConfig types.ReporterConfig, suite TestSuite) {
+func runAfterRunHook(command string, noColor bool, suite TestSuite) {
 	if command == "" {
 		return
 	}
-	f := formatter.NewWithNoColorBool(reporterConfig.NoColor)
+	f := formatter.NewWithNoColorBool(noColor)
 
 	// Allow for string replacement to pass input to the command
 	passed := "[FAIL]"
@@ -551,13 +480,9 @@ func runAfterRunHook(command string, reporterConfig types.ReporterConfig, suite 
 
 	output, err := exec.Command(parts[0], parts[1:]...).CombinedOutput()
 	if err != nil {
-		failureOut := io.Writer(formatter.ColorableStdOut)
-		if reporterConfig.Mute {
-			failureOut = formatter.ColorableStdErr
-		}
-		fmt.Fprintln(failureOut, f.Fi(0, "{{red}}{{bold}}After-run-hook failed:{{/}}"))
-		fmt.Fprintln(failureOut, f.Fi(1, "{{red}}%s{{/}}", output))
-	} else if !reporterConfig.Mute {
+		fmt.Fprintln(formatter.ColorableStdOut, f.Fi(0, "{{red}}{{bold}}After-run-hook failed:{{/}}"))
+		fmt.Fprintln(formatter.ColorableStdOut, f.Fi(1, "{{red}}%s{{/}}", output))
+	} else {
 		fmt.Fprintln(formatter.ColorableStdOut, f.Fi(0, "{{green}}{{bold}}After-run-hook succeeded:{{/}}"))
 		fmt.Fprintln(formatter.ColorableStdOut, f.Fi(1, "{{green}}%s{{/}}", output))
 	}

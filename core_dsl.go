@@ -282,11 +282,7 @@ func RunSpecs(t GinkgoTestingT, description string, args ...any) bool {
 
 	var reporter reporters.Reporter
 	if suiteConfig.ParallelTotal == 1 {
-		if reporterConfig.Mute {
-			reporter = reporters.NoopReporter{}
-		} else {
-			reporter = reporters.NewDefaultReporter(reporterConfig, formatter.ColorableStdOut)
-		}
+		reporter = reporters.NewDefaultReporter(reporterConfig, formatter.ColorableStdOut)
 		outputInterceptor = internal.NoopOutputInterceptor{}
 		client = nil
 		if flagSet.WasSet("output-interceptor-mode") || suiteConfig.OutputInterceptorMode != "" {
@@ -350,9 +346,7 @@ func RunSpecs(t GinkgoTestingT, description string, args ...any) bool {
 	}
 
 	if passed && hasFocusedTests && strings.TrimSpace(os.Getenv("GINKGO_EDITOR_INTEGRATION")) == "" {
-		if !reporterConfig.Mute {
-			fmt.Println("PASS | FOCUSED")
-		}
+		fmt.Println("PASS | FOCUSED")
 		os.Exit(types.GINKGO_FOCUS_EXIT_CODE)
 	}
 	return passed

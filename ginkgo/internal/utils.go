@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strings"
 
 	"github.com/onsi/ginkgo/v2/formatter"
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
@@ -84,29 +83,4 @@ func FailedSuitesReport(suites TestSuites, f formatter.Formatter) string {
 		}
 	}
 	return out
-}
-
-// MutedRunNotice is the one line a muted run leaves on stderr, or "" when the run passed uninterrupted.  It names the failed suites when there is more than one suite.
-func MutedRunNotice(suites TestSuites, interrupted bool) string {
-	failed := suites.WithState(TestSuiteStateFailureStates...)
-	if len(failed) == 0 {
-		if interrupted {
-			return "Ginkgo: interrupted"
-		}
-		return ""
-	}
-
-	notice := "Ginkgo: "
-	if interrupted {
-		notice += "interrupted, "
-	}
-	notice += fmt.Sprintf("%d %s failed", len(failed), PluralizedWord("suite", "suites", len(failed)))
-	if len(suites) > 1 {
-		paths := make([]string, len(failed))
-		for i, suite := range failed {
-			paths[i] = suite.Path
-		}
-		notice += ": " + strings.Join(paths, ", ")
-	}
-	return notice
 }

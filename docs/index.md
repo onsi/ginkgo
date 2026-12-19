@@ -4075,22 +4075,6 @@ Very-verbose mode contains additional information over verbose mode.  In particu
 
 When you [filter specs](#filtering-specs) using Ginkgo's various filtering mechanisms Ginkgo usually emits a single cyan `S` for each skipped spec.  If you run with the very-verbose setting, however, Ginkgo will emit the description and location information of every skipped spec.  This can be useful if you need to debug your filter queries and can be paired with `--dry-run`.
 
-If you want Ginkgo to print nothing at all, run with `ginkgo --mute`.  Ginkgo's default reporter prints nothing, and `ginkgo` (or `ginkgo run`) prints nothing of its own (no `Ginkgo ran 1 suite` summary, no `Test Suite Passed`, no `PASS`, no `=== RUN` or `coverage:` lines from Go's testing package) except errors.  In a serial run your [reporting nodes](#reporting-nodes---reportbeforesuite-and-reportaftersuite) and anything else your specs print to stdout still appear, and any [report files](#generating-machine-readable-reports) you ask for are written as usual.  `ginkgo watch` accepts `--mute` but still prints its own status lines.  This is handy when you want stdout to carry only the output of a reporting node.  For example, this `ReportAfterSuite` emits the report as JSON:
-
-```go
-var _ = ReportAfterSuite("emit JSON", func(report Report) {
-    data, err := json.Marshal(report)
-    Expect(err).NotTo(HaveOccurred())
-    fmt.Println(string(data))
-})
-```
-
-and `ginkgo --mute > report.json` leaves nothing but that JSON in `report.json`.  (Reporting nodes that write to stdout need a serial run to do this, as we'll see below.)
-
-A failing muted run is still easy to tell apart from a passing one: it exits with a non-zero status, writes any report files, and prints `Ginkgo: 1 suite failed` to stderr.  When several suites run, that line names the failed ones (`Ginkgo: 2 suites failed: pkg/a, pkg/b`), and a run that was interrupted says so.  Compilation errors and version warnings are also printed to stderr, as is anything the test binary itself writes to stderr, such as the report of a malformed spec tree.  Muted serial output is passed through line by line, so a partial line appears once its newline arrives.  Of course, `--mute` also hides what the default reporter would have told you about a failing spec, including its `GinkgoWriter` output, so reach for a report file (`--json-report`, for example) if you need those details.
-
-`--mute` works when running in parallel too, with one difference: when you run with `-p` (or `--procs`) the CLI collects everything the Ginkgo processes write, including the output of your specs and reporting nodes, instead of passing it on to your terminal, and the default reporter is how that output usually reaches you.  Under `--mute` it never does, so have anything that must be seen in a parallel run write to a file (or use `--json-report`) instead of stdout.
-
 #### Other Settings
 Here are a grab bag of other settings:
 

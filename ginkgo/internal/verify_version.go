@@ -2,7 +2,6 @@ package internal
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +15,7 @@ import (
 var versiorRe = regexp.MustCompile(`v(\d+\.\d+\.\d+)`)
 var ginkgoV1ImportRe = regexp.MustCompile(`"github\.com/onsi/ginkgo(/[^v"][^"]*)?"`)
 
-func VerifyCLIAndFrameworkVersion(suites TestSuites, out io.Writer) {
+func VerifyCLIAndFrameworkVersion(suites TestSuites) {
 	cliVersion := types.VERSION
 	mismatches := map[string][]string{}
 	v1Packages := []string{}
@@ -48,26 +47,26 @@ func VerifyCLIAndFrameworkVersion(suites TestSuites, out io.Writer) {
 	}
 
 	if len(v1Packages) > 0 {
-		fmt.Fprintln(out, formatter.F("{{red}}{{bold}}Ginkgo detected packages that import Ginkgo V1 instead of Ginkgo V2:{{/}}"))
-		fmt.Fprintln(out, formatter.Fi(1, "{{bold}}%s{{/}}", strings.Join(v1Packages, ", ")))
-		fmt.Fprintln(out, "")
-		fmt.Fprintln(out, formatter.Fiw(1, formatter.COLS, "{{gray}}The Ginkgo V2 CLI does not support Ginkgo V1 suites.  Ginkgo will continue to attempt to run but you may see errors (including flag parsing errors).\n\nTo use Ginkgo V2, import\n  {{bold}}github.com/onsi/ginkgo/v2{{/}}{{gray}}\ninstead of\n  {{bold}}github.com/onsi/ginkgo{{/}}{{gray}}\nin your test files.  Learn more about migrating at https://onsi.github.io/ginkgo/MIGRATING_TO_V2\n{{/}}"))
+		fmt.Println(formatter.F("{{red}}{{bold}}Ginkgo detected packages that import Ginkgo V1 instead of Ginkgo V2:{{/}}"))
+		fmt.Println(formatter.Fi(1, "{{bold}}%s{{/}}", strings.Join(v1Packages, ", ")))
+		fmt.Println("")
+		fmt.Println(formatter.Fiw(1, formatter.COLS, "{{gray}}The Ginkgo V2 CLI does not support Ginkgo V1 suites.  Ginkgo will continue to attempt to run but you may see errors (including flag parsing errors).\n\nTo use Ginkgo V2, import\n  {{bold}}github.com/onsi/ginkgo/v2{{/}}{{gray}}\ninstead of\n  {{bold}}github.com/onsi/ginkgo{{/}}{{gray}}\nin your test files.  Learn more about migrating at https://onsi.github.io/ginkgo/MIGRATING_TO_V2\n{{/}}"))
 	}
 
 	if len(mismatches) == 0 {
 		return
 	}
 
-	fmt.Fprintln(out, formatter.F("{{red}}{{bold}}Ginkgo detected a version mismatch between the Ginkgo CLI and the version of Ginkgo imported by your packages:{{/}}"))
+	fmt.Println(formatter.F("{{red}}{{bold}}Ginkgo detected a version mismatch between the Ginkgo CLI and the version of Ginkgo imported by your packages:{{/}}"))
 
-	fmt.Fprintln(out, formatter.Fi(1, "Ginkgo CLI Version:"))
-	fmt.Fprintln(out, formatter.Fi(2, "{{bold}}%s{{/}}", cliVersion))
-	fmt.Fprintln(out, formatter.Fi(1, "Mismatched package versions found:"))
+	fmt.Println(formatter.Fi(1, "Ginkgo CLI Version:"))
+	fmt.Println(formatter.Fi(2, "{{bold}}%s{{/}}", cliVersion))
+	fmt.Println(formatter.Fi(1, "Mismatched package versions found:"))
 	for version, packages := range mismatches {
-		fmt.Fprintln(out, formatter.Fi(2, "{{bold}}%s{{/}} used by %s", version, strings.Join(packages, ", ")))
+		fmt.Println(formatter.Fi(2, "{{bold}}%s{{/}} used by %s", version, strings.Join(packages, ", ")))
 	}
-	fmt.Fprintln(out, "")
-	fmt.Fprintln(out, formatter.Fiw(1, formatter.COLS, "{{gray}}Ginkgo will continue to attempt to run but you may see errors (including flag parsing errors) and should either update your go.mod or your version of the Ginkgo CLI to match.\n\nTo install the matching version of the CLI run\n  {{bold}}go install github.com/onsi/ginkgo/v2/ginkgo{{/}}{{gray}}\nfrom a path that contains a go.mod file.  Alternatively you can use\n  {{bold}}go run github.com/onsi/ginkgo/v2/ginkgo{{/}}{{gray}}\nfrom a path that contains a go.mod file to invoke the matching version of the Ginkgo CLI.\n\nIf you are attempting to test multiple packages that each have a different version of the Ginkgo library with a single Ginkgo CLI that is currently unsupported.\n{{/}}"))
+	fmt.Println("")
+	fmt.Println(formatter.Fiw(1, formatter.COLS, "{{gray}}Ginkgo will continue to attempt to run but you may see errors (including flag parsing errors) and should either update your go.mod or your version of the Ginkgo CLI to match.\n\nTo install the matching version of the CLI run\n  {{bold}}go install github.com/onsi/ginkgo/v2/ginkgo{{/}}{{gray}}\nfrom a path that contains a go.mod file.  Alternatively you can use\n  {{bold}}go run github.com/onsi/ginkgo/v2/ginkgo{{/}}{{gray}}\nfrom a path that contains a go.mod file to invoke the matching version of the Ginkgo CLI.\n\nIf you are attempting to test multiple packages that each have a different version of the Ginkgo library with a single Ginkgo CLI that is currently unsupported.\n{{/}}"))
 }
 
 func suiteImportsGinkgoV1(suite TestSuite) bool {

@@ -105,37 +105,4 @@ var _ = Describe("Utils", func() {
 			}, "\n")))
 		})
 	})
-
-	Describe("MutedRunNotice", func() {
-		It("is empty when every suite passed", func() {
-			suites := internal.TestSuites{
-				TS("path-A", "A", true, internal.TestSuiteStatePassed),
-				TS("path-B", "B", true, internal.TestSuiteStateSkippedDueToEmptyCompilation),
-			}
-			Ω(internal.MutedRunNotice(suites, false)).Should(BeEmpty())
-		})
-
-		It("does not name the suite when only one ran", func() {
-			Ω(internal.MutedRunNotice(internal.TestSuites{TS("path-A", "A", true, internal.TestSuiteStateFailed)}, false)).Should(Equal("Ginkgo: 1 suite failed"))
-		})
-
-		It("names the failed suites when several ran", func() {
-			suites := internal.TestSuites{
-				TS("path-A", "A", true, internal.TestSuiteStateFailed),
-				TS("path-B", "B", true, internal.TestSuiteStatePassed),
-				TS("path-C", "C", true, internal.TestSuiteStateFailedToCompile),
-				TS("path-D", "D", true, internal.TestSuiteStateSkippedDueToPriorFailures),
-			}
-			Ω(internal.MutedRunNotice(suites, false)).Should(Equal("Ginkgo: 2 suites failed: path-A, path-C"))
-		})
-
-		It("says when the run was interrupted", func() {
-			suites := internal.TestSuites{
-				TS("path-A", "A", true, internal.TestSuiteStateFailed),
-				TS("path-B", "B", true, internal.TestSuiteStatePassed),
-			}
-			Ω(internal.MutedRunNotice(suites, true)).Should(Equal("Ginkgo: interrupted, 1 suite failed: path-A"))
-			Ω(internal.MutedRunNotice(internal.TestSuites{TS("path-B", "B", true, internal.TestSuiteStatePassed)}, true)).Should(Equal("Ginkgo: interrupted"))
-		})
-	})
 })
