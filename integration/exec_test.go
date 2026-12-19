@@ -102,10 +102,10 @@ var _ = Describe("Running test binaries through --exec", func() {
 	})
 
 	It("runs a suite of plain Go tests through the program", func() {
-		fm.MountFixture("mute_plain")
-		session := startGinkgo(fm.PathTo("mute_plain"), "--no-color", execFlag)
+		fm.MountFixture("plain_go_test")
+		session := startGinkgo(fm.PathTo("plain_go_test"), "--no-color", execFlag)
 		Eventually(session).Should(gexec.Exit(0))
-		Expect(wrapperRuns()).To(ConsistOf(MatchRegexp(`mute_plain\.test `)))
+		Expect(wrapperRuns()).To(ConsistOf(MatchRegexp(`plain_go_test\.test `)))
 	})
 
 	It("runs the test binary through the program on every run of ginkgo watch", MarkSlow, func() {

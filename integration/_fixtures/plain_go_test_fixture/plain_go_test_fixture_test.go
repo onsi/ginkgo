@@ -1,4 +1,4 @@
-package mute_plain_fixture_test
+package plain_go_test_fixture_test
 
 import "testing"
 
