@@ -124,10 +124,6 @@ func generateTestFileForSubject(subject string, conf GeneratorsConfig) {
 		fmt.Printf("Generating ginkgo test for %s in:\n  %s\n", data.Subject, targetFile)
 	}
 
-	f, err := os.Create(targetFile)
-	command.AbortIfError("Failed to create test file:", err)
-	defer f.Close()
-
 	templateDescription := "test template"
 	var templateText string
 	if conf.CustomTemplate != "" {
@@ -158,8 +154,10 @@ func generateTestFileForSubject(subject string, conf GeneratorsConfig) {
 
 	//Being explicit about failing sooner during template rendering
 	//when accessing custom data rather than during the go fmt command
-	err = specTemplate.Execute(f, data)
+	buf := &bytes.Buffer{}
+	err = specTemplate.Execute(buf, data)
 	command.AbortIfError(fmt.Sprintf("Failed to render %s:", templateDescription), err)
+	writeGeneratedFile(targetFile, buf.Bytes(), "Failed to create test file:")
 	internal.GoFmt(targetFile)
 }
 

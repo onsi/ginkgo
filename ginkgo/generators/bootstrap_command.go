@@ -92,10 +92,6 @@ func generateBootstrap(conf GeneratorsConfig) {
 		fmt.Printf("Generating ginkgo test suite bootstrap for %s in:\n\t%s\n", packageName, targetFile)
 	}
 
-	f, err := os.Create(targetFile)
-	command.AbortIfError("Failed to create file:", err)
-	defer f.Close()
-
 	templateDescription := "bootstrap template"
 	var templateText string
 	if conf.CustomTemplate != "" {
@@ -130,7 +126,6 @@ func generateBootstrap(conf GeneratorsConfig) {
 	err = bootstrapTemplate.Execute(buf, data)
 	command.AbortIfError(fmt.Sprintf("Failed to render %s:", templateDescription), err)
 
-	buf.WriteTo(f)
-
+	writeGeneratedFile(targetFile, buf.Bytes(), "Failed to create file:")
 	internal.GoFmt(targetFile)
 }

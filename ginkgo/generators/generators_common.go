@@ -46,6 +46,19 @@ func useDefaultTemplate(conf *GeneratorsConfig, name string) {
 	}
 }
 
+func writeGeneratedFile(path string, content []byte, createPreamble string) {
+	f, err := os.Create(path)
+	command.AbortIfError(createPreamble, err)
+	_, err = f.Write(content)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		os.Remove(path)
+		command.AbortIfError("Failed to write file:", err)
+	}
+}
+
 func getPackageAndFormattedName() (string, string, string) {
 	path, err := os.Getwd()
 	command.AbortIfError("Could not get current working directory:", err)

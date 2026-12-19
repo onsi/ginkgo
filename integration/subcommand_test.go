@@ -586,6 +586,34 @@ var _ = Describe("Subcommand", func() {
 		})
 	})
 
+	Describe("a template that fails", func() {
+		var pkg string
+
+		BeforeEach(func() {
+			pkg = "foo"
+			fm.MkEmpty(pkg)
+			fm.WriteFile(pkg, ".good", "package {{.Package}}\n\n// from the good template\n")
+		})
+
+		DescribeTable("leaves no test file behind, so the next run can succeed",
+			func(command, generatedFile, brokenTemplate string) {
+				fm.WriteFile(pkg, ".broken", brokenTemplate)
+
+				session := startGinkgo(fm.PathTo(pkg), command, "--template", ".broken")
+				Eventually(session).Should(gexec.Exit(1))
+				Ω(fm.ListDir(pkg)).ShouldNot(ContainElement(generatedFile))
+
+				session = startGinkgo(fm.PathTo(pkg), command, "--template", ".good")
+				Eventually(session).Should(gexec.Exit(0))
+				Ω(fm.ContentOf(pkg, generatedFile)).Should(ContainSubstring("// from the good template"))
+			},
+			Entry("bootstrap that does not parse", "bootstrap", "foo_suite_test.go", "package {{.Package"),
+			Entry("bootstrap that does not render", "bootstrap", "foo_suite_test.go", "package {{.Package}}\n// {{.CustomData.missing}}"),
+			Entry("generate that does not parse", "generate", "foo_test.go", "package {{.Package"),
+			Entry("generate that does not render", "generate", "foo_test.go", "package {{.Package}}\n// {{.CustomData.missing}}"),
+		)
+	})
+
 	Describe("default templates in the module root", func() {
 		var module, workingDir string
 
