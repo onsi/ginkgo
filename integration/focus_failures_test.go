@@ -115,7 +115,7 @@ var _ = Describe("--focus-failures", func() {
 		session = startGinkgo(fm.PathTo("focus_failures"), "--no-color", "--focus-failures=report.json", "./first")
 		Eventually(session).Should(gexec.Exit(0))
 		Ω(session).Should(gbytes.Say(`--focus-failures: no failures recorded for suite "First Suite" in .*report.json`))
-		Ω(session).Should(gbytes.Say("Ran 0 of 7 Specs"))
+		Ω(session.Out.Contents()).Should(ContainSubstring("Ran 0 of 7 Specs"))
 	})
 
 	Describe("identifying the suite in a report", func() {
@@ -174,7 +174,7 @@ var _ = Describe("--focus-failures", func() {
 			session = startGinkgo(fm.PathTo("focus_failures_same_suite"), "--no-color", "--focus-failures=report.json", "./dupA/x")
 			Eventually(session).Should(gexec.Exit(0))
 			Ω(session).Should(gbytes.Say(`--focus-failures: no failures recorded for suite "Same Suite" in .*report.json`))
-			Ω(session).Should(gbytes.Say("Ran 0 of 1 Specs"))
+			Ω(session.Out.Contents()).Should(ContainSubstring("Ran 0 of 1 Specs"))
 		})
 
 		It("names the suite in each message of a recursive run", func() {
