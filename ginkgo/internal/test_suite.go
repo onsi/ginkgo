@@ -229,7 +229,7 @@ var bareNumber = regexp.MustCompile(`^[0-9]+$`)
 // an empty filter would match every package.
 func SplitSkipPackage(value string) []string {
 	var filters []string
-	for _, entry := range strings.Split(value, ",") {
+	for entry := range strings.SplitSeq(value, ",") {
 		if entry = strings.TrimSpace(entry); entry != "" {
 			filters = append(filters, entry)
 		}

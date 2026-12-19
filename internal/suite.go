@@ -1492,13 +1492,6 @@ func (suite *Suite) failureForLeafNodeWithMessage(node Node, message string) typ
 	}
 }
 
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-
 // findCodeLocationOfUsersCode returns the user's call into a library that registered a cleanup through GinkgoT(), when
 // the stack shows that one did.
 // A direct DeferCleanup is the user's own call, so it keeps its code location.  The walk ends at reflect because

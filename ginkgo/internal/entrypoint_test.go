@@ -116,8 +116,8 @@ var _ = Describe("Go test entrypoint detection", func() {
 					args, err := types.GenerateGoTestCompileArgs(config, "./", "..", preserveSymbols)
 					Ω(err).ShouldNot(HaveOccurred())
 					for _, arg := range args {
-						if strings.HasPrefix(arg, "--ldflags=") {
-							return strings.TrimPrefix(arg, "--ldflags=")
+						if after, ok := strings.CutPrefix(arg, "--ldflags="); ok {
+							return after
 						}
 					}
 					return ""

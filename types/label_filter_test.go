@@ -71,10 +71,10 @@ var _ = Describe("LabelFilter", func() {
 			Ω(err).ShouldNot(HaveOccurred())
 			for _, sample := range samples {
 				switch reflect.TypeOf(sample) {
-				case reflect.TypeOf(matchingLabels{}):
+				case reflect.TypeFor[matchingLabels]():
 					labels := []string(sample.(matchingLabels))
 					Ω(lf(labels)).Should(BeTrue(), strings.Join(labels, ","))
-				case reflect.TypeOf(nonMatchingLabels{}):
+				case reflect.TypeFor[nonMatchingLabels]():
 					labels := []string(sample.(nonMatchingLabels))
 					Ω(lf(labels)).Should(BeFalse(), strings.Join(labels, ","))
 				}

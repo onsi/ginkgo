@@ -50,8 +50,7 @@ func ReadReport(path string) ([]types.Report, error) {
 }
 
 func unwrapPathError(err error) error {
-	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
 		return pathErr.Err
 	}
 	return err

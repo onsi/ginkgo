@@ -46,7 +46,7 @@ func ParseProfile(binary string, path string) ProfileLines {
 	ExpectWithOffset(1, err).ShouldNot(HaveOccurred())
 	out := ProfileLines{}
 	idx := 0
-	for _, line := range strings.Split(string(output), "\n") {
+	for line := range strings.SplitSeq(string(output), "\n") {
 		matches := PROFILE_RE.FindStringSubmatch(line)
 		if matches == nil {
 			continue

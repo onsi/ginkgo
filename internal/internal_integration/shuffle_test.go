@@ -40,7 +40,7 @@ var _ = Describe("Shuffling Tests", func() {
 		It("shuffles top-level containers and its only, preserving the order of tests within containers", func() {
 			orderings := []string{}
 			uniqueOrderings := map[string]bool{}
-			for i := 0; i < 10; i += 1 {
+			for i := range 10 {
 				conf.RandomSeed = int64(i)
 				RunFixture("run", fixture)
 				order := strings.Join(rt.TrackedRuns(), "")
@@ -62,7 +62,7 @@ var _ = Describe("Shuffling Tests", func() {
 			conf.RandomizeAllSpecs = true
 			orderings := []string{}
 			uniqueOrderings := map[string]bool{}
-			for i := 0; i < 10; i += 1 {
+			for i := range 10 {
 				conf.RandomSeed = int64(i)
 				RunFixture("run", fixture)
 				order := strings.Join(rt.TrackedRuns(), "")
@@ -83,7 +83,7 @@ var _ = Describe("Shuffling Tests", func() {
 		It("yields the same order", func() {
 			for _, conf.RandomizeAllSpecs = range []bool{true, false} {
 				uniqueOrderings := map[string]bool{}
-				for i := 0; i < 10; i += 1 {
+				for range 10 {
 					conf.RandomSeed = 1138
 					RunFixture("run", fixture)
 					order := strings.Join(rt.TrackedRuns(), "")

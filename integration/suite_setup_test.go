@@ -32,7 +32,7 @@ var _ = Describe("SuiteSetup", func() {
 				output := string(session.Out.Contents())
 
 				numOccurrences := 0
-				for _, line := range strings.Split(output, "\n") {
+				for line := range strings.SplitSeq(output, "\n") {
 					occurs, _ := ContainSubstring("BEFORE_A_1").Match(line)
 					if occurs {
 						numOccurrences += 1
@@ -41,7 +41,7 @@ var _ = Describe("SuiteSetup", func() {
 				Ω(numOccurrences).Should(Equal(2)) // once when it's emitted because it's in the synchronizedBeforeSuite proc.  And once again when it's captured in the spec report that includes the stdout output.
 
 				numOccurrences = 0
-				for _, line := range strings.Split(output, "\n") {
+				for line := range strings.SplitSeq(output, "\n") {
 					occurs, _ := ContainSubstring("AFTER_B_1").Match(line)
 					if occurs {
 						numOccurrences += 1

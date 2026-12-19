@@ -44,7 +44,7 @@ var _ = Describe("SpecPriority", func() {
 			conf.RandomizeAllSpecs = false
 
 			num812 := map[string]int{}
-			for i := 0; i < 50; i++ {
+			for i := range 50 {
 				rt.Reset()
 				conf.RandomSeed = int64(i + 1)
 				success, _ := RunFixture("spec priority test", fixture)
@@ -67,7 +67,7 @@ var _ = Describe("SpecPriority", func() {
 		It("should respect spec priorities", func() {
 			conf.RandomizeAllSpecs = true
 			num812 := map[string]int{}
-			for i := 0; i < 1000; i++ {
+			for i := range 1000 {
 				rt.Reset()
 				conf.RandomSeed = int64(i + 1)
 				success, _ := RunFixture("spec priority test", fixture)

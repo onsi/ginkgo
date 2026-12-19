@@ -43,7 +43,7 @@ func N(args ...any) Node {
 	remainingArgs := []any{cl}
 	for _, arg := range args {
 		switch t := reflect.TypeOf(arg); {
-		case t == reflect.TypeOf(NestingLevel(1)):
+		case t == reflect.TypeFor[NestingLevel]():
 			nestingLevel = int(arg.(NestingLevel))
 		case t == reflect.TypeOf(text):
 			text = arg.(string)

@@ -170,7 +170,6 @@ var _ = Describe("Flags Specs", func() {
 		})
 
 		for _, flag := range []string{"-test.failfast", "--test.failfast", "-test.failfast=true"} {
-			flag := flag
 			It("accepts "+flag+" on the ginkgo CLI as a synonym for --fail-fast", func() {
 				session := startGinkgo(fm.PathTo("fail_fast"), "--no-color", flag)
 				ran(session, 1)

@@ -88,7 +88,7 @@ var _ = DescribeTable("Ordered Containers",
 		Ω(success).Should(Equal(expectedSuccess))
 		Ω(rt).Should(HaveTracked(runs...))
 		specs := Reports{}
-		for i := 0; i < len(args); i += 1 {
+		for i := range args {
 			switch v := args[i].(type) {
 			case string:
 				specs = append(specs, reporter.Did.Find(v))

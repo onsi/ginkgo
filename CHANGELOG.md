@@ -16,6 +16,7 @@
 
 ### Maintenance
 - Apply the Go `modernize` analyzer's fixes across the codebase: `slices`, `strings.CutPrefix`, built-in `max`, range-over-int and no more loop-variable copies.  Thanks @blgm! (#1593)
+- Run the `modernize` analyzer again over the code added since: `reflect.TypeFor`, `strings.SplitSeq` and `FieldsSeq`, `strings.Cut`, `errors.AsType`, built-in `min` and `max`, range-over-int, a `strings.Builder` where a loop grew a string, no more loop-variable copies, and no `// +build` line where a `//go:build` line already says the same.
 - The docs no longer copy loop variables before closures that capture them, which is unnecessary since Go 1.22, and say when it is still needed (#1641)
 
 ## 2.38.0

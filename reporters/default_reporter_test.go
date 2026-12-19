@@ -377,11 +377,11 @@ func G(options ...any) types.Goroutine {
 		switch reflect.TypeOf(option) {
 		case reflect.TypeOf(true):
 			goroutine.IsSpecGoroutine = option.(bool)
-		case reflect.TypeOf(""):
+		case reflect.TypeFor[string]():
 			goroutine.State = option.(string)
-		case reflect.TypeOf(types.FunctionCall{}):
+		case reflect.TypeFor[types.FunctionCall]():
 			goroutine.Stack = append(goroutine.Stack, option.(types.FunctionCall))
-		case reflect.TypeOf([]types.FunctionCall{}):
+		case reflect.TypeFor[[]types.FunctionCall]():
 			goroutine.Stack = append(goroutine.Stack, option.([]types.FunctionCall)...)
 		}
 	}

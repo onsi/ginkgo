@@ -136,7 +136,7 @@ func (m *HaveTrackedMatcher) Match(actual any) (bool, error) {
 	failureMessage, success := &strings.Builder{}, true
 	fmt.Fprintf(failureMessage, "{{/}}%10s == %-10s{{/}}\n", "Actual", "Expected")
 	fmt.Fprintf(failureMessage, "{{/}}========================\n{{/}}")
-	for i := 0; i < n; i++ {
+	for i := range n {
 		var expected, actual string
 		if i < len(actualRuns) {
 			actual = actualRuns[i]

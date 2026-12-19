@@ -329,7 +329,7 @@ func runParallel(suite TestSuite, execPrefix []string, ginkgoConfig types.SuiteC
 	}
 
 	// a parallel run does not show what its processes print, so surface the --focus-failures messages process 1 printed, as a serial run would
-	for _, line := range strings.Split(procs[0].output.String(), "\n") {
+	for line := range strings.SplitSeq(procs[0].output.String(), "\n") {
 		if strings.HasPrefix(line, "--focus-failures:") {
 			fmt.Println(line)
 		}

@@ -52,7 +52,7 @@ var _ = Describe("Subcommand", func() {
 			Eventually(session).Should(gexec.Exit(0))
 
 			content := fm.ContentOf("7", "7_suite_test.go")
-			pkg := strings.Split(content, "\n")[0]
+			pkg, _, _ := strings.Cut(content, "\n")
 			Ω(pkg).Should(Equal("package seven_test"))
 
 			session = startGinkgo(fm.PathTo("7"))

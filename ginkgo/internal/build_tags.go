@@ -27,7 +27,7 @@ func tagsFromGOFLAGS() string {
 		goflags = []byte(os.Getenv("GOFLAGS"))
 	}
 	var tags string
-	for _, flag := range strings.Fields(string(goflags)) {
+	for flag := range strings.FieldsSeq(string(goflags)) {
 		for _, prefix := range []string{"-tags=", "--tags="} {
 			if value, ok := strings.CutPrefix(flag, prefix); ok {
 				tags = value

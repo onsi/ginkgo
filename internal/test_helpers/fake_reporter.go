@@ -195,19 +195,19 @@ func BeASuiteSummary(options ...any) OmegaMatcher {
 			} else {
 				fields["Succeeded"] = BeFalse()
 			}
-		} else if t == reflect.TypeOf(NSpecs(0)) {
+		} else if t == reflect.TypeFor[NSpecs]() {
 			fields["TotalSpecs"] = Equal(int(option.(NSpecs)))
-		} else if t == reflect.TypeOf(NWillRun(0)) {
+		} else if t == reflect.TypeFor[NWillRun]() {
 			fields["WillRunSpecs"] = Equal(int(option.(NWillRun)))
-		} else if t == reflect.TypeOf(NPassed(0)) {
+		} else if t == reflect.TypeFor[NPassed]() {
 			fields["Passed"] = Equal(int(option.(NPassed)))
-		} else if t == reflect.TypeOf(NSkipped(0)) {
+		} else if t == reflect.TypeFor[NSkipped]() {
 			fields["Skipped"] = Equal(int(option.(NSkipped)))
-		} else if t == reflect.TypeOf(NFailed(0)) {
+		} else if t == reflect.TypeFor[NFailed]() {
 			fields["Failed"] = Equal(int(option.(NFailed)))
-		} else if t == reflect.TypeOf(NPending(0)) {
+		} else if t == reflect.TypeFor[NPending]() {
 			fields["Pending"] = Equal(int(option.(NPending)))
-		} else if t == reflect.TypeOf(NFlaked(0)) {
+		} else if t == reflect.TypeFor[NFlaked]() {
 			fields["Flaked"] = Equal(int(option.(NFlaked)))
 		}
 	}

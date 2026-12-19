@@ -115,7 +115,7 @@ func splitSection(changelog string, name string) (before string, body string, af
 
 // isEmpty reports whether a section body holds nothing but blank lines and `###` headings.
 func isEmpty(body string) bool {
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		if strings.TrimSpace(line) != "" && !isSubheading(line) {
 			return false
 		}

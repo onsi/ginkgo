@@ -43,7 +43,6 @@ var _ = Describe("Config", func() {
 				return types.BuildWatchCommandFlagSet(s, &r, &c, &g)
 			},
 		} {
-			name, build := name, build
 			DescribeTable("for ginkgo "+name, func(args []string, expected bool) {
 				suiteConfig := types.NewDefaultSuiteConfig()
 				flagSet, err := build(&suiteConfig)

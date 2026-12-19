@@ -114,8 +114,8 @@ func LoadMarkdownHeadings(filename string) ([]string, error) {
 		return nil, err
 	}
 	headings := []string{}
-	lines := strings.Split(string(b), "\n")
-	for _, line := range lines {
+	lines := strings.SplitSeq(string(b), "\n")
+	for line := range lines {
 		line = strings.TrimLeft(line, " ")
 		line = strings.TrimRight(line, " ")
 		if !strings.HasPrefix(line, "#") {
@@ -133,9 +133,9 @@ func LoadMarkdownLinks(filename string) ([]string, error) {
 		return nil, err
 	}
 	links := []string{}
-	lines := strings.Split(string(b), "\n")
+	lines := strings.SplitSeq(string(b), "\n")
 
-	for _, line := range lines {
+	for line := range lines {
 		matches := linkRE.FindAllStringSubmatch(line, -1)
 		for _, match := range matches {
 			if match[1] != "" {

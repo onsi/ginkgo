@@ -10,7 +10,7 @@ import (
 var _ = Describe("Counter", func() {
 	It("counts.  plain and simple.", func() {
 		counter := internal.MakeIncrementingIndexCounter()
-		for i := 0; i < 10; i += 1 {
+		for i := range 10 {
 			Ω(counter()).Should(Equal(i))
 		}
 	})

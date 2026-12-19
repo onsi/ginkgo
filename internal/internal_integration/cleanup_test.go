@@ -295,7 +295,6 @@ var _ = Describe("Cleanup", func() {
 							wg := &sync.WaitGroup{}
 							wg.Add(5)
 							for i := range 5 {
-								i := i
 								go func() {
 									DeferCleanup(rt.Run, fmt.Sprintf("dc-%d", i))
 									wg.Done()

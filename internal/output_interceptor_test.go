@@ -119,7 +119,7 @@ var _ = Describe("OutputInterceptor", Label("SLOW"), func() {
 			interceptor.SetOutputCaptureLimit(1024)
 			before := liveHeap()
 			interceptor.StartInterceptingOutput()
-			for i := 0; i < chunks; i++ {
+			for range chunks {
 				_, err := os.Stdout.Write(chunk)
 				Ω(err).ShouldNot(HaveOccurred())
 			}
