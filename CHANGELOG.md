@@ -11,6 +11,7 @@
 - Ginkgo no longer holds all of a spec's captured output in memory.  A spec stuck in a loop printing to stdout under `ginkgo -p` could make Ginkgo use tens of gigabytes.  Ginkgo now keeps up to 10MB of each spec's `GinkgoWriter` output and 10MB of its stdout/stderr, as does the CLI of each parallel process's own output: past that it keeps the first and last 5MB and marks what it dropped with `…[N bytes truncated, see --output-capture-limit]…`.  Timeline events in the dropped stretch are shown at the mark.  The new `--output-capture-limit` flag changes the cap (`--output-capture-limit=50MB`) or turns it off (`--output-capture-limit=0`). (#1460)
 
 ### Maintenance
+- The docs no longer copy loop variables before closures that capture them, which is unnecessary since Go 1.22, and say when it is still needed (#1641)
 
 ## 2.38.0
 

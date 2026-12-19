@@ -4757,7 +4757,6 @@ There are several patterns for dynamically generating specs with Ginkgo.  You ca
 ```go
 Describe("Storing and retrieving books by category", func() {
   for _, category := range []books.Category{books.CategoryNovel, books.CategoryShortStory, books.CategoryBiography} {
-    category := category
     It(fmt.Sprintf("can store and retrieve %s books", category), func() {
       book := &books.Book{
         Title: "This Book is a Test",
@@ -4772,7 +4771,7 @@ Describe("Storing and retrieving books by category", func() {
 })
 ```
 
-This will generate several `It`s - one for each category.  Note that you must assign a copy of the loop variable to a local variable (that's what `category := category` is doing) - otherwise the `It` closure will capture the mutating loop variable and all the specs will run against the last element in the loop.  It is idiomatic to give the local copy the same name as the loop variable.
+This will generate several `It`s - one for each category.  Each `It` closure captures its own `category`: since Go 1.22 every loop iteration gets a fresh variable.  If your module's `go.mod` declares a Go version older than 1.22 you must copy the loop variable (`category := category`) before the `It`, otherwise every spec runs against the last element.
 
 Of course, this particular example might be better written as a [table](#table-specs)!
 
@@ -4791,7 +4790,6 @@ var _ = BeforeSuite(func() {
 
 Describe("Storing and retrieving the book fixtures", func() {
   for _, book := range fixtureBooks {
-    book := book
     It(fmt.Sprintf("can store and retrieve %s", book.Title), func() {
       Expect(library.Store(book)).To(Succeed())
       DeferCleanup(library.Delete, book)
@@ -4821,7 +4819,6 @@ func TestBooks(t *testing.T) {
 
 Describe("Storing and retrieving the book fixtures", func() {
   for _, book := range fixtureBooks {
-    book := book
     It(fmt.Sprintf("can store and retrieve %s", book.Title), func() {
       Expect(library.Store(book)).To(Succeed())
       DeferCleanup(library.Delete, book)
