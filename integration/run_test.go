@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -314,6 +315,7 @@ var _ = Describe("Running Specs", func() {
 
 		Context("with -p", func() {
 			It("it should autocompute the number of nodes", func() {
+				GinkgoT().Setenv("GOMAXPROCS", strconv.Itoa(runtime.NumCPU()))
 				session := startGinkgo(fm.PathTo("passing_ginkgo_tests"), "--no-color", "-succinct", "-p")
 				Eventually(session).Should(gexec.Exit(0))
 				output := string(session.Out.Contents())

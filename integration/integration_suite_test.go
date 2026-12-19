@@ -10,7 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
 	"github.com/onsi/ginkgo/v2/reporters"
@@ -221,11 +223,55 @@ func sameFolder(sourcePath, destinationPath string) bool {
 	return true
 }
 
+// Each nested ginkgo otherwise runs a compiler, a go build and a Go runtime sized per core, so N procs launch far more than N processes' worth of work.
 func ginkgoCommand(dir string, args ...string) *exec.Cmd {
-	cmd := exec.Command(pathToGinkgo, args...)
+	cmd := exec.Command(pathToGinkgo, withBoundedCompilers(args)...)
 	cmd.Dir = dir
+	cmd.Env = os.Environ()
+	if os.Getenv("GOMAXPROCS") == "" {
+		cmd.Env = append(cmd.Env, "GOMAXPROCS="+envOrDefault("GINKGO_INTEGRATION_GOMAXPROCS", "2"))
+	}
+	// A spec points GOENV at its own go env file and relies on GOFLAGS coming only from it.
+	if os.Getenv("GOENV") == "" {
+		cmd.Env = append(cmd.Env, "GOFLAGS="+strings.TrimSpace(goFlags()+" -p="+envOrDefault("GINKGO_INTEGRATION_BUILD_PROCS", "1")))
+	}
 
 	return cmd
+}
+
+var defaultGoFlags = sync.OnceValue(func() string {
+	output, err := exec.Command("go", "env", "GOFLAGS").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(output))
+})
+
+func goFlags() string {
+	if flags := os.Getenv("GOFLAGS"); flags != "" {
+		return flags
+	}
+	return defaultGoFlags()
+}
+
+func envOrDefault(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}
+
+var commandsWithoutCompilers = []string{"bootstrap", "generate", "labels", "outline", "list-pending", "unfocus", "version", "help", "completion", "convert", "blur", "nodot", "-h", "--h", "-help", "--help"}
+
+func withBoundedCompilers(args []string) []string {
+	flag := "--compilers=" + envOrDefault("GINKGO_INTEGRATION_COMPILERS", "1")
+	if len(args) > 0 && slices.Contains(commandsWithoutCompilers, args[0]) {
+		return args
+	}
+	if len(args) > 0 && slices.Contains([]string{"run", "build", "watch"}, args[0]) {
+		return append([]string{args[0], flag}, args[1:]...)
+	}
+	return append([]string{flag}, args...)
 }
 
 func startGinkgo(dir string, args ...string) *gexec.Session {
@@ -238,11 +284,7 @@ func startGinkgo(dir string, args ...string) *gexec.Session {
 // startGinkgoWithColor runs the CLI with GINKGO_NO_COLOR scrubbed from the environment so that colored output is expected unless --no-color is passed
 func startGinkgoWithColor(dir string, args ...string) *gexec.Session {
 	cmd := ginkgoCommand(dir, args...)
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GINKGO_NO_COLOR=") {
-			cmd.Env = append(cmd.Env, kv)
-		}
-	}
+	cmd.Env = slices.DeleteFunc(cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, "GINKGO_NO_COLOR=") })
 	session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
 	Ω(err).ShouldNot(HaveOccurred())
 	return session

@@ -44,7 +44,7 @@ var _ = Describe("Preview", func() {
 		DeferCleanup(os.Unsetenv, "PREVIEW")
 		os.Setenv("RUN", "true")
 		DeferCleanup(os.Unsetenv, "RUN")
-		session := startGinkgo(fm.PathTo("preview"), "-p")
+		session := startGinkgo(fm.PathTo("preview"), "--procs=2")
 		Eventually(session).Should(gexec.Exit(0))
 		Ω(session).Should(gbytes.Say(`Ran 4 of 4 Specs`))
 	})

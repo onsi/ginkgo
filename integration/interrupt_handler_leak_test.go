@@ -37,7 +37,7 @@ var _ = Describe("InterruptHandler lifecycle", func() {
 	})
 
 	It("does not leak the abort-polling goroutine when running in parallel", func() {
-		session := startGinkgo(fm.PathTo("interrupt_handler_leak"), "-p")
+		session := startGinkgo(fm.PathTo("interrupt_handler_leak"), "--procs=2")
 		Eventually(session).Should(gexec.Exit(0))
 		Ω(session).ShouldNot(gbytes.Say("outlived the suite entry point"))
 	})
