@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -142,14 +143,18 @@ var _ = Describe("Lifeline", func() {
 			Ω(err).ShouldNot(HaveOccurred())
 			id, err := interrupt_handler.LifelineID(r)
 			Ω(err).ShouldNot(HaveOccurred())
+			followers := func() int {
+				buf := make([]byte, 1<<20)
+				return strings.Count(string(buf[:runtime.Stack(buf, true)]), "(*Lifeline).follow(")
+			}
+			// other specs' lifelines may still be followed, so this counts against what was there before
+			before := followers()
 			own := interrupt_handler.FollowDescriptor(fd, id)
+			Eventually(followers).Should(BeNumerically(">", 0))
 			stopped := interrupt_handler.NewInterruptHandlerWithLifeline(nil, own, syscall.SIGUSR2)
 			stopped.Stop()
 			Eventually(func() error { return syscall.Fstat(fd, &syscall.Stat_t{}) }).Should(MatchError(syscall.EBADF))
-			Eventually(func() string {
-				buf := make([]byte, 1<<20)
-				return string(buf[:runtime.Stack(buf, true)])
-			}).ShouldNot(ContainSubstring("(*Lifeline).follow("))
+			Eventually(followers).Should(BeNumerically("<=", before))
 			Ω(own.Count()).Should(Equal(0))
 		})
 	})
