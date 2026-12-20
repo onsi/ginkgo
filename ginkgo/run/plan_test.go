@@ -155,6 +155,49 @@ var _ = Describe("selectPlan", func() {
 		Expect(strings.Count(printed, "warning")).To(Equal(1), "./empty/... reaches no suites, and says nothing")
 	})
 
+	Describe("the number of compilers", func() {
+		compilersOf := func(plan string, args ...string) (int, string) {
+			GinkgoHelper()
+			selected, printed, aborted := selectOutcome(plan, args...)
+			Expect(aborted).NotTo(HaveOccurred())
+			return selected.base.cliConfig.NumCompilers, printed
+		}
+		const sized = `{"plans": {"p": {"max-procs": 4, "run": [{"packages": ["./a"], "procs": 2}]}}}`
+
+		It("defaults to the plan's scaled max-procs when the plan is scaled down, and says so on the start line", func() {
+			compilers, printed := compilersOf(sized, "-plan-proc-scale=0.5")
+			Expect(compilers).To(Equal(2))
+			Expect(printed).To(HavePrefix("Running plan \"p\" from "))
+			Expect(printed).To(MatchRegexp(`^[^\n]*: max-procs 2, scaled by 0.5 · compiling with 2\n`))
+
+			compilers, printed = compilersOf(sized, "-plan-proc-scale=max-procs:3")
+			Expect(compilers).To(Equal(3))
+			Expect(printed).To(ContainSubstring(" · compiling with 3\n"))
+		})
+
+		It("leaves the default alone when the plan is not scaled, or is scaled up", func() {
+			for _, args := range [][]string{nil, {"-plan-proc-scale=1"}, {"-plan-proc-scale=2"}, {"-plan-proc-scale=max-procs:8"}} {
+				compilers, printed := compilersOf(sized, args...)
+				Expect(compilers).To(BeZero(), "%v", args)
+				Expect(printed).NotTo(ContainSubstring("compiling with"), "%v", args)
+			}
+		})
+
+		It("lets --compilers win, typed or in the plan's flags, whatever the scale", func() {
+			compilers, printed := compilersOf(sized, "-plan-proc-scale=0.5", "--compilers=7")
+			Expect(compilers).To(Equal(7))
+			Expect(printed).NotTo(ContainSubstring("compiling with"))
+
+			withFlag := strings.Replace(sized, `"max-procs": 4,`, `"max-procs": 4, "flags": ["--compilers=3"],`, 1)
+			compilers, printed = compilersOf(withFlag, "-plan-proc-scale=0.5")
+			Expect(compilers).To(Equal(3))
+			Expect(printed).NotTo(ContainSubstring("compiling with"))
+
+			compilers, _ = compilersOf(sized, "-plan-proc-scale=0.5", "--compilers=0")
+			Expect(compilers).To(BeZero(), "an explicit 0 is the autodetected default")
+		})
+	})
+
 	It("warns of nothing when each selector adds a package", func() {
 		_, printed := selectIn(entries)
 		Expect(printed).NotTo(ContainSubstring("warning"))
@@ -218,7 +261,7 @@ var _ = Describe("the start of a plan's run", func() {
 	}
 
 	It("lists each entry's packages and procs, naming the alone ones", func() {
-		Expect(planBanner("test", plan(4, entries...), planfile.Scale{}, 1)).To(Equal("Running plan \"test\" from /proj: max-procs 4\n  ./integration 3 · ./... 1 · ./db, ./cache 1 (alone)\n"))
+		Expect(planBanner("test", plan(4, entries...), planfile.Scale{}, 1, 0)).To(Equal("Running plan \"test\" from /proj: max-procs 4\n  ./integration 3 · ./... 1 · ./db, ./cache 1 (alone)\n"))
 	})
 
 	It("separates the packages of an entry with a comma and a space", func() {
@@ -231,7 +274,7 @@ var _ = Describe("the start of a plan's run", func() {
 			long = append(long, fmt.Sprintf("./internal/pkg%02d", i))
 		}
 		Expect(planPackagesText(long)).To(Equal("./internal/compute, ./internal/harness, … (+14)"))
-		Expect(planBanner("test", plan(4, planfile.Entry{Packages: long, Procs: 4}, planfile.Entry{Packages: []string{"./..."}, Procs: 1, Alone: true}), planfile.Scale{}, 1)).
+		Expect(planBanner("test", plan(4, planfile.Entry{Packages: long, Procs: 4}, planfile.Entry{Packages: []string{"./..."}, Procs: 1, Alone: true}), planfile.Scale{}, 1, 0)).
 			To(HaveSuffix("\n  ./internal/compute, ./internal/harness, … (+14) 4 · ./... 1 (alone)\n"))
 	})
 
@@ -244,11 +287,15 @@ var _ = Describe("the start of a plan's run", func() {
 		Expect(planPackagesText(twoLong)).To(Equal(strings.Join(twoLong, ", ")))
 	})
 
+	It("says on the first line how many compilers a scaled plan lowered the default to", func() {
+		Expect(planBanner("test", plan(6, entries...), planfile.Scale{Given: true, Factor: 0.5}, 0.5, 6)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 6, scaled by 0.5 · compiling with 6\n  ./integration"))
+	})
+
 	It("names a scale factor other than 1", func() {
 		scale, err := planfile.ParseScale("0.2")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(planBanner("test", plan(4, entries...), scale, 0.2)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 4, scaled by 0.2\n"))
-		Expect(planBanner("test", plan(4, entries...), planfile.Scale{Given: true, Fit: true}, 0.5)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 4, scaled by 0.5 to fit this machine\n"))
+		Expect(planBanner("test", plan(4, entries...), scale, 0.2, 0)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 4, scaled by 0.2\n"))
+		Expect(planBanner("test", plan(4, entries...), planfile.Scale{Given: true, Fit: true}, 0.5, 0)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 4, scaled by 0.5 to fit this machine\n"))
 	})
 
 	It("reports max-procs:N with the plan's own max-procs and the factor it made", func() {
@@ -256,13 +303,13 @@ var _ = Describe("the start of a plan's run", func() {
 		Expect(err).NotTo(HaveOccurred())
 		scaled := plan(3, entries...)
 		scaled.UnscaledMaxProcs = 10
-		Expect(planBanner("test", scaled, scale, 0.3)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 3 (max-procs:3 scaled the plan's 10 by 0.3)\n"))
-		Expect(planBanner("test", plan(3, entries...), scale, 1)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 3\n"))
+		Expect(planBanner("test", scaled, scale, 0.3, 0)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 3 (max-procs:3 scaled the plan's 10 by 0.3)\n"))
+		Expect(planBanner("test", plan(3, entries...), scale, 1, 0)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 3\n"))
 	})
 
 	It("says nothing of scaling when the factor is exactly 1", func() {
 		for _, scale := range []planfile.Scale{{Given: true, Factor: 1}, {Given: true, Fit: true}} {
-			Expect(planBanner("test", plan(4, entries...), scale, 1)).NotTo(ContainSubstring("scaled"))
+			Expect(planBanner("test", plan(4, entries...), scale, 1, 0)).NotTo(ContainSubstring("scaled"))
 		}
 	})
 })

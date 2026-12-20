@@ -115,6 +115,11 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 
 	selected := &selectedPlan{name: name, maxProcs: plan.MaxProcs, noPanel: plan.NoPanel, typed: typedFlags, base: layered(plan.Layers)}
 	selected.flags = describeFlags(flags, plan.Layers)
+	compilers := 0
+	if factor < 1 && !flags.WasSet("compilers") {
+		compilers = plan.MaxProcs
+		selected.base.cliConfig.NumCompilers = compilers
+	}
 	for i, entry := range plan.Entries {
 		layers := plan.Layers
 		flagsText := ""
@@ -161,13 +166,14 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 		}
 	}
 
-	fmt.Print(planBanner(name, plan, scale, factor), warnings)
+	fmt.Print(planBanner(name, plan, scale, factor, compilers), warnings)
 
 	return selected
 }
 
-// planBanner is the lines that open a plan's run: where the plan came from, its max-procs, and the procs each entry has after scaling
-func planBanner(name string, plan *planfile.Resolved, scale planfile.Scale, factor float64) string {
+// planBanner is the lines that open a plan's run: where the plan came from, its max-procs, and the procs each entry has after scaling.
+// compilers is the number of compilers a scaled plan lowered the default to, and 0 when it did not.
+func planBanner(name string, plan *planfile.Resolved, scale planfile.Scale, factor float64, compilers int) string {
 	banner := fmt.Sprintf("Running plan %q from %s: max-procs %d", name, plan.Dir, plan.MaxProcs)
 	if factor != 1 {
 		if scale.Fit {
@@ -177,6 +183,9 @@ func planBanner(name string, plan *planfile.Resolved, scale planfile.Scale, fact
 		} else {
 			banner += fmt.Sprintf(", scaled by %.3g", factor)
 		}
+	}
+	if compilers > 0 {
+		banner += fmt.Sprintf(" · compiling with %d", compilers)
 	}
 	entries := make([]string, len(plan.Entries))
 	for i, entry := range plan.Entries {

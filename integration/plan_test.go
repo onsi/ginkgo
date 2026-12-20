@@ -888,6 +888,46 @@ var _ = Describe("Running a Plan with -plan", func() {
 			})
 		})
 
+		Describe("scaling a plan down", func() {
+			// concurrentCompiles runs a plan of six suites, each compiled by a go test -c of its own, on a CLI that has four cores to compile with unless told otherwise, and returns the most go test -c processes that were running at once
+			concurrentCompiles := func(args ...string) int {
+				GinkgoHelper()
+				realGo, err := exec.LookPath("go")
+				Ω(err).ShouldNot(HaveOccurred())
+				bin := fm.AbsPathTo("plan", "bin")
+				log := fm.AbsPathTo("plan", "compiles.log")
+				Ω(os.MkdirAll(bin, 0o755)).Should(Succeed())
+				fm.WriteFile("plan", "bin/go", "#!/bin/sh\nif [ \"$1 $2\" = \"test -c\" ]; then\n  echo \"start $$\" >> \"$COMPILES_LOG\"\n  sleep 1\n  \"$REAL_GO\" \"$@\"; rc=$?\n  echo \"end $$\" >> \"$COMPILES_LOG\"\n  exit $rc\nfi\nexec \"$REAL_GO\" \"$@\"\n")
+				Ω(os.Chmod(filepath.Join(bin, "go"), 0o755)).Should(Succeed())
+				writePlan(map[string]any{"max-procs": 4, "run": []any{entry(1, "./alpha", "./beta", probe("one"), probe("two"), probe("three"), probe("four"))}})
+				cmd := ginkgoCommand(fm.PathTo("plan"), append([]string{"-plan=p", "--dry-run"}, args...)...)
+				Ω(cmd.Args[1]).Should(HavePrefix("--compilers="), "the harness bounds the compilers of every run, which would be a --compilers typed here")
+				cmd.Args = slices.Delete(cmd.Args, 1, 2)
+				cmd.Env = append(cmd.Env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "REAL_GO="+realGo, "COMPILES_LOG="+log, "GINKGO_COMPILE_BATCH=0", "GOMAXPROCS=4")
+				session := startFixture(cmd)
+				Eventually(session, 2*time.Minute).Should(gexec.Exit(0))
+				running, most := 0, 0
+				for _, line := range strings.Fields(fm.ContentOf("plan", "compiles.log")) {
+					switch line {
+					case "start":
+						running++
+						most = max(most, running)
+					case "end":
+						running--
+					}
+				}
+				return most
+			}
+
+			It("compiles with as many compilers as the scaled plan has max-procs", func() {
+				Ω(concurrentCompiles("-plan-proc-scale=max-procs:2")).Should(Equal(2))
+			})
+
+			It("lets an explicit --compilers win", func() {
+				Ω(concurrentCompiles("-plan-proc-scale=max-procs:2", "--compilers=4")).Should(BeNumerically(">", 2))
+			})
+		})
+
 		Describe("an interrupt while suites run", func() {
 			It("shows INTERRUPTED for the suites it found running, and FAILED for one that had failed on its own", func() {
 				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_AWAIT": "start two", "PROBE_ONE_FAIL": "1", "PROBE_TWO_HOLD": sentinel("two")},
