@@ -37,6 +37,12 @@ var _ = Describe("Parse", func() {
 		Ω(file.Names()).Should(Equal([]string{"test"}))
 	})
 
+	It("accepts plan names with letters beyond ASCII", func() {
+		file, err := parse(`{"plans": {"nächtlich": {}, "夜間": {}}}`)
+		Ω(err).ShouldNot(HaveOccurred())
+		Ω(file.Names()).Should(Equal([]string{"nächtlich", "夜間"}))
+	})
+
 	It("lets env set other GINKGO_LIFELINE_ variables", func() {
 		_, err := parse(`{"plans": {"a": {"env": {"GINKGO_LIFELINE_MODE": "x"}, "run": [{"packages": ["./x"], "procs": 1, "env": {"GINKGO_LIFELINE_FDS": "y"}}]}}}`)
 		Ω(err).ShouldNot(HaveOccurred())

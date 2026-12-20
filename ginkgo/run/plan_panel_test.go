@@ -227,6 +227,17 @@ func (t *stallingTerminal) written() []string {
 	return slices.Clone(t.writes)
 }
 
+// slowTerminal takes each write a while, and always takes it
+type slowTerminal struct {
+	screen *virtualScreen
+	delay  time.Duration
+}
+
+func (t *slowTerminal) Write(data []byte) (int, error) {
+	time.Sleep(t.delay)
+	return t.screen.Write(data)
+}
+
 // countingTerminal counts the writes that reach it
 type countingTerminal struct {
 	screen *virtualScreen
@@ -809,7 +820,7 @@ var _ = Describe("The plan panel", func() {
 			BeforeEach(func() {
 				terminal = &blockingTerminal{screen: screen, released: make(chan struct{})}
 				abandon = make(chan struct{})
-				panel.stdout, panel.stderr, panel.abandon = terminal, terminal, abandon
+				panel.stdout, panel.stderr, panel.abandon, panel.writeGrace = terminal, terminal, abandon, 200*time.Millisecond
 				var once sync.Once
 				release = func() { once.Do(func() { close(terminal.released) }) }
 				DeferCleanup(func() {
@@ -832,7 +843,7 @@ var _ = Describe("The plan panel", func() {
 				}()
 				Consistently(closed, 3*planPanelRedrawInterval).ShouldNot(BeClosed())
 				close(abandon)
-				Eventually(closed).Should(BeClosed())
+				Eventually(closed, 3*time.Second).Should(BeClosed())
 			})
 
 			It("prints nothing more once it has stopped waiting", func() {
@@ -842,10 +853,55 @@ var _ = Describe("The plan panel", func() {
 					panel.close()
 				}()
 				close(abandon)
-				Eventually(closed).Should(BeClosed())
+				Eventually(closed, 3*time.Second).Should(BeClosed())
 				release()
 				Eventually(panel.finished).Should(BeClosed())
 				Ω(screen.Screen()).ShouldNot(ContainSubstring("a one"))
+			})
+		})
+
+		Describe("when the CLI has stopped waiting for its children's output and the terminal still reads", func() {
+			var abandon chan struct{}
+
+			BeforeEach(func() {
+				abandon = make(chan struct{})
+				close(abandon)
+				panel.abandon = abandon
+			})
+
+			holdOutput := func(suites int) string {
+				want := []string{}
+				for i := range suites {
+					s := panel.newSuite(i, fmt.Sprintf("./s%d", i), 1)
+					s.begin()
+					for j := range 6 {
+						line := fmt.Sprintf("suite %d line %d\n", i, j)
+						want = append(want, line)
+						if j%2 == 0 {
+							s.suiteOutput().Stdout.Write([]byte(line))
+						} else {
+							s.suiteOutput().Stderr.Write([]byte(line))
+						}
+					}
+				}
+				return strings.TrimSuffix(strings.Join(want, ""), "\n")
+			}
+
+			It("prints everything a suite held, in order, when it closes", func() {
+				panel.start()
+				want := holdOutput(5)
+				panel.close()
+				Ω(screen.Screen()).Should(Equal(want))
+			})
+
+			It("prints everything to a terminal that takes each write slowly, however long that takes in all", func() {
+				panel.stdout, panel.stderr, panel.writeGrace = &slowTerminal{screen: screen, delay: 50 * time.Millisecond}, &slowTerminal{screen: screen, delay: 50 * time.Millisecond}, 400*time.Millisecond
+				panel.start()
+				want := holdOutput(4)
+				started := time.Now()
+				panel.close()
+				Ω(time.Since(started)).Should(BeNumerically(">", 2*panel.writeGrace), "the whole takes longer than the grace for one write")
+				Ω(screen.Screen()).Should(Equal(want))
 			})
 		})
 

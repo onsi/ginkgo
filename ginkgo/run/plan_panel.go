@@ -22,6 +22,9 @@ import (
 
 const planPanelRedrawInterval = 125 * time.Millisecond
 
+// planPanelWriteGrace is how long one write to the terminal may take before close gives up on a renderer that the CLI has stopped waiting for
+const planPanelWriteGrace = 2 * time.Second
+
 // planPanelWanted reports whether a plan whose suites can overlap draws a panel.  It draws one only on an interactive terminal, and in colour:
 // the panel reads a suite's progress from the colours its reporter prints.
 func planPanelWanted(plan *selectedPlan, lookupEnv func(string) (string, bool), stdoutIsTerminal bool) bool {
@@ -64,14 +67,15 @@ type planPanel struct {
 	stdout, stderr io.Writer
 	// sharedStderr is set when stderr writes to the terminal stdout does, so that what it prints moves the same cursor
 	sharedStderr bool
-	// abandon, once closed, ends close's wait for the renderer.  A nil one never closes.
-	abandon  <-chan struct{}
-	size     func() (int, int)
-	now      func() time.Time
-	f        formatter.Formatter
-	name     string
-	maxProcs int
-	total    int
+	// abandon, once closed, lets close stop waiting for a renderer whose write has taken longer than writeGrace.  A nil one never closes.
+	abandon    <-chan struct{}
+	writeGrace time.Duration
+	size       func() (int, int)
+	now        func() time.Time
+	f          formatter.Formatter
+	name       string
+	maxProcs   int
+	total      int
 
 	lock   sync.Mutex
 	suites []*panelSuite
@@ -79,9 +83,11 @@ type planPanel struct {
 	running      []*panelSuite
 	done, failed int
 	// outbox is what waits to print above the panel, in order
-	outbox        []panelWrite
-	off, closing  bool
-	abandoned     bool
+	outbox       []panelWrite
+	off, closing bool
+	abandoned    bool
+	// writing is when the renderer's current write to the terminal began, and zero between writes
+	writing       time.Time
 	wake          chan struct{}
 	finished      chan struct{}
 	started, shut bool
@@ -104,7 +110,7 @@ func newPlanPanel(name string, maxProcs, total int, stdout, stderr io.Writer, si
 		stdout: stdout, stderr: stderr, sharedStderr: true, size: size, now: now,
 		f:    formatter.NewWithNoColorBool(false),
 		name: name, maxProcs: maxProcs, total: total,
-		wake: make(chan struct{}, 1), finished: make(chan struct{}),
+		wake: make(chan struct{}, 1), finished: make(chan struct{}), writeGrace: planPanelWriteGrace,
 	}
 }
 
@@ -162,18 +168,49 @@ func (p *planPanel) close() {
 	p.lock.Unlock()
 	if started {
 		p.wakeRenderer()
-		select {
-		case <-p.finished:
-		case <-p.abandon:
-			// a terminal that has stopped reading holds the renderer for good, and the CLI has to finish without what it still owes
-			p.lock.Lock()
-			p.abandoned = true
-			p.lock.Unlock()
-		}
+		p.awaitRenderer()
 		return
 	}
 	for !p.redraw() {
 	}
+}
+
+// awaitRenderer waits for the renderer to print everything it owes.  Once the CLI has stopped waiting for its children's output, it gives up on a
+// renderer only if one write to the terminal has been in progress for longer than writeGrace: a terminal that takes each write, however slowly,
+// is always waited for.
+func (p *planPanel) awaitRenderer() {
+	select {
+	case <-p.finished:
+		return
+	case <-p.abandon:
+	}
+	poll := time.NewTicker(max(time.Millisecond, p.writeGrace/10))
+	defer poll.Stop()
+	for {
+		select {
+		case <-p.finished:
+			return
+		case <-poll.C:
+			p.lock.Lock()
+			stuck := !p.writing.IsZero() && time.Since(p.writing) > p.writeGrace
+			p.abandoned = p.abandoned || stuck
+			p.lock.Unlock()
+			if stuck {
+				return
+			}
+		}
+	}
+}
+
+// write is the renderer's one way to the terminal, which records when a write began so that close can tell a terminal that has stopped reading
+func (p *planPanel) write(w io.Writer, data []byte) {
+	p.lock.Lock()
+	p.writing = time.Now()
+	p.lock.Unlock()
+	w.Write(data)
+	p.lock.Lock()
+	p.writing = time.Time{}
+	p.lock.Unlock()
 }
 
 // interrupt takes the panel off the terminal.  Suites still hold their output and print it whole when they finish.
@@ -267,13 +304,13 @@ func (p *planPanel) drawable() bool {
 
 func (p *planPanel) emit(w panelWrite) {
 	if w.ownLine && p.midLine && len(w.data) > 0 {
-		p.stdout.Write([]byte("\n"))
+		p.write(p.stdout, []byte("\n"))
 		p.midLine = false
 	}
 	if w.stderr {
-		p.stderr.Write(w.data)
+		p.write(p.stderr, w.data)
 	} else {
-		p.stdout.Write(w.data)
+		p.write(p.stdout, w.data)
 	}
 	if len(w.data) > 0 && (!w.stderr || p.sharedStderr) {
 		p.midLine = w.data[len(w.data)-1] != '\n'
@@ -283,7 +320,7 @@ func (p *planPanel) emit(w panelWrite) {
 // erase moves to where the panel starts and clears from there down.  The cursor rests at the start of the line below what was printed.
 func (p *planPanel) erase() {
 	if p.drawn > 0 {
-		fmt.Fprintf(p.stdout, "\r\x1b[%dA\x1b[J", p.drawn)
+		p.write(p.stdout, fmt.Appendf(nil, "\r\x1b[%dA\x1b[J", p.drawn))
 		p.drawn, p.frame = 0, ""
 	}
 }
@@ -303,7 +340,7 @@ func (p *planPanel) draw(lines []string, frame string) {
 		out.WriteString(line + "\x1b[K\n")
 	}
 	out.WriteString("\x1b[J")
-	p.stdout.Write([]byte(out.String()))
+	p.write(p.stdout, []byte(out.String()))
 	p.drawn, p.frame = len(lines), frame
 }
 
@@ -850,7 +887,6 @@ func (p *specProgress) appendRaw(data ...byte) {
 	p.raw = append(p.raw, data...)
 }
 
-// sequence handles a complete CSI escape sequence
 func (p *specProgress) sequence(seq []byte) {
 	p.appendRaw(seq...)
 	if seq[len(seq)-1] != 'm' {
