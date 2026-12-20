@@ -14,6 +14,11 @@ func FollowLifeline(file *os.File) *Lifeline {
 }
 
 func (l *Lifeline) Count() int {
-	count, _ := l.status()
+	count, _, _ := l.status()
 	return count
+}
+
+func (l *Lifeline) SIGTERM() bool {
+	_, sigterm, _ := l.status()
+	return sigterm
 }

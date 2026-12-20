@@ -171,6 +171,42 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		Entry("in parallel", MustPassRepeatedly(3), "--procs=2"),
 	)
 
+	DescribeTable("names the signal that interrupted the suite, on the console and in the report",
+		func(sig syscall.Signal, toGroup bool, reason string, otherReason string, flags ...string) {
+			procs := procsFor(flags)
+			session := startInGroup([]string{"CANCEL_A_WAIT=1"}, append(flags, "--json-report=out.json", "./a")...)
+			awaitStart(procs)
+			if toGroup {
+				Ω(syscall.Kill(-session.Command.Process.Pid, sig)).Should(Succeed())
+			} else {
+				session.Signal(sig)
+			}
+
+			Ω(signaledBy(session)).Should(Equal(sig))
+			cleanedUp(procs)
+			out := string(session.Out.Contents())
+			Ω(out).Should(MatchRegexp(reason + `\n\s*First interrupt received`))
+			Ω(out).Should(MatchRegexp(`(?m)^  \[INTERRUPTED\] ` + reason + `$`))
+			Ω(out).Should(ContainSubstring("FAIL! - " + reason))
+			Ω(out).ShouldNot(ContainSubstring(otherReason))
+
+			reports := fm.LoadJSONReports("cancel", "out.json")
+			Ω(reports).Should(HaveLen(1))
+			Ω(reports[0].SpecialSuiteFailureReasons).Should(ConsistOf(reason))
+			interrupted := reports[0].SpecReports.WithState(types.SpecStateInterrupted)
+			Ω(interrupted).Should(HaveLen(procs))
+			for _, spec := range interrupted {
+				Ω(spec.Failure.Message).Should(Equal(reason))
+			}
+		},
+		Entry("a SIGTERM to the CLI alone, serially", syscall.SIGTERM, false, "Interrupted by SIGTERM", "Interrupted by User"),
+		Entry("a SIGTERM to the CLI alone, in parallel", syscall.SIGTERM, false, "Interrupted by SIGTERM", "Interrupted by User", "--procs=2"),
+		Entry("a SIGINT to the CLI alone, serially", syscall.SIGINT, false, "Interrupted by User", "Interrupted by SIGTERM"),
+		Entry("a SIGINT to the CLI alone, in parallel", syscall.SIGINT, false, "Interrupted by User", "Interrupted by SIGTERM", "--procs=2"),
+		Entry("a SIGTERM to the whole group, serially", syscall.SIGTERM, true, "Interrupted by SIGTERM", "Interrupted by User"),
+		Entry("a SIGTERM to the whole group, in parallel", syscall.SIGTERM, true, "Interrupted by SIGTERM", "Interrupted by User", "--procs=2"),
+	)
+
 	It("runs cleanup on every process under --fail-fast when one ^C reaches a process after the abort it caused", func() {
 		session := startInGroup([]string{"CANCEL_A_WAIT=1", "CANCEL_A_CLEANUP=3s"}, "--procs=2", "--fail-fast", "./a")
 		awaitStart(2)

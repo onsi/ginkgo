@@ -833,7 +833,7 @@ func (suite *Suite) runSpecs(description string, suiteLabels Labels, suiteSemVer
 
 	interruptStatus := suite.interruptHandler.Status()
 	if interruptStatus.Interrupted() {
-		suite.report.SpecialSuiteFailureReasons = append(suite.report.SpecialSuiteFailureReasons, interruptStatus.Cause.String())
+		suite.report.SpecialSuiteFailureReasons = append(suite.report.SpecialSuiteFailureReasons, interruptStatus.Message())
 		suite.report.SuiteSucceeded = false
 	}
 	suite.report.EndTime = time.Now()

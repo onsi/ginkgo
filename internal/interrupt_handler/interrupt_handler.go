@@ -43,6 +43,7 @@ type InterruptStatus struct {
 	Channel chan any
 	Level   InterruptLevel
 	Cause   InterruptCause
+	sigterm bool
 }
 
 func (s InterruptStatus) Interrupted() bool {
@@ -50,6 +51,9 @@ func (s InterruptStatus) Interrupted() bool {
 }
 
 func (s InterruptStatus) Message() string {
+	if s.Cause == InterruptCauseSignal && s.sigterm {
+		return "Interrupted by SIGTERM"
+	}
 	return s.Cause.String()
 }
 
@@ -73,6 +77,7 @@ type InterruptHandler struct {
 	stopOnce          sync.Once
 	lifeline          *Lifeline
 	firstSignal       os.Signal
+	sigterm           bool
 }
 
 func NewInterruptHandler(client parallel_support.Client, signals ...os.Signal) *InterruptHandler {
@@ -143,12 +148,14 @@ func (handler *InterruptHandler) registerForInterrupts() {
 	}
 
 	signals, aborted, lifelineCount := 0, 0, 0
+	signalNamed, sigterm := false, false
 	var lifelineChanged chan any
 	listenForAbort := abortChannel
 	if handler.lifeline != nil {
-		lifelineCount, lifelineChanged = handler.lifeline.status()
+		lifelineCount, sigterm, lifelineChanged = handler.lifeline.status()
 		if lifelineCount > 0 {
-			handler.level, handler.cause = InterruptLevel(lifelineCount), InterruptCauseSignal
+			handler.level, handler.cause, handler.sigterm = InterruptLevel(lifelineCount), InterruptCauseSignal, sigterm
+			signalNamed = true
 			listenForAbort = nil
 		}
 	}
@@ -165,11 +172,18 @@ func (handler *InterruptHandler) registerForInterrupts() {
 					handler.firstSignal = sig
 				}
 				handler.lock.Unlock()
+				if !signalNamed {
+					signalNamed, sigterm = true, sig == syscall.SIGTERM
+				}
 			case <-abortChannel:
 				interruptCause = InterruptCauseAbortByOtherProcess
 				aborted = 1
 			case <-lifelineChanged:
-				lifelineCount, lifelineChanged = handler.lifeline.status()
+				var lifelineSIGTERM bool
+				lifelineCount, lifelineSIGTERM, lifelineChanged = handler.lifeline.status()
+				if !signalNamed {
+					signalNamed, sigterm = true, lifelineSIGTERM
+				}
 			case <-handler.stop:
 				signal.Stop(signalChannel)
 				return
@@ -180,6 +194,7 @@ func (handler *InterruptHandler) registerForInterrupts() {
 			// an abort counts as one interrupt from another source, not as one more: under --fail-fast the spec a ^C interrupts aborts the other
 			// processes, which may see that abort before the same ^C reaches them
 			handler.level = InterruptLevel(min(max(signals, lifelineCount, aborted), int(InterruptLevelBailOut)))
+			handler.sigterm = sigterm
 			if interruptCause != InterruptCauseInvalid {
 				handler.cause = interruptCause
 			} else if handler.level != oldLevel {
@@ -210,6 +225,7 @@ func (handler *InterruptHandler) Status() InterruptStatus {
 		Level:   handler.level,
 		Channel: handler.c,
 		Cause:   handler.cause,
+		sigterm: handler.sigterm,
 	}
 	handler.lock.Unlock()
 

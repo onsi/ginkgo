@@ -135,6 +135,35 @@ var _ = Describe("Lifeline", func() {
 		It("counts the end of the pipe as one interrupt", func() {
 			w.Close()
 			Eventually(lifeline.Count).Should(Equal(1))
+			Ω(lifeline.SIGTERM()).Should(BeFalse())
+		})
+
+		It("reads the high bit of the byte that first raises the count as whether the CLI's first interrupt was a SIGTERM", func() {
+			w.Write([]byte{0x81})
+			Eventually(lifeline.Count).Should(Equal(1))
+			Ω(lifeline.SIGTERM()).Should(BeTrue())
+			w.Write([]byte{0x02})
+			Eventually(lifeline.Count).Should(Equal(2))
+			Ω(lifeline.SIGTERM()).Should(BeTrue(), "the first interrupt names the signal")
+			w.Write([]byte{0x89})
+			Eventually(lifeline.Count).Should(Equal(3))
+		})
+
+		It("reads a byte without the high bit as a first interrupt that was no SIGTERM", func() {
+			w.Write([]byte{0x01})
+			Eventually(lifeline.Count).Should(Equal(1))
+			w.Write([]byte{0x82})
+			Eventually(lifeline.Count).Should(Equal(2))
+			Ω(lifeline.SIGTERM()).Should(BeFalse())
+		})
+	})
+
+	Describe("the CLI's announcement", func() {
+		It("is the level, with the high bit set when the first interrupt was a SIGTERM", func() {
+			Ω(interrupt_handler.LifelineAnnouncement(interrupt_handler.InterruptLevelCleanupAndReport, syscall.SIGTERM)).Should(Equal(byte(0x81)))
+			Ω(interrupt_handler.LifelineAnnouncement(interrupt_handler.InterruptLevelBailOut, syscall.SIGTERM)).Should(Equal(byte(0x83)))
+			Ω(interrupt_handler.LifelineAnnouncement(interrupt_handler.InterruptLevelCleanupAndReport, os.Interrupt)).Should(Equal(byte(0x01)))
+			Ω(interrupt_handler.LifelineAnnouncement(interrupt_handler.InterruptLevelReportOnly, nil)).Should(Equal(byte(0x02)))
 		})
 	})
 
@@ -207,6 +236,47 @@ var _ = Describe("Lifeline", func() {
 			Ω(handler.FirstSignal()).Should(BeNil(), "the handler received no signal of its own")
 		})
 
+		It("says it was interrupted by SIGTERM when the CLI's first interrupt was a SIGTERM", func() {
+			status := handler.Status()
+			w.Write([]byte{interrupt_handler.LifelineAnnouncement(interrupt_handler.InterruptLevelCleanupAndReport, syscall.SIGTERM)})
+			Eventually(status.Channel).Should(BeClosed())
+			status = handler.Status()
+			Ω(status.Level).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
+			Ω(status.Cause).Should(Equal(interrupt_handler.InterruptCauseSignal))
+			Ω(status.Message()).Should(Equal("Interrupted by SIGTERM"))
+
+			w.Write([]byte{interrupt_handler.LifelineAnnouncement(interrupt_handler.InterruptLevelReportOnly, syscall.SIGTERM)})
+			Eventually(status.Channel).Should(BeClosed())
+			Ω(handler.Status().Message()).Should(Equal("Interrupted by SIGTERM"))
+
+			status = handler.Status()
+			signal()
+			Consistently(status.Channel, 200*time.Millisecond).ShouldNot(BeClosed())
+			Ω(handler.Status().Message()).Should(Equal("Interrupted by SIGTERM"), "a later signal of its own doesn't rename the first interrupt")
+			w.Write([]byte{0x03})
+			Eventually(status.Channel).Should(BeClosed())
+			Ω(level()).Should(Equal(interrupt_handler.InterruptLevelBailOut))
+			Ω(handler.Status().Message()).Should(Equal("Interrupted by SIGTERM"))
+		})
+
+		It("says it was interrupted by the user when the CLI's first interrupt was a SIGINT", func() {
+			status := handler.Status()
+			w.Write([]byte{interrupt_handler.LifelineAnnouncement(interrupt_handler.InterruptLevelCleanupAndReport, os.Interrupt)})
+			Eventually(status.Channel).Should(BeClosed())
+			status = handler.Status()
+			Ω(status.Level).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
+			Ω(status.Message()).Should(Equal("Interrupted by User"))
+		})
+
+		It("names its own first signal when that came before the CLI's SIGTERM, so that one ^C that reaches both counts once and keeps its name", func() {
+			signal()
+			Eventually(level).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
+			status := handler.Status()
+			w.Write([]byte{interrupt_handler.LifelineAnnouncement(interrupt_handler.InterruptLevelCleanupAndReport, syscall.SIGTERM)})
+			Consistently(status.Channel, 200*time.Millisecond).ShouldNot(BeClosed())
+			Ω(handler.Status().Message()).Should(Equal("Interrupted by User"))
+		})
+
 		It("takes the larger of its own signals and the CLI's count, so that one ^C that reaches both counts once", func() {
 			signal()
 			Eventually(level).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
@@ -230,6 +300,7 @@ var _ = Describe("Lifeline", func() {
 		It("counts the end of the pipe as one interrupt", func() {
 			w.Close()
 			Eventually(level).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
+			Ω(handler.Status().Message()).Should(Equal("Interrupted by User"))
 			signal()
 			Eventually(level).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
 			Consistently(level, 200*time.Millisecond).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
@@ -241,6 +312,15 @@ var _ = Describe("Lifeline", func() {
 			fresh := interrupt_handler.NewInterruptHandlerWithLifeline(nil, lifeline, syscall.SIGUSR2)
 			defer fresh.Stop()
 			Ω(fresh.Status().Level).Should(Equal(interrupt_handler.InterruptLevelReportOnly))
+			Ω(fresh.Status().Message()).Should(Equal("Interrupted by User"))
+		})
+
+		It("starts with the name of the CLI's first interrupt", func() {
+			w.Write([]byte{interrupt_handler.LifelineAnnouncement(interrupt_handler.InterruptLevelCleanupAndReport, syscall.SIGTERM)})
+			Eventually(lifeline.Count).Should(Equal(1))
+			fresh := interrupt_handler.NewInterruptHandlerWithLifeline(nil, lifeline, syscall.SIGUSR2)
+			defer fresh.Stop()
+			Ω(fresh.Status().Message()).Should(Equal("Interrupted by SIGTERM"))
 		})
 
 		It("never lowers its level", func() {

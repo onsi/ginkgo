@@ -26,6 +26,7 @@ type childProcesses struct {
 	lock    sync.Mutex
 	handler *interrupt_handler.InterruptHandler
 	level   interrupt_handler.InterruptLevel
+	first   os.Signal
 	live    map[*exec.Cmd]*child
 	// killing is set once the kill deadline after a third interrupt has passed: every child is killed then, and any that starts later at once
 	killing bool
@@ -56,7 +57,7 @@ func AnnounceInterrupts(handler *interrupt_handler.InterruptHandler) {
 	go func() {
 		for {
 			status := handler.Status()
-			children.announce(status.Level)
+			children.announce(status.Level, handler.FirstSignal())
 			if status.Level == interrupt_handler.InterruptLevelBailOut {
 				time.AfterFunc(bailOutKillDelay, children.killAll)
 				return
@@ -88,21 +89,21 @@ func cliInterruptLevel() interrupt_handler.InterruptLevel {
 	return handler.Status().Level
 }
 
-func (c *childProcesses) announce(level interrupt_handler.InterruptLevel) {
+func (c *childProcesses) announce(level interrupt_handler.InterruptLevel, first os.Signal) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 	if level <= c.level {
 		return
 	}
-	c.level = level
+	c.level, c.first = level, first
 	for _, ch := range c.live {
-		ch.announce(level)
+		ch.announce(level, first)
 	}
 }
 
-func (ch *child) announce(level interrupt_handler.InterruptLevel) {
+func (ch *child) announce(level interrupt_handler.InterruptLevel, first os.Signal) {
 	if ch.lifeline != nil && level > interrupt_handler.InterruptLevelUninterrupted {
-		ch.lifeline.Write([]byte{byte(level)})
+		ch.lifeline.Write([]byte{interrupt_handler.LifelineAnnouncement(level, first)})
 	}
 }
 
@@ -161,7 +162,7 @@ func startChild(cmd *exec.Cmd, withLifeline bool) error {
 
 	children.lock.Lock()
 	children.live[cmd] = ch
-	ch.announce(children.level)
+	ch.announce(children.level, children.first)
 	if children.killing {
 		children.kill(cmd)
 	}
