@@ -159,7 +159,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 		})
 
 		It("takes --dry-run from the plan's flags, and reports the procs the suite ran with", func() {
-			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 4, "flags": "--dry-run", "run": [{"packages": ["./alpha"], "procs": 2}, {"packages": ["./beta"], "procs": 1}]}}}`)
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 4, "flags": ["--dry-run"], "run": [{"packages": ["./alpha"], "procs": 2}, {"packages": ["./beta"], "procs": 1}]}}}`)
 			session := startGinkgo(fm.PathTo("plan"), "-plan=a", "-v", "--no-color")
 			Eventually(session).Should(gexec.Exit(0))
 			out := string(session.Out.Contents())
@@ -169,7 +169,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 		})
 
 		It("takes --dry-run from an entry's flags, leaving the other entries' procs alone", func() {
-			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 4, "run": [{"packages": ["./alpha"], "procs": 2, "flags": "--dry-run"}, {"packages": ["./beta"], "procs": 2}]}}}`)
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 4, "run": [{"packages": ["./alpha"], "procs": 2, "flags": ["--dry-run"]}, {"packages": ["./beta"], "procs": 2}]}}}`)
 			session := startGinkgo(fm.PathTo("plan"), "-plan=a", "-v", "--no-color")
 			Eventually(session).Should(gexec.Exit(0))
 			out := string(session.Out.Contents())
@@ -211,7 +211,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 			env["PROBE_LOG"] = fm.AbsPathTo("plan", "probe.log")
 			plan["env"] = env
 			if _, ok := plan["flags"]; !ok {
-				plan["flags"] = "--no-color"
+				plan["flags"] = []string{"--no-color"}
 			}
 			content, err := json.Marshal(map[string]any{"plans": map[string]any{"p": plan}})
 			Ω(err).ShouldNot(HaveOccurred())
@@ -380,7 +380,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 
 			It("closes with a summary of every suite: its flags, procs, time and result", func() {
 				writePlan(map[string]any{"max-procs": 2, "run": []any{
-					map[string]any{"packages": []string{"./alpha"}, "procs": 2, "flags": "--focus=pass"},
+					map[string]any{"packages": []string{"./alpha"}, "procs": 2, "flags": []string{"--focus=pass"}},
 					entry(1, "./beta"),
 				}})
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--randomize-all", "--label-filter=!x")
@@ -432,7 +432,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 				// drawsNoPanel runs a plan of two suites, which would draw a panel at a terminal, and checks that it draws none
 				drawsNoPanel := func(plan map[string]any, pty bool, args []string, env ...string) {
 					GinkgoHelper()
-					plan["max-procs"], plan["flags"], plan["run"] = 2, "--keep-going", []any{entry(1, probe("one"), probe("two"))}
+					plan["max-procs"], plan["flags"], plan["run"] = 2, []string{"--keep-going"}, []any{entry(1, probe("one"), probe("two"))}
 					writePlan(plan)
 					session := run(pty, args, env...)
 					Eventually(session, time.Minute).Should(gexec.Exit(0))
@@ -442,7 +442,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 				}
 
 				It("is drawn on an interactive terminal, with each running suite's progress, and is cleared before the summary", func() {
-					writePlan(map[string]any{"max-procs": 2, "flags": "--keep-going", "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one")},
+					writePlan(map[string]any{"max-procs": 2, "flags": []string{"--keep-going"}, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one")},
 						"run": []any{entry(1, probe("one"), probe("two"))}})
 					panelLine := regexp.MustCompile(`● \./probes/one +1 proc +\d:\d\d +\(0 of 1\)`)
 					session := run(true, nil)
@@ -463,7 +463,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 				})
 
 				It("is drawn with -v, following serial and parallel suites", func() {
-					writePlan(map[string]any{"max-procs": 3, "flags": "--keep-going", "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one"), "PROBE_TWO_HOLD": sentinel("two")},
+					writePlan(map[string]any{"max-procs": 3, "flags": []string{"--keep-going"}, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one"), "PROBE_TWO_HOLD": sentinel("two")},
 						"run": []any{entry(1, probe("one")), entry(2, probe("two"))}})
 					session := run(true, []string{"-v"})
 					out := withoutColor(session)
@@ -855,8 +855,8 @@ var _ = Describe("Running a Plan with -plan", func() {
 
 		Describe("entries", func() {
 			It("runs each suite with its entry's env and flags, over the plan's", func() {
-				writePlan(map[string]any{"max-procs": 2, "flags": "--no-color -v", "env": map[string]string{"PLAN_FIXTURE_SHAPE": "circle"}, "run": []any{
-					map[string]any{"packages": []string{"./alpha"}, "procs": 1, "flags": "--focus=environment", "env": map[string]string{"PLAN_FIXTURE_COLOR": "red"}},
+				writePlan(map[string]any{"max-procs": 2, "flags": []string{"--no-color", "-v"}, "env": map[string]string{"PLAN_FIXTURE_SHAPE": "circle"}, "run": []any{
+					map[string]any{"packages": []string{"./alpha"}, "procs": 1, "flags": []string{"--focus=environment"}, "env": map[string]string{"PLAN_FIXTURE_COLOR": "red"}},
 					entry(1, "./beta"),
 				}})
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
@@ -875,7 +875,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 			})
 
 			It("runs a package once, at the first entry that selects it", func() {
-				writePlan(map[string]any{"max-procs": 1, "flags": "--no-color --skip-package=everyproc,tagged,probes", "run": []any{entry(1, "./beta"), entry(1, "./...")}})
+				writePlan(map[string]any{"max-procs": 1, "flags": []string{"--no-color", "--skip-package=everyproc,tagged,probes"}, "run": []any{entry(1, "./beta"), entry(1, "./...")}})
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
 				Eventually(session, time.Minute).Should(gexec.Exit(0))
 				out := string(session.Out.Contents())
@@ -1030,7 +1030,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 		})
 
 		It("honours a --no-color that the plan sets", func() {
-			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "flags": "--no-color", "run": [{"packages": ["./alpha"], "procs": 1, "flags": "--focus=pass"}]}}}`)
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "flags": ["--no-color"], "run": [{"packages": ["./alpha"], "procs": 1, "flags": ["--focus=pass"]}]}}}`)
 			session := startGinkgoWithColor(fm.PathTo("plan"), "-plan=a")
 			Eventually(session).Should(gexec.Exit(0))
 			Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("\x1b["))
@@ -1169,40 +1169,54 @@ var _ = Describe("Running a Plan with -plan", func() {
 		})
 
 		It("refuses refused flags in a plan's flags, at the line and column", func() {
-			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\n  \"a\": {\"max-procs\": 2, \"flags\": \"--race --procs=2\", \"run\": [{\"packages\": [\"./alpha\"], \"procs\": 1}]}\n}}")
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\n  \"a\": {\"max-procs\": 2, \"flags\": [\"--race\", \"--procs=2\"], \"run\": [{\"packages\": [\"./alpha\"], \"procs\": 1}]}\n}}")
 			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
 			Ω(output).Should(ContainSubstring("plans.jsonc:2:"))
 			Ω(output).Should(ContainSubstring("--procs cannot be used with -plan"))
 		})
 
 		It("refuses run-wide flags in an entry's flags, naming the flag", func() {
-			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\n  \"a\": {\"max-procs\": 2, \"run\": [{\"packages\": [\"./alpha\"], \"procs\": 1, \"flags\": \"--keep-going\"}]}\n}}")
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\n  \"a\": {\"max-procs\": 2, \"run\": [{\"packages\": [\"./alpha\"], \"procs\": 1, \"flags\": [\"--keep-going\"]}]}\n}}")
 			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
 			Ω(output).Should(ContainSubstring("--keep-going applies to the whole run"))
 			Ω(output).Should(ContainSubstring(`plan "a" run entry 1`))
 		})
 
 		It("refuses deprecated spellings in a plan's flags, naming the replacement", func() {
-			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "flags": "--failFast", "run": [{"packages": ["./alpha"], "procs": 1}]}}}`)
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "flags": ["--failFast"], "run": [{"packages": ["./alpha"], "procs": 1}]}}}`)
 			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
 			Ω(output).Should(ContainSubstring("--failFast is a deprecated spelling; use --fail-fast in plans"))
 			Ω(output).Should(ContainSubstring("plans.jsonc:1:"))
 		})
 
 		It("refuses removed flags in a plan's flags", func() {
-			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "run": [{"packages": ["./alpha"], "procs": 1, "flags": "--progress"}]}}}`)
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "run": [{"packages": ["./alpha"], "procs": 1, "flags": ["--progress"]}]}}}`)
 			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
 			Ω(output).Should(ContainSubstring("--progress is a deprecated or removed flag"))
 		})
 
-		It("explains a quote that a string of flags split apart", func() {
-			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "flags": "--exec='sudo -E'", "run": [{"packages": ["./alpha"], "procs": 1}]}}}`)
+		It("refuses a string of flags, at its line and column, and shows the list it would have meant", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\n  \"a\": {\"max-procs\": 1, \"flags\": \"--race --trace\", \"run\": [{\"packages\": [\"./alpha\"], \"procs\": 1}]}\n}}")
 			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
-			Ω(output).Should(ContainSubstring("(plan flags split on spaces like a shell; write --exec 'sudo -E' or use the array form)"))
+			Ω(output).Should(ContainSubstring(filepath.Join(".ginkgo", "plans.jsonc") + `:2:34: flags must be a list of strings, one argument each, but found a string; write "flags": ["--race", "--trace"]`))
+			Ω(output).ShouldNot(ContainSubstring("one element"))
+
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "run": [{"packages": ["./alpha"], "procs": 1, "flags": "--exec 'sudo -E'"}]}}}`)
+			output = failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
+			Ω(output).Should(ContainSubstring(`write "flags": ["--exec", "'sudo", "-E'"] (a value with spaces is one element: "--label-filter=!a && !b")`))
+		})
+
+		It("takes each element of a list of flags as one argument, however many words it holds", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "flags": ["--no-color", "--label-filter=!a && !b", "--repeat", "1"], "run": [{"packages": ["./alpha"], "procs": 1}]}}}`)
+			session := startGinkgo(fm.PathTo("plan"), "-plan=a")
+			Eventually(session).Should(gexec.Exit(0))
+			out := string(session.Out.Contents())
+			Ω(out).Should(ContainSubstring("Ran 3 of 3 Specs"))
+			Ω(out).Should(ContainSubstring("This was attempt 1 of 2."))
 		})
 
 		It("refuses -plan inside a plan's flags", func() {
-			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 2, "flags": "-plan=b", "run": [{"packages": ["./alpha"], "procs": 1}]}}}`)
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 2, "flags": ["-plan=b"], "run": [{"packages": ["./alpha"], "procs": 1}]}}}`)
 			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
 			Ω(output).Should(ContainSubstring("-plan can only be typed"))
 		})

@@ -116,7 +116,7 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 	selected := &selectedPlan{name: name, maxProcs: plan.MaxProcs, noPanel: plan.NoPanel, typed: typedFlags, base: layered(plan.Layers)}
 	planFlags := []string{}
 	for _, layer := range plan.Layers {
-		planFlags = append(planFlags, layerText(layer))
+		planFlags = append(planFlags, strings.Join(layer.Args, " "))
 	}
 	selected.flags = strings.TrimSpace(strings.Join(planFlags, " "))
 	for i, entry := range plan.Entries {
@@ -124,7 +124,7 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 		flagsText := ""
 		if entry.Layer != nil {
 			layers = append(slices.Clone(layers), *entry.Layer)
-			flagsText = layerText(*entry.Layer)
+			flagsText = strings.Join(entry.Layer.Args, " ")
 		}
 		e := &planEntry{number: i + 1, packages: entry.Packages, packagesPos: entry.PackagesPos, procs: entry.Procs, alone: entry.Alone, env: entry.Env, flags: strings.TrimSpace(flagsText), planConfig: layered(layers)}
 		e.procs = entryProcs(entry.Procs, e.suiteConfig.DryRun)
@@ -150,13 +150,6 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 	fmt.Print(planBanner(name, plan, scale, factor))
 
 	return selected
-}
-
-func layerText(layer planlayers.Layer) string {
-	if layer.Args != nil {
-		return strings.Join(layer.Args, " ")
-	}
-	return layer.Flags
 }
 
 // planBanner is the lines that open a plan's run: where the plan came from, its max-procs, and the procs each entry has after scaling

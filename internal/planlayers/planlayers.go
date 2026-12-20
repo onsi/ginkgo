@@ -5,9 +5,7 @@ package planlayers
 type Layer struct {
 	// Name identifies the layer in error messages
 	Name string
-	// Flags is split into words by the rules --exec uses, unless Args is set
-	Flags string
-	// Args are the layer's words, taken verbatim
+	// Args are the layer's words, one argument each
 	Args []string
 	// Entry marks a run entry's flags, which may not hold flags that apply to the whole run
 	Entry bool

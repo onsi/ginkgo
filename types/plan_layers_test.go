@@ -1,6 +1,8 @@
 package types_test
 
 import (
+	"strings"
+
 	"github.com/onsi/ginkgo/v2/internal/planlayers"
 	"github.com/onsi/ginkgo/v2/types"
 
@@ -90,10 +92,11 @@ var _ = Describe("ApplyPlanLayers", func() {
 		Ω(flags.TypedFlags()).Should(BeEmpty())
 	})
 
-	It("splits a string layer with the --exec rules, keeping a quoted word whole", func() {
-		Ω(applyLayers([]planlayers.Layer{{Name: "plan", Flags: "--randomize-all --label-filter '!slow && !flaky' -v"}})).Should(Succeed())
+	It("takes each element of a layer as one argument, a flag and its value as two", func() {
+		Ω(applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"--randomize-all", "--label-filter", "!slow && !flaky", "--repeat=2", "-v"}}})).Should(Succeed())
 		Ω(suiteConfig.RandomizeAllSpecs).Should(BeTrue())
 		Ω(suiteConfig.LabelFilter).Should(Equal("!slow && !flaky"))
+		Ω(cliConfig.Repeat).Should(Equal(2))
 		Ω(reporterConfig.Verbose).Should(BeTrue())
 	})
 
@@ -105,9 +108,9 @@ var _ = Describe("ApplyPlanLayers", func() {
 
 	It("lets the last layer that sets a flag win, and replaces a list whole", func() {
 		Ω(applyLayers([]planlayers.Layer{
-			{Name: "parent", Flags: "--focus=a --focus=b --seed=3 --timeout=1m"},
-			{Name: "child", Flags: "--focus=c"},
-			{Name: "entry", Flags: "--seed=5", Entry: true},
+			{Name: "parent", Args: []string{"--focus=a", "--focus=b", "--seed=3", "--timeout=1m"}},
+			{Name: "child", Args: []string{"--focus=c"}},
+			{Name: "entry", Args: []string{"--seed=5"}, Entry: true},
 		})).Should(Succeed())
 		Ω(suiteConfig.FocusStrings).Should(Equal([]string{"c"}))
 		Ω(suiteConfig.RandomSeed).Should(BeNumerically("==", 5))
@@ -115,14 +118,14 @@ var _ = Describe("ApplyPlanLayers", func() {
 	})
 
 	It("accumulates a repeated list flag within a layer", func() {
-		Ω(applyLayers([]planlayers.Layer{{Name: "plan", Flags: "--focus=a --focus=b"}})).Should(Succeed())
+		Ω(applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"--focus=a", "--focus=b"}}})).Should(Succeed())
 		Ω(suiteConfig.FocusStrings).Should(Equal([]string{"a", "b"}))
 	})
 
 	It("counts --flag=false as setting the flag", func() {
 		Ω(applyLayers([]planlayers.Layer{
-			{Name: "parent", Flags: "--race --randomize-all"},
-			{Name: "child", Flags: "--race=false"},
+			{Name: "parent", Args: []string{"--race", "--randomize-all"}},
+			{Name: "child", Args: []string{"--race=false"}},
 		})).Should(Succeed())
 		Ω(goFlagsConfig.Race).Should(BeFalse())
 		Ω(suiteConfig.RandomizeAllSpecs).Should(BeTrue())
@@ -131,7 +134,7 @@ var _ = Describe("ApplyPlanLayers", func() {
 
 	It("lets typed flags win over every layer", func() {
 		typing("--focus=typed", "--race=false", "--no-color")
-		Ω(applyLayers([]planlayers.Layer{{Name: "plan", Flags: "--focus=plan --race --randomize-all"}})).Should(Succeed())
+		Ω(applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"--focus=plan", "--race", "--randomize-all"}}})).Should(Succeed())
 		Ω(suiteConfig.FocusStrings).Should(Equal([]string{"typed"}))
 		Ω(goFlagsConfig.Race).Should(BeFalse())
 		Ω(suiteConfig.RandomizeAllSpecs).Should(BeTrue())
@@ -139,7 +142,7 @@ var _ = Describe("ApplyPlanLayers", func() {
 	})
 
 	It("reports the flags a layer set as set, and no others", func() {
-		Ω(applyLayers([]planlayers.Layer{{Name: "plan", Flags: "--seed=17 --succinct"}})).Should(Succeed())
+		Ω(applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"--seed=17", "--succinct"}}})).Should(Succeed())
 		Ω(flags.WasSet("seed")).Should(BeTrue())
 		Ω(flags.WasSet("succinct")).Should(BeTrue())
 		Ω(flags.WasSet("focus")).Should(BeFalse())
@@ -147,8 +150,8 @@ var _ = Describe("ApplyPlanLayers", func() {
 
 	It("layers afresh each time, forgetting what earlier layers set", func() {
 		typing("--focus=typed")
-		Ω(applyLayers([]planlayers.Layer{{Name: "entry 1", Flags: "--seed=17"}})).Should(Succeed())
-		Ω(applyLayers([]planlayers.Layer{{Name: "entry 2", Flags: "--succinct"}})).Should(Succeed())
+		Ω(applyLayers([]planlayers.Layer{{Name: "entry 1", Args: []string{"--seed=17"}}})).Should(Succeed())
+		Ω(applyLayers([]planlayers.Layer{{Name: "entry 2", Args: []string{"--succinct"}}})).Should(Succeed())
 		Ω(flags.WasSet("seed")).Should(BeFalse())
 		Ω(flags.WasSet("succinct")).Should(BeTrue())
 		Ω(flags.WasSet("focus")).Should(BeTrue())
@@ -156,7 +159,7 @@ var _ = Describe("ApplyPlanLayers", func() {
 
 	DescribeTable("refuses deprecated spellings in a plan, naming the replacement where there is one",
 		func(words string, message string) {
-			err := applyLayers([]planlayers.Layer{{Name: "plan", Flags: words}})
+			err := applyLayers([]planlayers.Layer{{Name: "plan", Args: strings.Fields(words)}})
 			Ω(err).Should(MatchError(ContainSubstring(message)))
 		},
 		Entry("--keepGoing", "--keepGoing", "--keepGoing is a deprecated spelling; use --keep-going in plans"),
@@ -179,33 +182,23 @@ var _ = Describe("ApplyPlanLayers", func() {
 		Ω(cliConfig.KeepGoing).Should(BeTrue())
 	})
 
-	It("explains a quote that a string of flags split apart", func() {
-		err := applyLayers([]planlayers.Layer{{Name: "plan", Flags: "--exec='sudo -E' --race"}})
-		Ω(err).Should(MatchError(ContainSubstring("(plan flags split on spaces like a shell; write --exec 'sudo -E' or use the array form)")))
-	})
-
-	It("does not hint at quotes when the flags are an array", func() {
-		err := applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"--nonsense'"}}})
-		Ω(err).Should(HaveOccurred())
-		Ω(err).ShouldNot(MatchError(ContainSubstring("split on spaces")))
-	})
-
-	It("takes an exec program with arguments, as a quoted word or in the array form", func() {
-		Ω(applyLayers([]planlayers.Layer{{Name: "plan", Flags: "--exec 'sudo -E' --race"}})).Should(Succeed())
+	It("leaves --exec to split its own value", func() {
+		Ω(applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"--exec", "sudo -E", "--race"}}})).Should(Succeed())
 		Ω(cliConfig.Exec).Should(Equal("sudo -E"))
-		Ω(applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"--exec=sudo -E"}}})).Should(Succeed())
+		Ω(applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"--exec=ssh 'my host'"}}})).Should(Succeed())
+		Ω(cliConfig.Exec).Should(Equal("ssh 'my host'"))
 	})
 
 	Describe("scopes", func() {
 		It("allows run-wide flags at plan level", func() {
-			Ω(applyLayers([]planlayers.Layer{{Name: "plan", Flags: "--race --json-report=r.json --keep-going --compilers=2 --tags=x"}})).Should(Succeed())
+			Ω(applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"--race", "--json-report=r.json", "--keep-going", "--compilers=2", "--tags=x"}}})).Should(Succeed())
 			Ω(goFlagsConfig.Race).Should(BeTrue())
 			Ω(cliConfig.NumCompilers).Should(Equal(2))
 		})
 
 		DescribeTable("refuses run-wide flags in an entry's flags, naming the flag",
 			func(words string, named string) {
-				err := applyLayers([]planlayers.Layer{{Name: "entry 1", Flags: words, Entry: true}})
+				err := applyLayers([]planlayers.Layer{{Name: "entry 1", Args: strings.Fields(words), Entry: true}})
 				Ω(err).Should(MatchError(And(ContainSubstring("entry 1"), ContainSubstring(named), ContainSubstring("whole run"))))
 			},
 			Entry("race", "--race", "--race"),
@@ -216,12 +209,12 @@ var _ = Describe("ApplyPlanLayers", func() {
 		)
 
 		It("allows entry-scoped flags in an entry's flags", func() {
-			Ω(applyLayers([]planlayers.Layer{{Name: "entry 1", Flags: "--focus=x --exec=sudo -v", Entry: true}})).Should(Succeed())
+			Ω(applyLayers([]planlayers.Layer{{Name: "entry 1", Args: []string{"--focus=x", "--exec=sudo", "-v"}, Entry: true}})).Should(Succeed())
 		})
 
 		DescribeTable("refuses the flags a plan cannot use, in a layer",
 			func(words string, named string) {
-				err := applyLayers([]planlayers.Layer{{Name: "plan \"x\"", Flags: words}})
+				err := applyLayers([]planlayers.Layer{{Name: "plan \"x\"", Args: strings.Fields(words)}})
 				Ω(err).Should(MatchError(And(ContainSubstring(`plan "x"`), ContainSubstring(named), ContainSubstring("cannot be used with -plan"))))
 			},
 			Entry("-r", "-r", "-r"),
@@ -256,27 +249,23 @@ var _ = Describe("ApplyPlanLayers", func() {
 			Ω(flags.Lookup("plan").Value.String()).Should(Equal("x"))
 			Ω(flags.Lookup("plan-proc-scale").Value.String()).Should(Equal("fit"))
 
-			Ω(applyLayers([]planlayers.Layer{{Name: "plan", Flags: "-plan=y"}})).Should(MatchError(ContainSubstring("can only be typed")))
-			Ω(applyLayers([]planlayers.Layer{{Name: "plan", Flags: "-plan-proc-scale=2"}})).Should(MatchError(ContainSubstring("can only be typed")))
+			Ω(applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"-plan=y"}}})).Should(MatchError(ContainSubstring("can only be typed")))
+			Ω(applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"-plan-proc-scale=2"}}})).Should(MatchError(ContainSubstring("can only be typed")))
 		})
 	})
 
 	Describe("malformed layers", func() {
 		It("rejects a positional word", func() {
-			Ω(applyLayers([]planlayers.Layer{{Name: "plan", Flags: "--race ./pkg"}})).Should(MatchError(ContainSubstring(`only hold flags, but found "./pkg"`)))
+			Ω(applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"--race", "./pkg"}}})).Should(MatchError(ContainSubstring(`only hold flags, but found "./pkg"`)))
 			Ω(applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"./pkg"}}})).Should(MatchError(ContainSubstring("./pkg")))
 		})
 
 		It("rejects an unknown flag", func() {
-			Ω(applyLayers([]planlayers.Layer{{Name: "plan", Flags: "--nonsense"}})).Should(MatchError(And(ContainSubstring("plan"), ContainSubstring("nonsense"))))
-		})
-
-		It("rejects an unterminated quote", func() {
-			Ω(applyLayers([]planlayers.Layer{{Name: "plan", Flags: "--focus 'a"}})).Should(MatchError(ContainSubstring("unterminated")))
+			Ω(applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"--nonsense"}}})).Should(MatchError(And(ContainSubstring("plan"), ContainSubstring("nonsense"))))
 		})
 
 		It("rejects a bad value", func() {
-			Ω(applyLayers([]planlayers.Layer{{Name: "plan", Flags: "--timeout=soon"}})).Should(HaveOccurred())
+			Ω(applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"--timeout=soon"}}})).Should(HaveOccurred())
 		})
 	})
 })

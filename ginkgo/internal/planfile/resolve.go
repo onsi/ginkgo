@@ -79,7 +79,7 @@ func (f *File) Resolve(name string) (*Resolved, error) {
 		}
 		env = overlay(envKeysAreCaseInsensitive, env, c.env)
 		if c.flags != nil {
-			layer := planlayers.Layer{Name: fmt.Sprintf("plan %q", link), Flags: c.flags.text, Args: c.flags.args}
+			layer := planlayers.Layer{Name: fmt.Sprintf("plan %q", link), Args: c.flags.args}
 			if err := checkFlags(c.flags.pos, layer); err != nil {
 				return nil, err
 			}
@@ -100,7 +100,7 @@ func (f *File) Resolve(name string) (*Resolved, error) {
 		resolved.Entries = append(resolved.Entries, Entry{Packages: e.packages, PackagesPos: e.packagesPos, Procs: e.procs, Alone: e.alone})
 		out := &resolved.Entries[i]
 		if e.flags != nil {
-			out.Layer = &planlayers.Layer{Name: fmt.Sprintf("plan %q run entry %d", name, i+1), Flags: e.flags.text, Args: e.flags.args, Entry: true}
+			out.Layer = &planlayers.Layer{Name: fmt.Sprintf("plan %q run entry %d", name, i+1), Args: e.flags.args, Entry: true}
 			if err := checkFlags(e.flags.pos, *out.Layer); err != nil {
 				return nil, err
 			}

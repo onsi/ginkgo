@@ -2,6 +2,7 @@ package planfile
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -35,7 +36,6 @@ type File struct {
 }
 
 type flagSpec struct {
-	text string
 	args []string
 	pos  string
 }
@@ -298,17 +298,25 @@ func (p parser) flags(n *node) (*flagSpec, error) {
 	spec := &flagSpec{pos: p.pos(n.pos)}
 	switch n.kind {
 	case kindString:
-		spec.text = n.str
+		list := &bytes.Buffer{}
+		encoder := json.NewEncoder(list)
+		encoder.SetEscapeHTML(false)
+		encoder.Encode(strings.Fields(n.str))
+		hint := ""
+		if strings.ContainsAny(n.str, `'"`) {
+			hint = ` (a value with spaces is one element: "--label-filter=!a && !b")`
+		}
+		return nil, p.errorf(n.pos, `flags must be a list of strings, one argument each, but found a string; write "flags": %s%s`, strings.ReplaceAll(strings.TrimSpace(list.String()), `","`, `", "`), hint)
 	case kindArray:
 		spec.args = []string{}
 		for _, elem := range n.elems {
 			if elem.kind != kindString {
-				return nil, p.errorf(elem.pos, "flags must be a string or an array of strings, but the array holds %s", elem.kind)
+				return nil, p.errorf(elem.pos, "flags must be a list of strings, one argument each, but the list holds %s", elem.kind)
 			}
 			spec.args = append(spec.args, elem.str)
 		}
 	default:
-		return nil, p.errorf(n.pos, "flags must be a string or an array of strings, found %s", n.kind)
+		return nil, p.errorf(n.pos, "flags must be a list of strings, one argument each, found %s", n.kind)
 	}
 	return spec, nil
 }

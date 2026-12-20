@@ -5,7 +5,7 @@
     // Two suites, one after the other.
     "one": {
       "max-procs": 1,
-      "flags": "--no-color -v",
+      "flags": ["--no-color", "-v"],
       "env": {"PLAN_FIXTURE_COLOR": "green"},
       "run": [
         {"packages": ["./alpha", "./beta"], "procs": 1,},
@@ -14,7 +14,7 @@
     /* One suite across several procs. */
     "wide": {
       "max-procs": 4,
-      "flags": "--no-color -v --focus=pass",
+      "flags": ["--no-color", "-v", "--focus=pass"],
       "env": {"PLAN_FIXTURE_COLOR": "blue", "PLAN_FIXTURE_SHAPE": "circle"},
       "run": [{"packages": ["./alpha"], "procs": 4}]
     },
@@ -26,7 +26,7 @@
     },
     "narrow": {
       "max-procs": 4,
-      "flags": "--no-color",
+      "flags": ["--no-color"],
       "run": [{"packages": ["./alpha"], "procs": 2}]
     },
     // Two entries, one after the other.
@@ -48,18 +48,18 @@
     },
     "explicit-first": {
       "max-procs": 1,
-      "flags": "--no-color --skip-package=everyproc,tagged,probes",
+      "flags": ["--no-color", "--skip-package=everyproc,tagged,probes"],
       "run": [{"packages": ["./alpha", "./..."], "procs": 1}]
     },
     "everyproc": {
       "max-procs": 3,
-      "flags": "--no-color",
+      "flags": ["--no-color"],
       "env": {"PLAN_FIXTURE_COLOR": "blue"},
       "run": [{"packages": ["./everyproc"], "procs": 3}]
     },
     "tagged": {
       "max-procs": 1,
-      "flags": "--no-color -v",
+      "flags": ["--no-color", "-v"],
       "env": {"GOFLAGS": "-tags=envtag"},
       "run": [{"packages": ["./tagged"], "procs": 1}]
     }

@@ -319,7 +319,7 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 
 	It("merges the coverage of a plan's parallel suite that the interrupt found running", func() {
 		fm.MkEmpty(filepath.Join("cancel", ".ginkgo"))
-		fm.WriteFile("cancel", ".ginkgo/plans.jsonc", `{"plans": {"p": {"max-procs": 2, "flags": "--no-color", "run": [
+		fm.WriteFile("cancel", ".ginkgo/plans.jsonc", `{"plans": {"p": {"max-procs": 2, "flags": ["--no-color"], "run": [
 			{"packages": ["./a"], "procs": 2}
 		]}}}`)
 		session := startInGroup([]string{"CANCEL_A_WAIT=1"}, "-plan=p", "--cover")
@@ -395,7 +395,7 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 
 	It("reports the suites a plan had queued as not run, and the suites it was running with their own result", func() {
 		fm.MkEmpty(filepath.Join("cancel", ".ginkgo"))
-		fm.WriteFile("cancel", ".ginkgo/plans.jsonc", `{"plans": {"p": {"max-procs": 2, "flags": "--no-color", "run": [
+		fm.WriteFile("cancel", ".ginkgo/plans.jsonc", `{"plans": {"p": {"max-procs": 2, "flags": ["--no-color"], "run": [
 			{"packages": ["./a"], "procs": 1},
 			{"packages": ["./b", "./c"], "procs": 1}
 		]}}}`)

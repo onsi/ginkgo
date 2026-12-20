@@ -27,7 +27,7 @@ var _ = Describe("Parse", func() {
   "plans": {
     "test": {
       "max-procs": 4, /* the most procs at once */
-      "flags": "--randomize-all",
+      "flags": ["--randomize-all"],
       "env": {"GOMAXPROCS": "2",},
       "run": [{"packages": ["./..."], "procs": 4, "alone": true,},],
     },
@@ -35,6 +35,13 @@ var _ = Describe("Parse", func() {
 }`)
 		Ω(err).ShouldNot(HaveOccurred())
 		Ω(file.Names()).Should(Equal([]string{"test"}))
+	})
+
+	It("suggests the one-element form when a string of flags holds a quote", func() {
+		_, err := parse(`{"plans": {"a": {"flags": "--label-filter '!a && !b'"}}}`)
+		Ω(err).Should(MatchError(ContainSubstring(`write "flags": ["--label-filter", "'!a", "&&", "!b'"] (a value with spaces is one element: "--label-filter=!a && !b")`)))
+		_, err = parse(`{"plans": {"a": {"flags": "--race"}}}`)
+		Ω(err).Should(MatchError(Not(ContainSubstring("one element"))))
 	})
 
 	It("accepts plan names with letters beyond ASCII", func() {
@@ -70,7 +77,11 @@ var _ = Describe("Parse", func() {
 		Entry("a wrong type", `{"plans": {"a": {"max-procs": "4"}}}`, `"4"`, "max-procs must be an integer from 1 to 1048576"),
 		Entry("zero procs", `{"plans": {"a": {"max-procs": 0}}}`, "0", "from 1 to 1048576"),
 		Entry("fractional procs", `{"plans": {"a": {"max-procs": 1.5}}}`, "1.5", "from 1 to 1048576"),
-		Entry("flags of the wrong type", `{"plans": {"a": {"flags": 4}}}`, "4", "flags must be a string or an array of strings"),
+		Entry("flags of the wrong type", `{"plans": {"a": {"flags": 4}}}`, "4", "flags must be a list of strings, one argument each, found a number"),
+		Entry("a list of flags that holds a number", `{"plans": {"a": {"flags": ["--race", 4]}}}`, "4", "but the list holds a number"),
+		Entry("a string of flags", `{"plans": {"a": {"flags": "--race --trace"}}}`, `"--race --trace"`, `flags must be a list of strings, one argument each, but found a string; write "flags": ["--race", "--trace"]`),
+		Entry("a string of flags in an entry", `{"plans": {"a": {"run": [{"packages": ["./x"], "procs": 1, "flags": "-v --focus=a"}]}}}`, `"-v --focus=a"`, `write "flags": ["-v", "--focus=a"]`),
+		Entry("an empty string of flags", `{"plans": {"a": {"flags": ""}}}`, `""`, `write "flags": []`),
 		Entry("env of the wrong type", `{"plans": {"a": {"env": {"X": 4}}}}`, "4", `env "X" must be a string`),
 		Entry("an empty run", `{"plans": {"a": {"run": []}}}`, "[]", "at least one entry"),
 		Entry("an entry without packages", `{"plans": {"a": {"run": [{"procs": 1}]}}}`, `{"procs"`, "needs packages"),

@@ -38,7 +38,7 @@ bin/ginkgo \
 
 ## Running a plan in CI
 
-If the repo has a plan (→ `ginkgo:plans`), CI and `make test` run the same invocation as developers, so what passes locally is what CI runs. Put the CI-only flags from the table in a `ci` plan that `extends` the everyday `test` plan (`"ci": {"extends": "test", "flags": "--race --randomize-suites …"}`), and run it with the same binary:
+If the repo has a plan (→ `ginkgo:plans`), CI and `make test` run the same invocation as developers, so what passes locally is what CI runs. Put the CI-only flags from the table in a `ci` plan that `extends` the everyday `test` plan (`"ci": {"extends": "test", "flags": ["--race", "--randomize-suites", …]}`), and run it with the same binary:
 
 ```bash
 bin/ginkgo -plan=ci -plan-proc-scale=fit

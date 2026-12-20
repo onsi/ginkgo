@@ -35,27 +35,15 @@ func (f GinkgoFlagSet) applyPlanLayers(layers []planlayers.Layer) error {
 	names := map[string]bool{}
 
 	for _, layer := range layers {
-		words := layer.Args
-		if words == nil {
-			var err error
-			words, err = splitExecPrefix(layer.Flags)
-			if err != nil {
-				return fmt.Errorf("%s: flags: %w", layer.Name, err)
-			}
-		}
-		hint := ""
-		if layer.Args == nil && wordsHaveStrayQuote(words) {
-			hint = " (plan flags split on spaces like a shell; write --exec 'sudo -E' or use the array form)"
-		}
 		layerFlags, err := bindFlagSet(GinkgoFlagSet{flags: f.flags, bindings: newPlanLayerBindings(), sections: f.sections}, nil)
 		if err != nil {
 			return err
 		}
-		if err := layerFlags.flagSet.Parse(words); err != nil {
-			return fmt.Errorf("%s: %w%s", layer.Name, err, hint)
+		if err := layerFlags.flagSet.Parse(layer.Args); err != nil {
+			return fmt.Errorf("%s: %w", layer.Name, err)
 		}
 		if rest := layerFlags.flagSet.Args(); len(rest) > 0 {
-			return fmt.Errorf("%s: flags may only hold flags, but found %q%s", layer.Name, rest[0], hint)
+			return fmt.Errorf("%s: flags may only hold flags, but found %q", layer.Name, rest[0])
 		}
 		err = layerFlags.mergeSetFlags(merged, touched, names, func(flag GinkgoFlag, spelled string) error {
 			switch {
@@ -140,19 +128,6 @@ func newPlanLayerBindings() map[string]any {
 		"D":  &deprecatedConfig{},
 		"X":  &planSelection{},
 	}
-}
-
-// wordsHaveStrayQuote reports whether a word starts or ends with a quote, or sets a flag to a value that starts with one
-func wordsHaveStrayQuote(words []string) bool {
-	for _, word := range words {
-		if word == "" {
-			continue
-		}
-		if strings.ContainsAny(word[:1], `'"`) || strings.ContainsAny(word[len(word)-1:], `'"`) || strings.Contains(word, "='") || strings.Contains(word, `="`) {
-			return true
-		}
-	}
-	return false
 }
 
 func procsHint(flag GinkgoFlag) string {

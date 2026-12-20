@@ -66,17 +66,17 @@ var _ = Describe("selectPlan", func() {
 	})
 
 	It("runs every entry in one proc when the plan's flags set --dry-run", func() {
-		plan := `{"plans": {"p": {"max-procs": 4, "flags": "--dry-run", "run": [{"packages": ["./a"], "procs": 3}, {"packages": ["./b"], "procs": 2}]}}}`
+		plan := `{"plans": {"p": {"max-procs": 4, "flags": ["--dry-run"], "run": [{"packages": ["./a"], "procs": 3}, {"packages": ["./b"], "procs": 2}]}}}`
 		Expect(procsOf(entriesFor(plan))).To(Equal([]int{1, 1}))
 	})
 
 	It("runs only the entry whose flags set --dry-run in one proc", func() {
-		plan := `{"plans": {"p": {"max-procs": 4, "run": [{"packages": ["./a"], "procs": 3}, {"packages": ["./b"], "procs": 2, "flags": "--dry-run"}]}}}`
+		plan := `{"plans": {"p": {"max-procs": 4, "run": [{"packages": ["./a"], "procs": 3}, {"packages": ["./b"], "procs": 2, "flags": ["--dry-run"]}]}}}`
 		Expect(procsOf(entriesFor(plan))).To(Equal([]int{3, 1}))
 	})
 
 	It("lets a typed --dry-run=false keep the procs of a plan that sets --dry-run", func() {
-		plan := `{"plans": {"p": {"max-procs": 4, "flags": "--dry-run", "run": [{"packages": ["./a"], "procs": 3}]}}}`
+		plan := `{"plans": {"p": {"max-procs": 4, "flags": ["--dry-run"], "run": [{"packages": ["./a"], "procs": 3}]}}}`
 		Expect(procsOf(entriesFor(plan, "--dry-run=false"))).To(Equal([]int{3}))
 	})
 })

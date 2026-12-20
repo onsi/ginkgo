@@ -29,12 +29,12 @@ var _ = Describe("Resolve", func() {
 
 	It("resolves a plan with no parent", func() {
 		resolved := mustResolve("a", `{"plans": {"a": {
-			"max-procs": 4, "flags": "--randomize-all", "env": {"B": "2", "A": "1"},
+			"max-procs": 4, "flags": ["--randomize-all"], "env": {"B": "2", "A": "1"},
 			"run": [{"packages": ["./x", "./y/..."], "procs": 3, "alone": true, "flags": ["--focus=f"], "env": {"A": "override", "C": "3"}}]
 		}}}`)
 		Ω(resolved.Name).Should(Equal("a"))
 		Ω(resolved.MaxProcs).Should(Equal(4))
-		Ω(resolved.Layers).Should(Equal([]planlayers.Layer{{Name: `plan "a"`, Flags: "--randomize-all"}}))
+		Ω(resolved.Layers).Should(Equal([]planlayers.Layer{{Name: `plan "a"`, Args: []string{"--randomize-all"}}}))
 		Ω(resolved.Entries).Should(HaveLen(1))
 		entry := resolved.Entries[0]
 		Ω(entry.Packages).Should(Equal([]string{"./x", "./y/..."}))
@@ -67,9 +67,9 @@ var _ = Describe("Resolve", func() {
 
 	Describe("extends", func() {
 		const src = `{"plans": {
-			"base": {"max-procs": 8, "flags": "--randomize-all --focus=a", "env": {"X": "base", "Y": "base"},
+			"base": {"max-procs": 8, "flags": ["--randomize-all", "--focus=a"], "env": {"X": "base", "Y": "base"},
 				"run": [{"packages": ["./one"], "procs": 8}]},
-			"child": {"extends": "base", "flags": "--focus=b", "env": {"Y": "child", "Z": "child"}},
+			"child": {"extends": "base", "flags": ["--focus=b"], "env": {"Y": "child", "Z": "child"}},
 			"grandchild": {"extends": "child", "max-procs": 4, "run": [{"packages": ["./two"], "procs": 2}]}
 		}}`
 
@@ -78,8 +78,8 @@ var _ = Describe("Resolve", func() {
 			Ω(resolved.MaxProcs).Should(Equal(8))
 			Ω(resolved.Entries[0].Packages).Should(Equal([]string{"./one"}))
 			Ω(resolved.Layers).Should(Equal([]planlayers.Layer{
-				{Name: `plan "base"`, Flags: "--randomize-all --focus=a"},
-				{Name: `plan "child"`, Flags: "--focus=b"},
+				{Name: `plan "base"`, Args: []string{"--randomize-all", "--focus=a"}},
+				{Name: `plan "child"`, Args: []string{"--focus=b"}},
 			}))
 			Ω(resolved.Entries[0].Env).Should(Equal([]string{"X=base", "Y=child", "Z=child"}))
 		})
@@ -147,27 +147,27 @@ var _ = Describe("Resolve", func() {
 			Ω(err).Should(MatchError(And(HavePrefix(path+":1:"), ContainSubstring(message))))
 		},
 		Entry("a positional word in a plan's flags",
-			`{"max-procs": 2, "flags": "--race ./pkg", "run": [{"packages": ["./x"], "procs": 1}]}`, `"./pkg"`),
+			`{"max-procs": 2, "flags": ["--race", "./pkg"], "run": [{"packages": ["./x"], "procs": 1}]}`, `"./pkg"`),
 		Entry("a positional word in an entry's flags",
 			`{"max-procs": 2, "run": [{"packages": ["./x"], "procs": 1, "flags": ["./pkg"]}]}`, `"./pkg"`),
 		Entry("a refused flag in a plan's flags",
-			`{"max-procs": 2, "flags": "--procs=2", "run": [{"packages": ["./x"], "procs": 1}]}`, "--procs cannot be used with -plan"),
+			`{"max-procs": 2, "flags": ["--procs=2"], "run": [{"packages": ["./x"], "procs": 1}]}`, "--procs cannot be used with -plan"),
 		Entry("-r in an entry's flags",
-			`{"max-procs": 2, "run": [{"packages": ["./x"], "procs": 1, "flags": "-r"}]}`, "-r cannot be used with -plan"),
+			`{"max-procs": 2, "run": [{"packages": ["./x"], "procs": 1, "flags": ["-r"]}]}`, "-r cannot be used with -plan"),
 		Entry("a run-wide flag in an entry's flags",
-			`{"max-procs": 2, "run": [{"packages": ["./x"], "procs": 1, "flags": "--race"}]}`, "--race applies to the whole run"),
+			`{"max-procs": 2, "run": [{"packages": ["./x"], "procs": 1, "flags": ["--race"]}]}`, "--race applies to the whole run"),
 		Entry("-plan in a plan's flags",
-			`{"max-procs": 2, "flags": "-plan=b", "run": [{"packages": ["./x"], "procs": 1}]}`, "-plan can only be typed"),
+			`{"max-procs": 2, "flags": ["-plan=b"], "run": [{"packages": ["./x"], "procs": 1}]}`, "-plan can only be typed"),
 		Entry("an unknown flag",
-			`{"max-procs": 2, "flags": "--nonsense", "run": [{"packages": ["./x"], "procs": 1}]}`, "nonsense"),
+			`{"max-procs": 2, "flags": ["--nonsense"], "run": [{"packages": ["./x"], "procs": 1}]}`, "nonsense"),
 	)
 
 	It("allows a run-wide flag in a plan's own flags", func() {
-		mustResolve("a", `{"plans": {"a": {"max-procs": 2, "flags": "--race --json-report=r.json", "run": [{"packages": ["./x"], "procs": 1}]}}}`)
+		mustResolve("a", `{"plans": {"a": {"max-procs": 2, "flags": ["--race", "--json-report=r.json"], "run": [{"packages": ["./x"], "procs": 1}]}}}`)
 	})
 
 	It("only checks the plans in the chain of the plan it resolves", func() {
-		mustResolve("a", `{"plans": {"a": {"max-procs": 2, "run": [{"packages": ["./x"], "procs": 1}]}, "b": {"flags": "--procs=2"}}}`)
+		mustResolve("a", `{"plans": {"a": {"max-procs": 2, "run": [{"packages": ["./x"], "procs": 1}]}, "b": {"flags": ["--procs=2"]}}}`)
 	})
 })
 
