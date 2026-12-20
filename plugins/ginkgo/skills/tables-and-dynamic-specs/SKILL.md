@@ -5,11 +5,9 @@ description: Parameterize and generate Ginkgo specs — DescribeTable/Entry tabl
 
 # Table specs and dynamically generated specs
 
-Ginkgo gives you a DSL for table-driven specs plus idioms for generating specs from loops and data. All of it is **syntactic sugar that runs during the tree-construction phase** (`ginkgo:overview`) — the gotchas all follow from that.
+Ginkgo gives you a DSL for table-driven specs plus idioms for generating specs from loops and data. All of it is **syntactic sugar that runs during the tree-construction phase** (→ `ginkgo:overview`) — the gotchas all follow from that. Docs: <https://onsi.github.io/ginkgo/#table-specs>.
 
-Perfer `DescrtibeTable`/`DescribeTableSubtree` with shared configuration over multiple repeated `It`s.
-
-Docs: <https://onsi.github.io/ginkgo/#table-specs>.
+Prefer `DescribeTable`/`DescribeTableSubtree` with shared configuration over multiple repeated `It`s.
 
 ## DescribeTable + Entry
 
@@ -104,7 +102,7 @@ DescribeTableSubtree("handling requests",
 
 ## Patterns
 
-- **Struct-per-row** for many params — inscrutable positional entries like `Entry(nil, 12, 1.2, 8.5, 11, 2783)` are unreadable. Define a type and pass it: `Entry(nil, BookFormatting{FontSize: 12, LineHeight: 1.2, ...}, 2783)`.
+- **Struct-per-row** for many params — positional entries like `Entry(nil, 12, 1.2, 8.5, 11, 2783)` are unreadable. Pass a type: `Entry(nil, BookFormatting{FontSize: 12, LineHeight: 1.2, ...}, 2783)`.
 - **Reusable `[]TableEntry`** — share one entry set across tables: `var InvalidBooks = []TableEntry{ Entry("empty", &books.Book{}), ... }`, then `DescribeTable("storing errors", storeFn, InvalidBooks)` and `DescribeTable("reading errors", readFn, InvalidBooks)`. Or feed the slice to `DescribeTableSubtree` to attach multiple specs per entry.
 
 ### Loading fixture data: do it in TestXxx, NOT BeforeSuite
@@ -129,9 +127,7 @@ var _ = Describe("fixtures", func() {
 })
 ```
 
-Each `It` closure gets its own `book` (Go 1.22+; copy the loop variable first if `go.mod` declares an older Go). This works because `TestBooks` runs before tree construction, so `fixtureBooks` is populated when the loop runs, and because the function passed to `Describe` is not invoked until tree construction time. Don't load it in `BeforeSuite` — it's too late, and the loop generates no specs.
-
-Docs: <https://onsi.github.io/ginkgo/#dynamically-generating-specs>.
+Each `It` closure gets its own `book` (Go 1.22+; copy the loop variable first if `go.mod` declares an older Go). This works because `TestBooks` runs before tree construction, so `fixtureBooks` is populated when the loop runs.
 
 ## Shared behaviors
 
@@ -152,4 +148,8 @@ Context("when the book is nil", func() {
 })
 ```
 
-Docs: <https://onsi.github.io/ginkgo/#shared-behaviors>, <https://onsi.github.io/ginkgo/#table-specs-patterns>.
+## See also
+
+- Decorators on entries (`Label`, `FlakeAttempts`, `Focus`) → `ginkgo:decorators`
+- Focus and pending precedence → `ginkgo:filtering`
+- The `declare in container, initialize in setup` rule → `ginkgo:writing-specs`

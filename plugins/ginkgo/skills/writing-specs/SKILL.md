@@ -5,7 +5,7 @@ description: Author good Ginkgo specs — container nodes (Describe/Context/When
 
 # Writing Ginkgo specs
 
-Assumes Ginkgo is wired into the suite (`ginkgo:setup`) and you know the two-phase model (`ginkgo:overview`). Docs: <https://onsi.github.io/ginkgo/#writing-specs>.
+Assumes Ginkgo is wired into the suite (→ `ginkgo:setup`) and you know the two-phase model (→ `ginkgo:overview`). Docs: <https://onsi.github.io/ginkgo/#writing-specs>.
 
 ## The shape of a spec
 
@@ -37,7 +37,7 @@ var _ = Describe("Books", func() {
 
 ## The rule that prevents most bugs: declare in container, initialize in setup
 
-Container bodies run **once, at tree-construction time** (`ginkgo:overview`). So:
+Container bodies run **once, at tree-construction time** (→ `ginkgo:overview`). So:
 
 - **Declare** shared variables in the container body (`var book *books.Book`).
 - **Initialize** them in `BeforeEach` so each spec gets a clean copy.
@@ -76,8 +76,6 @@ Context("with malformed JSON", func() {
 })
 ```
 
-Use it deliberately — deeply nested `JustBeforeEach`es get hard to follow.
-
 ## Cleanup: prefer DeferCleanup, and restore rather than clear
 
 `DeferCleanup` registers teardown *next to* the setup that needs it, and runs in LIFO order (like `defer`). It works in any setup/subject node and adapts to scope (called in `BeforeSuite`, it cleans up after the suite; in `BeforeEach`, after the spec):
@@ -96,7 +94,7 @@ BeforeEach(func() {
 
 ## Capturing failure state: DeferOnFailure
 
-`DeferOnFailure` registers diagnostics that run **only if the spec fails**, as soon as the failing node returns and **before any teardown nodes** — so they see the state that `AfterEach`/`DeferCleanup` are about to destroy (but not what a Go `defer` in the failing node already undid):
+`DeferOnFailure` registers diagnostics that run **only if the spec fails**, as soon as the failing node returns and **before any teardown nodes** — so they see the state that `AfterEach`/`DeferCleanup` are about to destroy:
 
 ```go
 BeforeEach(func(ctx SpecContext) {
@@ -110,7 +108,7 @@ BeforeEach(func(ctx SpecContext) {
 
 - **Same signature and scope as `DeferCleanup`** (spec, `Ordered` container from `BeforeAll`, or whole suite from `BeforeSuite`). Also on `GinkgoT()`, so helpers and libraries can register it.
 - Fires **once per attempt** on the first failure (assertion, panic, any timeout, `AbortSuite`, first `^C`) — including a failure *in* teardown, before the rest of teardown runs. Not triggered by `ReportAfterEach` failures. Callbacks run LIFO, default to `NodeTimeout(--grace-period)`, and ignore the spec's expired `SpecTimeout`.
-- Prefer it to `JustAfterEach` + `if CurrentSpecReport().Failed()`.
+- Prefer it to `JustAfterEach` + `CurrentSpecReport().Failed()`.
 
 ## Output: GinkgoWriter and By
 
@@ -147,7 +145,7 @@ It("accepts a good book", func() {
 ```
 
 - **`GinkgoHelper()` composes.** Mark every helper in a chain (`expectValidBook` → `expectStorable` → …) and the reported location is always the spec that kicked it off.
-- Prefer it over the older manual frame-counting: `Fail(msg, offset)` or the `Offset(n)` decorator (→ `ginkgo:decorators`). Those break the moment helpers call helpers (you'd have to bump every offset).
+- Prefer it over manual frame-counting: `Fail(msg, offset)` or the `Offset(n)` decorator (→ `ginkgo:decorators`). Those break the moment helpers call helpers (you'd have to bump every offset).
 
 **A helper that fails from a goroutine** uses `GinkgoHelperGo` — it runs your code on a new goroutine, **already implies `defer GinkgoRecover()`** (→ `ginkgo:timeouts-and-async`), and gives you a `helperFail` to use for the *helper's own* failures (so they still report at the call site); caller-supplied assertions report inline:
 
@@ -163,9 +161,7 @@ func EnsureSprockets(n int, fn func(int)) {
 }
 ```
 
-(With Gomega, a helper's own assertions can run through `g := gomega.NewGomega(helperFail); g.Expect(...)`.)
-
-## Where to go next
+## See also
 
 - Parameterize or generate specs → `ginkgo:tables-and-dynamic-specs`
 - Decorate nodes (`Serial`, `Label`, timeouts, …) → `ginkgo:decorators`

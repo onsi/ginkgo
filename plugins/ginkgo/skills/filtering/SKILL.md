@@ -5,7 +5,7 @@ description: Run a subset of a Ginkgo suite — Pending/PIt/XIt, runtime Skip, p
 
 # Filtering specs: running a subset
 
-Ginkgo offers many ways to run fewer specs — ad-hoc (`Pending`/`Skip`/`Focus`) and structured (labels, semver, file/description filters). They combine by a strict precedence (see bottom). Decorator specifics live in `ginkgo:decorators`; label-driven CI in `ginkgo:ci`. Docs: <https://onsi.github.io/ginkgo/#filtering-specs>.
+Ginkgo offers many ways to run fewer specs — ad-hoc (`Pending`/`Skip`/`Focus`) and structured (labels, semver, file/description filters). They combine by a strict precedence (see bottom). Docs: <https://onsi.github.io/ginkgo/#filtering-specs>.
 
 ## Pending — compile-time skip, uncoercible
 
@@ -44,7 +44,7 @@ FDescribe(...) / FContext(...) / FEntry(...)
 
 **Child focus unfocuses focused ancestors.** `F` an inner `It` inside an `FDescribe` and only that `It` runs — matches how you narrow while debugging.
 
-**The danger: committing focus breaks CI quietly-loudly.** A *passing* suite with programmatic focus **exits non-zero** (logs say it succeeded but flags focused specs) so CI catches it. Strip them all with `ginkgo unfocus` (removes `F` prefixes and `Focus` decorators).
+**The danger: committing focus.** A *passing* suite with programmatic focus **exits non-zero** so CI catches it. Strip them all with `ginkgo unfocus` (removes `F` prefixes and `Focus` decorators).
 
 ## Labels and --label-filter
 
@@ -66,8 +66,6 @@ ginkgo --label-filter="integration, smoke"   # comma == ||
 ginkgo --label-filter=/library/              # regex
 ```
 
-**Consistent labelling is a best-practice for maintainable filtering**.
-
 ### Label sets — KEY:VALUE
 
 A label `KEY:VALUE` adds `VALUE` to set `KEY` (multiple values accumulate, e.g. `Label("API:Library", "API:Geo")` → `API = {Library, Geo}`). Filter with `KEY: OP <arg>` where arg is a single value or `{V1, V2}`:
@@ -85,7 +83,7 @@ ginkgo --label-filter="integration && !slow && Readiness: isSubsetOf {Beta, RC}"
 ginkgo --label-filter="API: consistsOf {Library, Geo}"
 ```
 
-Set values are literals (no regex). Prefer sets over regexes for structured filtering.
+Set values are literals (no regex); prefer sets over regexes for structured filtering.
 
 - **Suite-level labels**: `RunSpecs(t, "Books Suite", Label("books"))` apply to the whole suite — filter out entire suites.
 - **Runtime check**: `Label("perf").MatchesLabelFilter(GinkgoLabelFilter())` lets a spec branch on the active `--label-filter` (`GinkgoLabelFilter()` returns it).
@@ -117,3 +115,9 @@ ginkgo --sem-ver-filter="2.1.1, redis=8.2.0"
 - `ginkgo --fail-on-pending` — fail if any pending specs exist.
 - `ginkgo --fail-on-empty` — fail if **zero** specs ran (catches a typo'd `--label-filter` or over-aggressive skip). e.g. `ginkgo --fail-on-empty --label-filter mytypo ./...`.
 - `--silence-skips` — suppress the `S` skip markers in noisy output.
+
+## See also
+
+- Decorator specifics (`Label`, `Focus`, `Pending`, `SemVerConstraint`) → `ginkgo:decorators`
+- Label-driven and exit-code-guarded CI runs → `ginkgo:ci`
+- Rerunning failures from a report → `ginkgo:debugging-failures`

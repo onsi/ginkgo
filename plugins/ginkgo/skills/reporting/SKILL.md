@@ -1,11 +1,11 @@
 ---
 name: reporting
-description: Generate, consume, and enrich Ginkgo reports — console verbosity (-v/-vv/--trace/--no-color/--succinct), machine-readable reports (--json-report/--junit-report with --output-dir/--keep-separate-reports), programmatic reporting nodes (ReportAfterEach, ReportAfterSuite, CurrentSpecReport), AddReportEntry with ReportEntryVisibility, and profiling (--cover/--race/--cpuprofile/--memprofile), including how reports and profiles behave under ginkgo -plan. Use when you need a report file, custom suite-level reporting, attaching data to a spec, controlling console output, or profiling a suite.
+description: Generate, consume, and enrich Ginkgo reports — console verbosity (-v/-vv/--trace/--no-color/--succinct), machine-readable reports (--json-report/--junit-report with --output-dir/--keep-separate-reports), programmatic reporting nodes (ReportAfterEach, ReportAfterSuite, CurrentSpecReport), AddReportEntry with ReportEntryVisibility, and profiling (--cover/--race/--cpuprofile/--memprofile). Use when you need a report file, custom suite-level reporting, attaching data to a spec, controlling console output, or profiling a suite.
 ---
 
 # Reporting and profiling
 
-How to *produce* reports and feed data into them. To *read* a failing report as an agent (the `jq` failure-diagnosis workflow), see `ginkgo:debugging-failures`. Docs: <https://onsi.github.io/ginkgo/#generating-machine-readable-reports> and <https://onsi.github.io/ginkgo/#attaching-data-to-reports>.
+How to *produce* reports and feed data into them. To *read* a failing report as an agent (the `jq` failure-diagnosis workflow), see `ginkgo:debugging-failures`. Docs: <https://onsi.github.io/ginkgo/#generating-machine-readable-reports>.
 
 ## Console output
 
@@ -33,12 +33,7 @@ ginkgo -r --json-report=report.json --output-dir=./.reports
 - **Captured output is capped** at 10MB per spec for `GinkgoWriter` and 10MB for stdout/stderr: past that Ginkgo keeps the first and last halves and marks the gap `…[N bytes truncated, see --output-capture-limit]…` (also in the report). `--output-capture-limit=50MB` raises it; `=0` removes it.
 - **Every machine-readable report embeds the full `-vv` timeline regardless of console verbosity.** Run the suite quiet and mine the file — you don't need `-vv` on the console to get rich detail in the report.
 
-**Under a plan** (`ginkgo -plan=NAME` → `ginkgo:running`), report and profile flags apply to the *whole plan* and go in the plan's `flags` or on the command line, not an entry's. Docs: <https://onsi.github.io/ginkgo/#how-a-plan-runs>.
-
-- `--json-report` and the other report flags write **one report merging every Ginkgo suite**, including suites reported as not run (a placeholder, as for `--timeout`); packages without Ginkgo specs aren't in it. `--output-dir`, `--keep-separate-reports` and `--keep-separate-coverprofiles` work as without a plan.
-- **Name collisions get a suite prefix.** Two suites whose reports would land on the same file, as `--json-report=../reports/report.json` does for `./alpha` and `./beta`, get their suite prefix: `reports/alpha_report.json` and `reports/beta_report.json`. Two suites whose profiles would share a name in `--output-dir` get the same `_2` suffix their reports do.
-- **`--focus-failures=report.json` is read once, as the report was when the plan started.** A plan can read and write the same file (`--focus-failures=report.json --json-report=report.json`) and every suite still focuses the failures the old report recorded, even after an earlier suite replaced the file.
-- **An interrupted plan never passes.** Unreached suites get placeholders and contribute no profiles, and reports are written before profiles. `--execution-trace` is refused in a plan, because suites side by side would write one trace.
+**Under a plan**, report and profile flags are run-wide, and one merged report holds every Ginkgo suite → `ginkgo:plans`.
 
 ## Programmatic reporting nodes
 
@@ -102,5 +97,5 @@ ginkgo -r --cover --coverpkg=./... --race --cpuprofile=cpu.out --output-dir=./.p
 ## See also
 
 - Reading a failing report (`jq` filters, the panicked-vs-failed trap) → `ginkgo:debugging-failures`
-- The full CI flag set and version-matching → `ginkgo:ci`
+- The full CI flag set → `ginkgo:ci`
 - Decorators (`Label`, `ReportEntryVisibility`, `Offset`) → `ginkgo:decorators`

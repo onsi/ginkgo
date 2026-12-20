@@ -5,7 +5,7 @@ description: Make Ginkgo specs interruptible and test asynchronous behavior — 
 
 # Timeouts, interruptible nodes, and async testing
 
-Builds on the failure mental model in `ginkgo:overview` (failure is a panic Ginkgo recovers; a goroutine that fails needs `defer GinkgoRecover()`). Docs: <https://onsi.github.io/ginkgo/#spec-timeouts-and-interruptible-nodes> and <https://onsi.github.io/ginkgo/#patterns-for-asynchronous-testing>.
+Builds on the failure model in `ginkgo:overview`: failure is a panic Ginkgo recovers, and a goroutine that fails needs `defer GinkgoRecover()`. Docs: <https://onsi.github.io/ginkgo/#spec-timeouts-and-interruptible-nodes>.
 
 ## Interruptible nodes: take a context, honor cancellation
 
@@ -23,7 +23,7 @@ It("likes to sleep in", func(ctx context.Context) {
 On timeout or interrupt, Ginkgo **cancels the context** to tell the node to stop. Pass `ctx` down into every blocking call (`libraryClient.SaveBook(ctx, book)`, `exec.CommandContext(ctx, ...)`) so the cancellation actually propagates. Only setup/subject nodes are interruptible — **container nodes are not** (they run at construction time).
 
 - **`ctx.Deadline()` does NOT report the node's deadline.** Ginkgo manages cancellation timing itself (to snapshot a progress report first), so it does not use a `WithDeadline` context. Trust `<-ctx.Done()`, not `Deadline()`.
-- `SpecContext` satisfies `context.Context`; you may wrap it (`context.WithValue`) and Ginkgo still cancels the result on time.
+- `SpecContext` satisfies `context.Context`; you may wrap it (`context.WithValue`) and Ginkgo still cancels the result.
 
 ## The timeout decorators (full reference → `ginkgo:decorators`)
 
@@ -35,15 +35,15 @@ On timeout or interrupt, Ginkgo **cancels the context** to tell the node to stop
 
 - **`SpecTimeout` can only be more lenient than a node's `NodeTimeout`** — it caps the sum of all nodes (`BeforeEach`+`It`+`AfterEach`); a per-node `NodeTimeout` inside it is always more stringent.
 - **Cleanup still runs after a timeout.** When `SpecTimeout` fires, Ginkgo cancels the current node, runs any `DeferOnFailure` callbacks (not bound by the expired `SpecTimeout`), then runs `AfterEach`/`AfterAll`/`DeferCleanup` (each under its own `NodeTimeout`/grace). The timeout is a "mark failed" threshold, not a hard kill.
-- **A node that ignores cancellation is "leaked," not killed.** After the grace period Ginkgo gives up waiting and moves on. Leaking is deliberately preferred over hanging forever — **but a leaked goroutine keeps running and can call `Fail`/`AddReportEntry` and pollute a *later* spec.** Always make blocking code respond to `ctx.Done()`.
+- **A node that ignores cancellation is "leaked," not killed.** After the grace period Ginkgo gives up waiting and moves on. Leaking beats hanging forever — **but a leaked goroutine keeps running and can call `Fail`/`AddReportEntry` and pollute a *later* spec.** Always make blocking code respond to `ctx.Done()`.
 - `DeferCleanup`/`DeferOnFailure`/`DescribeTable` entries are interruptible too — give the cleanup/entry func a `ctx` first arg; don't capture and reuse the *parent* node's `ctx` (it's already cancelled by cleanup time).
 
 ## Interrupting the whole suite
 
-- **`ginkgo --timeout=DURATION`** — suite-wide budget across *all* suites (default `1h`); under `ginkgo -plan=…` it is one deadline for the whole plan, and each suite gets the time left.
+- **`ginkgo --timeout=DURATION`** — suite-wide budget across *all* suites (default `1h`).
 - **`Abort("reason")`** — end the suite immediately from within a spec (programmatic interrupt).
 - **`SIGINT`/`SIGTERM` (`^C`)** — interrupt: cancel the current interruptible node, run its cleanup + reporting nodes, skip the rest, exit failed. **Escalation: a 2nd interrupt skips cleanup (still runs reporting); a 3rd bails immediately.** To inspect a suite *without* stopping it, send `SIGINFO`/`SIGUSR1` for a progress report → `ginkgo:debugging-failures`.
-- **A signal that reaches only the `ginkgo` CLI** (`kill <pid>`, `docker stop`, a CI timeout) interrupts the running suites too, and `ginkgo` exits 130 (`SIGINT`) or 143 (`SIGTERM`) → `ginkgo:ci`.
+- **A signal that reaches only the `ginkgo` CLI** interrupts the running suites too, and `ginkgo` exits 130 (`SIGINT`) or 143 (`SIGTERM`) → `ginkgo:ci`.
 
 ## Async assertions: Eventually / Consistently
 
@@ -59,7 +59,7 @@ It("publishes a book", func(ctx SpecContext) {
 }, SpecTimeout(time.Second*30))
 ```
 
-**Propagate the spec deadline into the poll** with `.WithContext(ctx)` or the positional `Eventually(ctx, ...)` — now a node timeout/interrupt makes the `Eventually` exit immediately instead of running its own clock. Gomega also **auto-injects** the context and `.WithArguments(...)` into a polled function whose first params are `(ctx)`, so `Eventually(client.Connect).WithContext(ctx).Should(Succeed())` works (pass the method *reference*, not `client.Connect()`).
+**Propagate the spec deadline into the poll** with `.WithContext(ctx)` or the positional `Eventually(ctx, ...)` so a node timeout/interrupt makes the `Eventually` exit immediately instead of running its own clock. Gomega also **auto-injects** the context and `.WithArguments(...)` into a polled function whose first params are `(ctx)`, so `Eventually(client.Connect).WithContext(ctx).Should(Succeed())` works (pass the method *reference*, not `client.Connect()`).
 
 ### Assertions inside the polled function — use `g`, never global `Expect`
 
@@ -96,4 +96,4 @@ It("repaginates", func() {
 
 - Decorator reference (`NodeTimeout`, `SpecTimeout`, `GracePeriod`, `PollProgressAfter`) → `ginkgo:decorators`
 - Progress reports for a hanging spec, and diagnosing a timeout from the JSON report → `ginkgo:debugging-failures`
-- `--timeout` and friends in a CI config → `ginkgo:ci`
+- `--timeout` in a CI config, and what a CI signal does → `ginkgo:ci`

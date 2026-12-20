@@ -5,7 +5,7 @@ description: One-line reference for every Ginkgo decorator, grouped by what it d
 
 # Ginkgo decorator reference
 
-Terse lookup. Decorators are passed alongside a node's text/closure: `It("...", Serial, Label("slow"), func(){...})`. Most attach to **containers and/or subjects**; some are setup-only or interruptible-only. Decorators on a container apply to all nodes within it; the **innermost/most-specific wins** when they conflict. Full docs: <https://onsi.github.io/ginkgo/#decorator-reference>.
+Terse lookup. Decorators are passed alongside a node's text/closure: `It("...", Serial, Label("slow"), func(){...})`. Most attach to **containers and/or subjects**; some are setup-only or interruptible-only. Decorators on a container apply to all nodes within it; the **innermost/most-specific wins** when they conflict. Docs: <https://onsi.github.io/ginkgo/#decorator-reference>.
 
 ## Execution / ordering
 - `Serial` (container, subject) — never runs in parallel; Ginkgo runs serial specs last, on process #1. → `ginkgo:parallelism`.
@@ -47,3 +47,9 @@ Terse lookup. Decorators are passed alongside a node's text/closure: `It("...", 
 
 ## Reporting
 - `ReportEntryVisibility{Always,FailureOrVerbose,Never}` — passed to `AddReportEntry` to control console emission. → `ginkgo:reporting`.
+
+## See also
+
+- Writing the nodes decorators attach to → `ginkgo:writing-specs`
+- Running a subset with `Label`, `Focus` and `Pending` → `ginkgo:filtering`
+- `Serial`, `Ordered` and flake controls → `ginkgo:ordering-and-flakes`

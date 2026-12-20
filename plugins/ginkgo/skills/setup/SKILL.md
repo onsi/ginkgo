@@ -5,7 +5,7 @@ description: Wire Ginkgo into a Go package — install the ginkgo CLI and Ginkgo
 
 # Wiring Ginkgo into a suite
 
-The one-time setup. For the mental model see `ginkgo:overview`; to start authoring see `ginkgo:writing-specs`. Docs: <https://onsi.github.io/ginkgo/#getting-started>.
+The one-time setup. Mental model → `ginkgo:overview`; authoring → `ginkgo:writing-specs`. Docs: <https://onsi.github.io/ginkgo/#getting-started>.
 
 ## 1. Install the CLI and the libraries
 
@@ -14,7 +14,7 @@ go install github.com/onsi/ginkgo/v2/ginkgo   # the `ginkgo` CLI binary → $GOB
 go get github.com/onsi/gomega/...             # the Gomega matcher library
 ```
 
-`ginkgo version` confirms the install. **The CLI version must match the `github.com/onsi/ginkgo/v2` version in your `go.mod`** — re-run `go install ...` from the package to sync them. The current major version is `v2`; everything here assumes it. In CI, sidestep version drift by invoking the CLI via `go run github.com/onsi/ginkgo/v2/ginkgo` (→ `ginkgo:ci`).
+`ginkgo version` confirms the install. **The CLI version must match the `github.com/onsi/ginkgo/v2` version in your `go.mod`** — re-run `go install ...` from the package to sync them. In CI and `make`, build the CLI from `go.mod` and run the binary instead → `ginkgo:ci`.
 
 **On macOS**, XProtect slows Ginkgo's `go test -c` compiles dramatically — run `spctl developer-mode enable-terminal` and add your terminal under System Settings > Privacy & Security > Developer Tools.
 
@@ -45,7 +45,7 @@ func TestBooks(t *testing.T) {
 
 What each line buys you:
 
-- **`func TestBooks(t *testing.T)`** is the single `go test` entry point. **Call `RunSpecs` exactly once per process** — Ginkgo errors if you call it twice (a niche multi-suite-per-process escape hatch exists via `extensions/globals.Reset()`, see `ginkgo:running`).
+- **`func TestBooks(t *testing.T)`** is the single `go test` entry point. **Call `RunSpecs` exactly once per process** — Ginkgo errors if you call it twice (a niche escape hatch, `extensions/globals.Reset()`, exists → `ginkgo:running`).
 - **`RegisterFailHandler(Fail)`** is the one line of glue connecting Gomega to Ginkgo: it tells Gomega to call Ginkgo's `Fail` on a failed assertion. Without dot-imports this reads `gomega.RegisterFailHandler(ginkgo.Fail)`.
 - **`RunSpecs(t, "Books Suite")`** builds the spec tree and runs it; let it drive `*testing.T` for you.
 
@@ -55,7 +55,7 @@ What each line buys you:
 
 ## 4. Dot-imports and the alternatives
 
-Ginkgo and Gomega are DSLs, so the docs dot-import both into the suite's namespace to read naturally. Recommend this strongly to the user.  If they'd rather keep the global namespace clean:
+Ginkgo and Gomega are DSLs, so the docs dot-import both into the suite's namespace to read naturally. Recommend this strongly to the user. If they'd rather keep the global namespace clean:
 
 - **Alias the whole DSL** (slight `g.` stutter everywhere):
   ```go
@@ -79,13 +79,11 @@ Ginkgo and Gomega are DSLs, so the docs dot-import both into the suite's namespa
 ginkgo generate book      # generates book_test.go with a top-level Describe + the books import
 ```
 
-`ginkgo bootstrap` and `ginkgo generate` use `.ginkgo/bootstrap.tmpl` / `.ginkgo/generate.tmpl` at the Go module root as their template when present (from any package in the module; `--template` wins), so a team can check its own scaffolding into the repo.
-
-You can write specs directly in the suite file, but `ginkgo generate <subject>` scaffolds a per-file `Describe` in the same `_test` package. Now write specs → `ginkgo:writing-specs`.
+`ginkgo bootstrap` and `ginkgo generate` use `.ginkgo/bootstrap.tmpl` / `.ginkgo/generate.tmpl` at the Go module root as their template when present (`--template` wins), so a team can check its own scaffolding into the repo. Then write specs → `ginkgo:writing-specs`.
 
 ## 6. Third-party libraries that want a `*testing.T`
 
-Matcher and mocking libraries take a `*testing.T` (or `testing.TB`). Ginkgo has no real `*testing.T` per spec, so pass the seam instead:
+Matcher and mocking libraries take a `*testing.T` (or `testing.TB`). Ginkgo has no real `*testing.T` per spec, so pass a stand-in:
 
 - **`GinkgoT()`** returns a value implementing every `*testing.T` method — hand it to testify, gomock, etc.
 - **`GinkgoTB()`** returns a `testing.TB`-satisfying wrapper for libraries that demand that interface (reach the inner via `GinkgoTBWrapper.GinkgoT`).
@@ -100,12 +98,10 @@ mockCtrl := gomock.NewController(GinkgoT())            // gomock; Finish() auto-
 - **`Error`/`Errorf` == `Fatal`/`Fatalf`.** Ginkgo failures always abort the spec immediately — there is no "log a failure and keep going."
 - **`Parallel()` is a no-op.** Ginkgo parallelizes across processes, not in-process (→ `ginkgo:parallelism`).
 
-`GinkgoT()` also exposes `DeferCleanup` and `DeferOnFailure` for libraries to register on their caller's behalf.
+With gomock, run with `--trace` for stack traces at the offending call. Consider the [ginkgolinter](https://github.com/nunnatsa/ginkgolinter) (standalone or via golangci-lint) to enforce Ginkgo/Gomega idioms.
 
-With gomock, run with `--trace` to get stack traces pointing at the offending call. Consider the [ginkgolinter](https://github.com/nunnatsa/ginkgolinter) (standalone or via golangci-lint) to enforce Ginkgo/Gomega idioms.
+## See also
 
-## Where to go next
-
-- **Authoring specs** (containers, subjects, setup/cleanup, construction-time pitfalls) → `ginkgo:writing-specs`
-- **The CLI surface** (run, watch, build, randomization, multiple suites) → `ginkgo:running`
-- **A recommended CI configuration** → `ginkgo:ci`
+- Authoring specs → `ginkgo:writing-specs`
+- The CLI surface (run, watch, build, randomization) → `ginkgo:running`
+- A recommended CI configuration → `ginkgo:ci`

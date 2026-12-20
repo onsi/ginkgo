@@ -5,11 +5,11 @@ description: Control spec ordering and manage flaky specs — Serial, Ordered co
 
 # Ordering and flakes
 
-Two topics that share a root cause: specs that aren't truly independent (`ginkgo:overview`). Ordering decorators let you *declare* a dependency on purpose; flake controls let you *manage or expose* one. Docs: <https://onsi.github.io/ginkgo/#serial-specs>, <https://onsi.github.io/ginkgo/#ordered-containers>, <https://onsi.github.io/ginkgo/#repeating-spec-runs-and-managing-flaky-specs>.
+Two topics that share a root cause: specs that aren't truly independent (→ `ginkgo:overview`). Ordering decorators let you *declare* a dependency on purpose; flake controls let you *manage or expose* one. Docs: <https://onsi.github.io/ginkgo/#ordered-containers>.
 
 ## Serial: opt out of parallelism
 
-`Serial` (container or subject) guarantees a spec never runs in parallel with anything else. Under the hood Ginkgo runs serial specs **last, on process #1**, after every other process has finished its suite. Reach for it sparingly. (`Serial` is within one suite; to keep a whole *suite* from running beside any other, mark its entry `alone` in a plan → `ginkgo:parallelism`.)  OK for benchmarks, resource hogs, or specs that put an external resource into a known-bad state - but not OK as a band-aid for order-dependence or poorly isolated code/specs.
+`Serial` (container or subject) guarantees a spec never runs in parallel with anything else. Under the hood Ginkgo runs serial specs **last, on process #1**, after every other process has finished its suite. Reach for it sparingly. (`Serial` is within one suite; to keep a whole *suite* from running beside any other, mark its plan entry `alone` → `ginkgo:plans`.) OK for benchmarks, resource hogs, or specs that put an external resource into a known-bad state - but not OK as a band-aid for order-dependence or poorly isolated code/specs.
 
 ```go
 Describe("Something expensive", Serial, func() {
@@ -17,7 +17,6 @@ Describe("Something expensive", Serial, func() {
 })
 ```
 
-→ `ginkgo:decorators`, `ginkgo:parallelism`.
 
 ## Ordered: run specs in definition order
 
@@ -60,7 +59,7 @@ BeforeEach(OncePerOrdered, func() {
 })
 ```
 
-Applies to `BeforeEach`/`JustBeforeEach`/`AfterEach`/`JustAfterEach` only — **not** `ReportBeforeEach`/`ReportAfterEach` (reporting is always per-spec).
+Applies to `BeforeEach`/`JustBeforeEach`/`AfterEach`/`JustAfterEach` only, **not** `ReportBeforeEach`/`ReportAfterEach`.
 
 ### The Serial-inside-Ordered gotcha
 
@@ -68,7 +67,7 @@ Applies to `BeforeEach`/`JustBeforeEach`/`AfterEach`/`JustAfterEach` only — **
 
 ### Ordered vs one big It
 
-`Ordered` and a single `It` with `By` steps (`ginkgo:writing-specs`) solve the same "dependent flow" problem. Prefer one `It` + `By` by default — it stays fully parallelizable and independent. Reach for `Ordered` when you want each step reported as its own spec, or genuinely need `BeforeAll` once-per-group setup. Either way, **use `Ordered` only when needed** — it gives up internal parallelism.
+`Ordered` and a single `It` with `By` steps (→ `ginkgo:writing-specs`) solve the same "dependent flow" problem. Prefer one `It` + `By` — it stays parallelizable and independent. Reach for `Ordered` when you want each step reported as its own spec, or need `BeforeAll` once-per-group setup; it gives up internal parallelism.
 
 ### SpecPriority
 
@@ -97,8 +96,9 @@ Per-spec: `FlakeAttempts(N)` decorator (CLI overrides it). On a pass-after-retry
 
 **FlakeAttempts × Ordered:** a failure in an `It` reruns just that `It` (not `BeforeAll`/`AfterAll`); a failure in a `BeforeAll` runs the `AfterAll` to clean up, then reruns the `BeforeAll`.
 
-## Related
+## See also
 
-- Why independence matters in the first place → `ginkgo:overview`.
-- Diagnosing *why* a spec failed/flaked from reports → `ginkgo:debugging-failures`.
-- The full decorator signatures → `ginkgo:decorators`.
+- Why independence matters → `ginkgo:overview`
+- Diagnosing *why* a spec failed or flaked → `ginkgo:debugging-failures`
+- The full decorator signatures → `ginkgo:decorators`
+- Running `Serial` and `Ordered` specs in a parallel run → `ginkgo:parallelism`
