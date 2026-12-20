@@ -5,6 +5,7 @@
 //	WAIT=1     run two specs that each wait to be interrupted, for at most 20 seconds, or for as long as WAIT says, as in WAIT=2s
 //	LINGER=1   once the suite has run, ignore SIGINT and SIGTERM and stay running, beside a child that holds its stderr
 //	HOLD=1     leave behind a child that holds its stderr
+//	STALL=f    once the file f exists, ignore SIGINT and SIGTERM and stay running instead of running the suite; until then, create it and run
 package probe
 
 import (
@@ -65,6 +66,16 @@ func specs(name string) {
 
 // Run runs the suite
 func Run(t *testing.T, name string) {
+	if stall := setting(name, "STALL"); stall != "" {
+		if _, err := os.Stat(stall); err == nil {
+			signal.Ignore(syscall.SIGINT, syscall.SIGTERM)
+			record("stalling %s", name)
+			time.Sleep(time.Hour)
+		}
+		if err := os.WriteFile(stall, nil, 0o666); err != nil {
+			panic(err)
+		}
+	}
 	RegisterFailHandler(Fail)
 	RunSpecs(t, strings.ToUpper(name)+" Suite")
 

@@ -53,4 +53,13 @@ var _ = Describe("InterruptHandler lifecycle", func() {
 		session = startGinkgo(fm.PathTo("lifeline_leak"), "--procs=2")
 		Eventually(session).Should(gexec.Exit(0))
 	})
+
+	It("ignores fd 3 when the suite closed the CLI's lifeline and reused its number before RunSpecs", func() {
+		if runtime.GOOS == "windows" {
+			Skip("there is no lifeline on Windows")
+		}
+		fm.MountFixture("lifeline_reuse")
+		session := startGinkgo(fm.PathTo("lifeline_reuse"))
+		Eventually(session).Should(gexec.Exit(0))
+	})
 })

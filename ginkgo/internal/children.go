@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"os/exec"
@@ -16,8 +17,9 @@ const LIFELINE_ENV_PREFIX = "GINKGO_LIFELINE_"
 // After its third interrupt the CLI waits this long for the processes running suites to exit, then kills them
 const bailOutKillDelay = 5 * time.Second
 
-// children are the processes the CLI starts to run suites.  The CLI announces each interrupt it receives to them, rather than forwarding the
-// signal: at a terminal ^C already reaches every process in the group, and a second, forwarded, interrupt would skip their cleanup.
+// children are the processes the CLI starts to run suites, and the hooks and go commands the kill deadline after a third interrupt ends too.  The
+// CLI announces each interrupt it receives to them, rather than forwarding the signal: at a terminal ^C already reaches every process in the
+// group, and a second, forwarded, interrupt would skip their cleanup.
 var children = &childProcesses{
 	live:    map[*exec.Cmd]*child{},
 	abandon: make(chan struct{}),
@@ -128,7 +130,7 @@ func cliKilledChildren() bool {
 	return children.killed
 }
 
-// startChild starts cmd, which runs a suite or an after-run hook.  A Ginkgo suite's process gets a lifeline.
+// startChild starts cmd, which runs a suite, an after-run hook or a go command.  A Ginkgo suite's process gets a lifeline.
 func startChild(cmd *exec.Cmd, withLifeline bool) error {
 	ch := &child{}
 	if withLifeline {
@@ -166,6 +168,21 @@ func startChild(cmd *exec.Cmd, withLifeline bool) error {
 	}
 	children.lock.Unlock()
 	return nil
+}
+
+// childOutput runs cmd, as Output does, or as CombinedOutput does when combined, as one of the CLI's children, so that the kill deadline after a
+// third interrupt ends it
+func childOutput(cmd *exec.Cmd, combined bool) ([]byte, error) {
+	output := &bytes.Buffer{}
+	cmd.Stdout = output
+	if combined {
+		cmd.Stderr = output
+	}
+	if err := startChild(cmd, false); err != nil {
+		return nil, err
+	}
+	err := waitForChild(cmd)
+	return output.Bytes(), err
 }
 
 // copyOutput has the CLI copy what cmd writes to a writer that is not a file, as exec would

@@ -63,7 +63,7 @@ func AbortInterruptedRun(suites TestSuites, handler *interrupt_handler.Interrupt
 	fmt.Printf("\nGinkgo ran %d of %d %s in %s (interrupted by %s)\n", ran, len(suites), PluralizedWord("suite", "suites", len(suites)), elapsed, signalName(handler.FirstSignal()))
 	if listFailedSuites {
 		fmt.Fprintln(formatter.ColorableStdOut, "")
-		if len(suites) > 1 && suites.CountWithState(TestSuiteStateFailureStates...) > 0 {
+		if suites.CountWithState(TestSuiteStateFailureStates...) > 0 {
 			fmt.Fprintln(formatter.ColorableStdOut, FailedSuitesReport(suites, formatter.NewWithNoColorBool(noColor)))
 		}
 	}

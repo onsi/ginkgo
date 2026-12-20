@@ -315,7 +315,7 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 				ps.suite = event.suite
 				ps.duration = time.Since(ps.started)
 				ps.ended = true
-				if ps.suite.State == internal.TestSuiteStateFailed && !hasCoverProfile(ps.suite, base) {
+				if ps.suite.State == internal.TestSuiteStateFailed && !ps.suite.ProfilesDeferred() && !hasCoverProfile(ps.suite, base) {
 					ps.suite.ContributesNoProfiles = true
 				}
 				actions = schedule.Exited(event.idx, event.suite.State.Is(internal.TestSuiteStateFailureStates...))

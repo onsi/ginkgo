@@ -212,6 +212,7 @@ func mergeCoverProfiles(suitesWithProfiles TestSuites, cliConfig types.CLIConfig
 // finalizeReports writes the reports of the suites that could not write their own, and merges every suite's.  With a warn func, it is told
 // each error and carries on when warn returns nil; without one, the first error ends it.
 func finalizeReports(suites TestSuites, cliConfig types.CLIConfig, suiteConfig types.SuiteConfig, reporterConfig types.ReporterConfig, warn func(error) error) ([]string, error) {
+	lenient := warn != nil
 	if warn == nil {
 		warn = func(err error) error { return err }
 	}
@@ -287,6 +288,27 @@ func finalizeReports(suites TestSuites, cliConfig types.CLIConfig, suiteConfig t
 		}
 	}
 
+	// After an interrupt the CLI may have killed a suite's process before it wrote its report, leaving none, or one an earlier --repeat attempt
+	// wrote.  Only an interrupted run judges a report by its age, so any other run merges just what its processes wrote.
+	if lenient {
+		for _, suite := range reportableSuites.WithState(TestSuiteStateFailed) {
+			if suite.started.IsZero() || suite.RunError != nil || suite.ReportOfVanishedPrimaryProc != nil {
+				continue
+			}
+			report := types.Report{
+				SuitePath:                  suite.AbsPath(),
+				SuiteConfig:                suiteConfig,
+				SpecialSuiteFailureReasons: []string{INTERRUPTED_FAILURE_REASON},
+			}
+			for _, format := range reportFormats {
+				path := AbsPathForGeneratedReport(format.ReportName, suite, cliConfig)
+				if info, err := os.Stat(path); err != nil || info.ModTime().Before(suite.started) {
+					format.GenerateFunc(report, path)
+				}
+			}
+		}
+	}
+
 	// Merge reports unless we've been asked to keep them separate
 	if !cliConfig.KeepSeparateReports {
 		for _, format := range reportFormats {
@@ -333,8 +355,7 @@ func MergeAndCleanupCoverProfiles(profiles []string, destination string) error {
 }
 
 func GetCoverageFromCoverProfile(profile string) (float64, error) {
-	cmd := exec.Command("go", "tool", "cover", "-func", profile)
-	output, err := cmd.CombinedOutput()
+	output, err := childOutput(exec.Command("go", "tool", "cover", "-func", profile), true)
 	if err != nil {
 		if coverage, parseErr := recordedStatementCoverage(profile); parseErr == nil {
 			return coverage, nil

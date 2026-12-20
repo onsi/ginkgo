@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
 	"github.com/onsi/ginkgo/v2/types"
@@ -86,11 +87,17 @@ type TestSuite struct {
 
 	// deferredProfiles merges the profiles of a suite that ran when the CLI was interrupted
 	deferredProfiles *deferredProfiles
+
+	started time.Time
 }
 
 // deferredProfiles is held by pointer, so that a TestSuite stays comparable
 type deferredProfiles struct {
 	merge func(suite *TestSuite, out io.Writer)
+}
+
+func (ts TestSuite) ProfilesDeferred() bool {
+	return ts.deferredProfiles != nil
 }
 
 func (ts TestSuite) AbsPath() string {

@@ -51,9 +51,34 @@ var _ = Describe("Lifeline", func() {
 			Ω(err).ShouldNot(HaveOccurred())
 			Ω(flags & syscall.FD_CLOEXEC).Should(Equal(syscall.FD_CLOEXEC))
 
-			lifeline := interrupt_handler.FollowDescriptor(fd)
+			lifeline := interrupt_handler.FollowDescriptor(fd, id)
 			w.Write([]byte{1})
 			Eventually(lifeline.Count).Should(Equal(1))
+		})
+
+		It("leaves alone a claimed descriptor that names another file by the time it is followed", func() {
+			id, err := interrupt_handler.LifelineID(r)
+			Ω(err).ShouldNot(HaveOccurred())
+			fd := announce(id)
+			Ω(interrupt_handler.ClaimLifeline()).Should(Equal(fd))
+
+			other := make([]int, 2)
+			Ω(syscall.Pipe(other)).Should(Succeed())
+			defer syscall.Close(other[0])
+			defer syscall.Close(other[1])
+			Ω(syscall.Dup2(other[0], fd)).Should(Succeed(), "the claimed descriptor is closed, and its number reused")
+			defer syscall.Close(fd)
+			syscall.Write(other[1], []byte{3})
+
+			Ω(interrupt_handler.FollowDescriptor(fd, id)).Should(BeNil())
+			Ω(syscall.Fstat(fd, &syscall.Stat_t{})).Should(Succeed(), "the descriptor is still open")
+			flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), syscall.F_GETFL, 0)
+			Ω(errno).Should(BeZero())
+			Ω(int(flags)&syscall.O_NONBLOCK).Should(BeZero(), "the descriptor still blocks")
+			buf := make([]byte, 1)
+			n, err := syscall.Read(fd, buf)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(buf[:n]).Should(Equal([]byte{3}), "the byte is still in the pipe: nothing else read it")
 		})
 
 		It("never reads a descriptor whose device and inode don't match", func() {
@@ -115,7 +140,9 @@ var _ = Describe("Lifeline", func() {
 		It("closes the lifeline once stopped, which is no interrupt, and stops reading it", func() {
 			fd, err := syscall.Dup(int(r.Fd()))
 			Ω(err).ShouldNot(HaveOccurred())
-			own := interrupt_handler.FollowDescriptor(fd)
+			id, err := interrupt_handler.LifelineID(r)
+			Ω(err).ShouldNot(HaveOccurred())
+			own := interrupt_handler.FollowDescriptor(fd, id)
 			stopped := interrupt_handler.NewInterruptHandlerWithLifeline(nil, own, syscall.SIGUSR2)
 			stopped.Stop()
 			Eventually(func() error { return syscall.Fstat(fd, &syscall.Stat_t{}) }).Should(MatchError(syscall.EBADF))

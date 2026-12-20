@@ -20,22 +20,31 @@ type Lifeline struct {
 	changed chan any
 }
 
-// the descriptor of the lifeline the Ginkgo CLI gave this process, claimed as the process starts so that nothing it starts inherits it, or -1
-var claimed = struct {
+// claimed is the lifeline the Ginkgo CLI gave this process, claimed as the process starts so that nothing it starts inherits it: its descriptor, or
+// -1, and its ID
+var claimed = claim()
+
+type lifelineClaim struct {
 	sync.Mutex
 	fd int
-}{fd: claimLifeline()}
+	id string
+}
+
+func claim() *lifelineClaim {
+	fd, id := claimLifeline()
+	return &lifelineClaim{fd: fd, id: id}
+}
 
 // TakeLifeline starts reading the lifeline the Ginkgo CLI gave this process.  It returns nil when the CLI gave none, or when it has been taken already.
 func TakeLifeline() *Lifeline {
 	claimed.Lock()
-	fd := claimed.fd
+	fd, id := claimed.fd, claimed.id
 	claimed.fd = -1
 	claimed.Unlock()
 	if fd < 0 {
 		return nil
 	}
-	return followDescriptor(fd)
+	return followDescriptor(fd, id)
 }
 
 func follow(file *os.File) *Lifeline {

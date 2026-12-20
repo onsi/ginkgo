@@ -73,7 +73,7 @@ func compileSuite(ctx context.Context, suite TestSuite, goFlagsConfig types.GoFl
 	}
 	cmd := exec.CommandContext(ctx, goBinary, args...)
 	cmd.Dir = suite.Path
-	output, err := cmd.CombinedOutput()
+	output, err := childOutput(cmd, true)
 	if err != nil {
 		var exitErr *exec.ExitError
 		suite.CompileInterrupted = ctx.Err() != nil || errors.As(err, &exitErr) && !exitErr.Exited()

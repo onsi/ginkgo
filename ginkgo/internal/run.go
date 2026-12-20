@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/onsi/ginkgo/v2/formatter"
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
@@ -87,6 +88,7 @@ func runCompiledSuite(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterC
 	}
 
 	execPrefix := cliConfig.ExecPrefix()
+	suite.started = time.Now()
 
 	if suite.IsGinkgo && cliConfig.ComputedProcs() > 1 {
 		suite = runParallel(suite, execPrefix, run, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs)

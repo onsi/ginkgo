@@ -251,14 +251,16 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?m)^  b \./b \[` + notRunReason + `\]$`))
 	})
 
-	It("ends by the signal when interrupted as it finishes a run that passed", func() {
+	It("ends by the signal when interrupted as it finishes a run that passed, and kills the coverage tool still running a while after the third interrupt", func() {
 		hold, held := fm.AbsPathTo("cancel", "release-cover"), fm.AbsPathTo("cancel", "release-cover.started")
 		session := startInGroup(fakeGo("CANCEL_COVER_HOLD="+hold), "--cover", "./a", "./b")
 		Eventually(held, time.Minute).Should(BeAnExistingFile())
 		session.Signal(syscall.SIGTERM)
-		fm.WriteFile("cancel", "release-cover", "")
+		time.Sleep(250 * time.Millisecond)
+		third := thirdInterrupt(session)
 
-		Ω(signaledBy(session)).Should(Equal(syscall.SIGTERM))
+		exitsSoonAfter(session, third)
+		Ω(hold).ShouldNot(BeAnExistingFile())
 		out := string(session.Out.Contents())
 		Ω(out).ShouldNot(ContainSubstring("Test Suite Passed"))
 		Ω(out).Should(ContainSubstring("Ginkgo ran 2 of 2 suites"))
@@ -272,6 +274,21 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 
 		Ω(signaledBy(session)).Should(Equal(syscall.SIGTERM))
 		Ω(fm.ContentOf("cancel", "cover.log")).Should(HavePrefix("present\n"), "the report was there when the CLI first computed coverage")
+	})
+
+	It("merges the coverage of a plan's parallel suite that the interrupt found running", func() {
+		fm.MkEmpty(filepath.Join("cancel", ".ginkgo"))
+		fm.WriteFile("cancel", ".ginkgo/plans.jsonc", `{"plans": {"p": {"max-procs": 2, "flags": "--no-color", "run": [
+			{"packages": ["./a"], "procs": 2}
+		]}}}`)
+		session := startInGroup([]string{"CANCEL_A_WAIT=1"}, "-plan=p", "--cover")
+		awaitStart(2)
+		session.Signal(syscall.SIGTERM)
+
+		Ω(signaledBy(session)).Should(Equal(syscall.SIGTERM))
+		cleanedUp(2)
+		Ω(string(session.Out.Contents())).Should(ContainSubstring("composite coverage:"))
+		Ω(fm.PathTo("cancel", "coverprofile.out")).Should(BeAnExistingFile())
 	})
 
 	It("ends by the signal without delay when it was started with the signal ignored, and so cannot die by it", func() {
@@ -374,22 +391,43 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("This was attempt"))
 	})
 
+	It("doesn't take the report an earlier --repeat attempt wrote for that of an attempt the CLI killed before it wrote one", func() {
+		session := startInGroup([]string{"CANCEL_A_STALL=" + fm.AbsPathTo("cancel", "stall")}, "--repeat=1", "--json-report=out.json", "./a")
+		Eventually(count("stalling a"), time.Minute).Should(Equal(1))
+		session.Signal(syscall.SIGTERM)
+		time.Sleep(250 * time.Millisecond)
+		third := thirdInterrupt(session)
+
+		exitsSoonAfter(session, third)
+		Ω(string(session.Out.Contents())).Should(ContainSubstring("This was attempt 1 of 2"))
+		reports := fm.LoadJSONReports("cancel", "out.json")
+		Ω(reports).Should(HaveLen(1))
+		Ω(reports[0].SuiteSucceeded).Should(BeFalse())
+		Ω(reports[0].SpecialSuiteFailureReasons).Should(ConsistOf(notRunReason))
+	})
+
+	// stuckCompiler is a GINKGO_GOBINARY that never compiles: it notes that it started, and waits
+	stuckCompiler := func() (string, string) {
+		goBinary, compiling := fm.AbsPathTo("cancel", "go.sh"), fm.AbsPathTo("cancel", "compiling")
+		fm.WriteFile("cancel", "go.sh", "#!/bin/sh\ntouch \""+compiling+"\"\nwhile true; do sleep 0.05; done\n")
+		Ω(os.Chmod(goBinary, 0o755)).Should(Succeed())
+		return goBinary, compiling
+	}
+
 	DescribeTable("never passes a run interrupted before any suite starts, and reports every suite as not run",
 		func(sig syscall.Signal, env ...string) {
-			goBinary := fm.AbsPathTo("cancel", "go.sh")
-			compiling, release := fm.AbsPathTo("cancel", "compiling"), fm.AbsPathTo("cancel", "release")
-			fm.WriteFile("cancel", "go.sh", "#!/bin/sh\ntouch \""+compiling+"\"\nwhile [ ! -f \""+release+"\" ]; do sleep 0.05; done\nexec go \"$@\"\n")
-			Ω(os.Chmod(goBinary, 0o755)).Should(Succeed())
+			goBinary, compiling := stuckCompiler()
 			session := startInGroup(append(env, "GINKGO_GOBINARY="+goBinary), "--json-report=out.json", "./a", "./b", "./c")
 			Eventually(compiling, time.Minute).Should(BeAnExistingFile())
 			if sig == syscall.SIGINT {
 				Ω(syscall.Kill(-session.Command.Process.Pid, syscall.SIGINT)).Should(Succeed())
+				Ω(signaledBy(session)).Should(Equal(sig))
 			} else {
 				session.Signal(sig)
+				time.Sleep(250 * time.Millisecond)
+				exitsSoonAfter(session, thirdInterrupt(session))
 			}
-			fm.WriteFile("cancel", "release", "")
 
-			Ω(signaledBy(session)).Should(Equal(sig))
 			out := string(session.Out.Contents())
 			Ω(out).ShouldNot(ContainSubstring("Test Suite Passed"))
 			Ω(out).Should(ContainSubstring("Ginkgo ran 0 of 3 suites"))
@@ -404,9 +442,19 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 				Ω(report.SpecialSuiteFailureReasons).Should(ConsistOf(notRunReason))
 			}
 		},
-		Entry("a SIGTERM to the CLI, which stops the compiles", syscall.SIGTERM),
+		Entry("SIGTERMs to the CLI alone, whose third's deadline kills the compile", syscall.SIGTERM),
 		Entry("a ^C, which kills a compile, when suites compile one by one", syscall.SIGINT, "GINKGO_COMPILE_BATCH=0"),
 	)
+
+	It("lists a single suite that an interrupt kept from running", func() {
+		goBinary, compiling := stuckCompiler()
+		session := startInGroup([]string{"GINKGO_GOBINARY=" + goBinary}, "./a")
+		Eventually(compiling, time.Minute).Should(BeAnExistingFile())
+		Ω(syscall.Kill(-session.Command.Process.Pid, syscall.SIGINT)).Should(Succeed())
+
+		Ω(signaledBy(session)).Should(Equal(syscall.SIGINT))
+		Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?m)^  a \./a \[` + notRunReason + `\]$`))
+	})
 
 	It("ends an interrupted ginkgo watch by the signal once the suite has reported", func() {
 		session := startInGroup([]string{"CANCEL_A_WAIT=1"}, "watch", "--json-report=out.json", "./a")
@@ -418,5 +466,15 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		reports := fm.LoadJSONReports("cancel", "out.json")
 		Ω(reports).Should(HaveLen(1))
 		Ω(reports[0].SpecReports.WithState(types.SpecStateInterrupted)).Should(HaveLen(1))
+	})
+
+	It("ends ginkgo watch by the signal when interrupted as it finalizes a run", func() {
+		hold, held := fm.AbsPathTo("cancel", "release-cover"), fm.AbsPathTo("cancel", "release-cover.started")
+		session := startInGroup(fakeGo("CANCEL_COVER_HOLD="+hold), "watch", "--cover", "./a")
+		Eventually(held, time.Minute).Should(BeAnExistingFile())
+		session.Signal(syscall.SIGTERM)
+		fm.WriteFile("cancel", "release-cover", "")
+
+		Ω(signaledBy(session)).Should(Equal(syscall.SIGTERM))
 	})
 })

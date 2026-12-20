@@ -173,16 +173,23 @@ func (w *SpecWatcher) WatchSpecs(args []string, additionalArgs []string) {
 	}
 }
 
-// finalize writes the reports of a run.  A run that was interrupted ends the watch, by the signal.
+// finalize writes the reports of a run.  A run that was interrupted, as it ran or as it was finalized, ends the watch, by the signal.
 func (w *SpecWatcher) finalize(suites internal.TestSuites) {
 	if w.interruptHandler.Status().Interrupted() {
 		internal.FinalizeInterruptedRun(suites, w.cliConfig, w.suiteConfig, w.reporterConfig, w.goFlagsConfig)
 		internal.AbortBySignal(w.interruptHandler)
 	}
 	messages, err := internal.FinalizeProfilesAndReportsForSuites(suites, w.cliConfig, w.suiteConfig, w.reporterConfig, w.goFlagsConfig)
+	interrupted := w.interruptHandler.Status().Interrupted()
+	if interrupted {
+		internal.EndBySignalOnceInterrupted(w.interruptHandler)
+	}
 	command.AbortIfError("could not finalize profiles:", err)
 	for _, message := range messages {
 		fmt.Println(message)
+	}
+	if interrupted {
+		internal.AbortBySignal(w.interruptHandler)
 	}
 }
 

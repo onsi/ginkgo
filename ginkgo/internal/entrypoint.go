@@ -96,7 +96,7 @@ func goTestFiles(ctx context.Context, dir string, goFlagsConfig types.GoFlagsCon
 	args = append(args, "-find", "-f", "{{range .TestGoFiles}}{{println .}}{{end}}{{range .XTestGoFiles}}{{println .}}{{end}}", "./")
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = dir
-	output, err := cmd.Output()
+	output, err := childOutput(cmd, false)
 	if err != nil {
 		return nil, false
 	}
@@ -192,7 +192,7 @@ func LDFlagsWithEntrypointStamp(goFlagsConfig types.GoFlagsConfig, preserveSymbo
 func goFlagsSetLDFlags(ctx context.Context, dir string) bool {
 	cmd := exec.CommandContext(ctx, "go", "env", "GOFLAGS")
 	cmd.Dir = dir
-	output, err := cmd.Output()
+	output, err := childOutput(cmd, false)
 	return err != nil || strings.Contains(string(output), "ldflags")
 }
 
