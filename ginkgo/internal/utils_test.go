@@ -94,6 +94,9 @@ var _ = Describe("Utils", func() {
 				TS("path-F", "E", true, internal.TestSuiteStateSkippedByFilter),
 				TS("path-F", "E", true, internal.TestSuiteStateSkippedDueToPriorFailures),
 			}
+			interrupted := TS("path-G", "G", true, internal.TestSuiteStateFailed)
+			interrupted.Interrupted = true
+			suites = append(suites, interrupted, TS("path-H", "H", true, internal.TestSuiteStateSkippedDueToInterrupt))
 
 			f := formatter.SingletonFormatter
 			f.ColorMode = formatter.ColorModePassthrough
@@ -102,6 +105,8 @@ var _ = Describe("Utils", func() {
 				"  {{red}}    package-A {{gray}}path-A{{/}}",
 				"  {{red}}            B {{gray}}path-B {{magenta}}[Compilation failure]{{/}}",
 				"  {{red}}the-C-package {{gray}}path-to/package-C {{orange}}[Suite did not run because the timeout elapsed]{{/}}",
+				"  {{red}}            G {{gray}}path-G {{orange}}[Interrupted]{{/}}",
+				"  {{red}}            H {{gray}}path-H {{orange}}[Suite did not run because the run was interrupted]{{/}}",
 			}, "\n")))
 		})
 	})

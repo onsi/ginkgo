@@ -1,0 +1,188 @@
+//go:build unix
+
+package interrupt_handler_test
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"syscall"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
+	. "github.com/onsi/gomega"
+)
+
+var _ = Describe("Lifeline", func() {
+	var r, w *os.File
+
+	BeforeEach(func() {
+		var err error
+		r, w, err = os.Pipe()
+		Ω(err).ShouldNot(HaveOccurred())
+		DeferCleanup(func() { r.Close(); w.Close() })
+	})
+
+	// announce hands the lifeline a descriptor of its own for the read end of the pipe, as exec does
+	announce := func(id string) int {
+		fd, err := syscall.Dup(int(r.Fd()))
+		Ω(err).ShouldNot(HaveOccurred())
+		DeferCleanup(os.Unsetenv, interrupt_handler.LIFELINE_FD_ENV)
+		DeferCleanup(os.Unsetenv, interrupt_handler.LIFELINE_ID_ENV)
+		os.Setenv(interrupt_handler.LIFELINE_FD_ENV, strconv.Itoa(fd))
+		os.Setenv(interrupt_handler.LIFELINE_ID_ENV, id)
+		return fd
+	}
+
+	Describe("opening the lifeline the CLI announced", func() {
+		It("follows a descriptor whose device and inode match the announced ID, and hides it from the process's children", func() {
+			id, err := interrupt_handler.LifelineID(r)
+			Ω(err).ShouldNot(HaveOccurred())
+			fd := announce(id)
+
+			lifeline := interrupt_handler.OpenLifeline()
+			Ω(lifeline).ShouldNot(BeNil())
+			_, found := os.LookupEnv(interrupt_handler.LIFELINE_FD_ENV)
+			Ω(found).Should(BeFalse())
+			_, found = os.LookupEnv(interrupt_handler.LIFELINE_ID_ENV)
+			Ω(found).Should(BeFalse())
+			flags, err := fcntlGetFD(fd)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(flags & syscall.FD_CLOEXEC).Should(Equal(syscall.FD_CLOEXEC))
+
+			w.Write([]byte{1})
+			Eventually(lifeline.Count).Should(Equal(1))
+		})
+
+		It("never reads a descriptor whose device and inode don't match", func() {
+			other, otherW, err := os.Pipe()
+			Ω(err).ShouldNot(HaveOccurred())
+			defer other.Close()
+			defer otherW.Close()
+			id, err := interrupt_handler.LifelineID(other)
+			Ω(err).ShouldNot(HaveOccurred())
+			fd := announce(id)
+			defer syscall.Close(fd)
+
+			Ω(interrupt_handler.OpenLifeline()).Should(BeNil())
+			_, found := os.LookupEnv(interrupt_handler.LIFELINE_FD_ENV)
+			Ω(found).Should(BeFalse())
+
+			w.Write([]byte{2})
+			buf := make([]byte, 1)
+			r.SetReadDeadline(time.Now().Add(5 * time.Second))
+			n, err := r.Read(buf)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(buf[:n]).Should(Equal([]byte{2}), "the byte is still in the pipe: nothing else read it")
+		})
+
+		It("ignores a malformed announcement", func() {
+			announce("")
+			os.Setenv(interrupt_handler.LIFELINE_FD_ENV, "not a number")
+			os.Setenv(interrupt_handler.LIFELINE_ID_ENV, "1:2")
+			Ω(interrupt_handler.OpenLifeline()).Should(BeNil())
+			Ω(interrupt_handler.OpenLifeline()).Should(BeNil(), "with no announcement at all")
+		})
+	})
+
+	Describe("the count", func() {
+		var lifeline *interrupt_handler.Lifeline
+		BeforeEach(func() {
+			lifeline = interrupt_handler.FollowLifeline(r)
+		})
+
+		It("is the largest count the CLI wrote, and never goes down", func() {
+			Consistently(lifeline.Count, 100*time.Millisecond).Should(Equal(0))
+			w.Write([]byte{2})
+			Eventually(lifeline.Count).Should(Equal(2))
+			w.Write([]byte{1})
+			Consistently(lifeline.Count, 100*time.Millisecond).Should(Equal(2))
+			w.Write([]byte{9})
+			Eventually(lifeline.Count).Should(Equal(3), "three is the most there is")
+			w.Close()
+			Consistently(lifeline.Count, 100*time.Millisecond).Should(Equal(3))
+		})
+
+		It("counts the end of the pipe as one interrupt", func() {
+			w.Close()
+			Eventually(lifeline.Count).Should(Equal(1))
+		})
+	})
+
+	Describe("an interrupt handler that follows a lifeline", func() {
+		var handler *interrupt_handler.InterruptHandler
+		var lifeline *interrupt_handler.Lifeline
+		signal := func() { syscall.Kill(syscall.Getpid(), syscall.SIGUSR2) }
+		BeforeEach(func() {
+			lifeline = interrupt_handler.FollowLifeline(r)
+			handler = interrupt_handler.NewInterruptHandlerWithLifeline(nil, lifeline, syscall.SIGUSR2)
+			DeferCleanup(handler.Stop)
+		})
+
+		level := func() interrupt_handler.InterruptLevel { return handler.Status().Level }
+
+		It("is interrupted by the CLI's count", func() {
+			status := handler.Status()
+			w.Write([]byte{1})
+			Eventually(status.Channel).Should(BeClosed())
+			status = handler.Status()
+			Ω(status.Level).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
+			Ω(status.Cause).Should(Equal(interrupt_handler.InterruptCauseSignal))
+			Ω(status.Message()).Should(Equal("Interrupted by User"))
+			Ω(handler.FirstSignal()).Should(BeNil(), "the handler received no signal of its own")
+		})
+
+		It("takes the larger of its own signals and the CLI's count, so that one ^C that reaches both counts once", func() {
+			signal()
+			Eventually(level).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
+			Ω(handler.FirstSignal()).Should(Equal(syscall.SIGUSR2))
+			status := handler.Status()
+			w.Write([]byte{1})
+			Consistently(status.Channel, 200*time.Millisecond).ShouldNot(BeClosed())
+
+			w.Write([]byte{2})
+			Eventually(status.Channel).Should(BeClosed())
+			Ω(level()).Should(Equal(interrupt_handler.InterruptLevelReportOnly))
+
+			status = handler.Status()
+			signal()
+			Consistently(status.Channel, 200*time.Millisecond).ShouldNot(BeClosed(), "its second signal is the CLI's second interrupt")
+			signal()
+			Eventually(status.Channel).Should(BeClosed())
+			Ω(level()).Should(Equal(interrupt_handler.InterruptLevelBailOut))
+		})
+
+		It("counts the end of the pipe as one interrupt", func() {
+			w.Close()
+			Eventually(level).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
+			signal()
+			Eventually(level).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
+			Consistently(level, 200*time.Millisecond).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
+		})
+
+		It("starts at the CLI's count", func() {
+			w.Write([]byte{2})
+			Eventually(lifeline.Count).Should(Equal(2))
+			fresh := interrupt_handler.NewInterruptHandlerWithLifeline(nil, lifeline, syscall.SIGUSR2)
+			defer fresh.Stop()
+			Ω(fresh.Status().Level).Should(Equal(interrupt_handler.InterruptLevelReportOnly))
+		})
+
+		It("never lowers its level", func() {
+			w.Write([]byte{2})
+			Eventually(level).Should(Equal(interrupt_handler.InterruptLevelReportOnly))
+			w.Write([]byte{1})
+			w.Close()
+			Consistently(level, 200*time.Millisecond).Should(Equal(interrupt_handler.InterruptLevelReportOnly))
+		})
+	})
+})
+
+func fcntlGetFD(fd int) (int, error) {
+	flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), syscall.F_GETFD, 0)
+	if errno != 0 {
+		return 0, fmt.Errorf("fcntl: %w", errno)
+	}
+	return int(flags), nil
+}

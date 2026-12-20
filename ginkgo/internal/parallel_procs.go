@@ -39,13 +39,13 @@ func startParallelProc(suite TestSuite, execPrefix []string, run suiteRun, numbe
 		output: output,
 		exited: make(chan struct{}),
 	}
-	startCommand(cmd, execPrefix)
+	startCommand(cmd, execPrefix, true)
 	go proc.wait(server)
 	return proc
 }
 
 func (proc *parallelProc) wait(server parallel_support.Server) {
-	proc.cmd.Wait()
+	waitForChild(proc.cmd)
 	exitStatus := -1
 	proc.exitResult = "unknown exit status"
 	if proc.cmd.ProcessState != nil {

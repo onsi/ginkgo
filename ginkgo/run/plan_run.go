@@ -184,15 +184,31 @@ func (r *planRunner) run() {
 		iteration += 1
 	}
 
+	// the suites an interrupt kept from starting are reported as not run, or as failed to compile; the ones it found running keep the result their
+	// processes report
+	interrupted := r.interruptHandler.Status().Interrupted()
+	for _, ps := range queue {
+		if interrupted && !ps.ended {
+			if !ps.suite.State.Is(internal.TestSuiteStateFailedToCompile) {
+				ps.suite.State = internal.TestSuiteStateSkippedDueToInterrupt
+			}
+			ps.ended = true
+		}
+	}
 	suites = planSuites(queue)
 	internal.Cleanup(base.goFlagsConfig, suites...)
 
-	interrupted := r.interruptHandler.Status().Interrupted()
 	ended := internal.TestSuites{}
 	for _, ps := range queue {
 		if ps.ended {
 			ended = append(ended, ps.suite)
 		}
+	}
+	summary := "\n" + planSummary(r.plan.name, queue, formatter.NewWithNoColorBool(base.reporterConfig.NoColor))
+	if interrupted {
+		internal.FinalizeInterruptedRun(ended, base.cliConfig, base.suiteConfig, base.reporterConfig, base.goFlagsConfig)
+		fmt.Fprint(formatter.ColorableStdOut, summary)
+		internal.AbortInterruptedRun(suites, r.interruptHandler, time.Since(t), base.reporterConfig.NoColor, false)
 	}
 	messages, err := internal.FinalizeProfilesAndReportsForSuites(ended, base.cliConfig, base.suiteConfig, base.reporterConfig, base.goFlagsConfig)
 	command.AbortIfError("could not finalize profiles:", err)
@@ -200,11 +216,11 @@ func (r *planRunner) run() {
 		fmt.Println(message)
 	}
 
-	fmt.Fprint(formatter.ColorableStdOut, "\n"+planSummary(r.plan.name, queue, formatter.NewWithNoColorBool(base.reporterConfig.NoColor)))
+	fmt.Fprint(formatter.ColorableStdOut, summary)
 
 	fmt.Printf("\nGinkgo ran %d %s in %s\n", len(suites), internal.PluralizedWord("suite", "suites", len(suites)), time.Since(t))
 
-	if ended.CountWithState(internal.TestSuiteStateFailureStates...) == 0 && !interrupted {
+	if ended.CountWithState(internal.TestSuiteStateFailureStates...) == 0 {
 		if ended.AnyHaveProgrammaticFocus() && strings.TrimSpace(os.Getenv("GINKGO_EDITOR_INTEGRATION")) == "" {
 			fmt.Printf("Test Suite Passed\n")
 			fmt.Printf("Detected Programmatic Focus - setting exit status to %d\n", types.GINKGO_FOCUS_EXIT_CODE)

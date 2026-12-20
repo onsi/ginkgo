@@ -91,40 +91,46 @@ func PathForMergedReport(reportName string, cliConfig types.CLIConfig) string {
 
 func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIConfig, suiteConfig types.SuiteConfig, reporterConfig types.ReporterConfig, goFlagsConfig types.GoFlagsConfig) ([]string, error) {
 	defer CleanupReportScratchDir()
+	messages, err := finalizeProfiles(suites, cliConfig, goFlagsConfig, nil)
+	if err != nil {
+		return messages, err
+	}
+	reportMessages, err := finalizeReports(suites, cliConfig, suiteConfig, reporterConfig, nil)
+	return append(messages, reportMessages...), err
+}
+
+// FinalizeProfilesAndReportsForInterruptedSuites finalizes an interrupted run's reports and then its profiles.  Any error is a warning among the
+// messages: an interrupted process may have left its profiles missing or unmergeable.
+func FinalizeProfilesAndReportsForInterruptedSuites(suites TestSuites, cliConfig types.CLIConfig, suiteConfig types.SuiteConfig, reporterConfig types.ReporterConfig, goFlagsConfig types.GoFlagsConfig) []string {
+	defer CleanupReportScratchDir()
+	messages := []string{}
+	warn := func(err error) error {
+		messages = append(messages, "after the interrupt: "+err.Error())
+		return nil
+	}
+	reportMessages, _ := finalizeReports(suites, cliConfig, suiteConfig, reporterConfig, warn)
+	messages = append(messages, reportMessages...)
+	profileMessages, _ := finalizeProfiles(suites, cliConfig, goFlagsConfig, warn)
+	return append(messages, profileMessages...)
+}
+
+// finalizeProfiles merges the suites' profiles and copies their binaries.  With a warn func, it is told each error and carries on when warn
+// returns nil, leaving out a coverprofile that is missing; without one, the first error ends it.
+func finalizeProfiles(suites TestSuites, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, warn func(error) error) ([]string, error) {
+	if warn == nil {
+		warn = func(err error) error { return err }
+	}
 	messages := []string{}
 	suitesWithProfiles := suites.WithState(TestSuiteStatePassed, TestSuiteStateFailed).withProfiles() //anything else won't have actually run and generated a profile
 
 	// merge cover profiles if need be
 	if goFlagsConfig.Cover && !cliConfig.KeepSeparateCoverprofiles {
-		coverProfiles := []string{}
-		for _, suite := range suitesWithProfiles {
-			if !suite.HasProgrammaticFocus {
-				coverProfiles = append(coverProfiles, AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, suite, cliConfig, 0))
-			}
+		coverMessage, err := mergeCoverProfiles(suitesWithProfiles, cliConfig, goFlagsConfig, warn)
+		if err != nil {
+			return messages, err
 		}
-
-		if len(coverProfiles) > 0 {
-			dst := goFlagsConfig.CoverProfile
-			if cliConfig.OutputDir != "" {
-				dst = filepath.Join(cliConfig.OutputDir, goFlagsConfig.CoverProfile)
-			}
-			err := MergeAndCleanupCoverProfiles(coverProfiles, dst)
-			if err != nil {
-				return messages, err
-			}
-			coverage, err := GetCoverageFromCoverProfile(dst)
-			if err != nil {
-				return messages, err
-			}
-			if coverage == 0 {
-				messages = append(messages, "composite coverage: [no statements]")
-			} else if suitesWithProfiles.AnyHaveProgrammaticFocus() {
-				messages = append(messages, fmt.Sprintf("composite coverage: %.1f%% of statements however some suites did not contribute because they included programatically focused specs", coverage))
-			} else {
-				messages = append(messages, fmt.Sprintf("composite coverage: %.1f%% of statements", coverage))
-			}
-		} else {
-			messages = append(messages, "no composite coverage computed: all suites included programatically focused specs")
+		if coverMessage != "" {
+			messages = append(messages, coverMessage)
 		}
 	}
 
@@ -135,16 +141,69 @@ func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIC
 			dst := filepath.Join(cliConfig.OutputDir, suite.assetPrefix()+".test")
 			if suite.Precompiled {
 				if err := CopyFile(src, dst); err != nil {
-					return messages, err
+					if err = warn(err); err != nil {
+						return messages, err
+					}
 				}
 			} else {
 				if err := os.Rename(src, dst); err != nil {
-					return messages, err
+					if err = warn(err); err != nil {
+						return messages, err
+					}
 				}
 			}
 		}
 	}
+	return messages, nil
+}
 
+func mergeCoverProfiles(suitesWithProfiles TestSuites, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, warn func(error) error) (string, error) {
+	coverProfiles := []string{}
+	missing := 0
+	for _, suite := range suitesWithProfiles {
+		if !suite.HasProgrammaticFocus {
+			coverProfile := AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, suite, cliConfig, 0)
+			if _, err := os.Stat(coverProfile); err != nil && warn(err) == nil {
+				missing += 1
+				continue
+			}
+			coverProfiles = append(coverProfiles, coverProfile)
+		}
+	}
+
+	if len(coverProfiles) == 0 {
+		if missing > 0 {
+			return "", nil
+		}
+		return "no composite coverage computed: all suites included programatically focused specs", nil
+	}
+	dst := goFlagsConfig.CoverProfile
+	if cliConfig.OutputDir != "" {
+		dst = filepath.Join(cliConfig.OutputDir, goFlagsConfig.CoverProfile)
+	}
+	err := MergeAndCleanupCoverProfiles(coverProfiles, dst)
+	if err != nil {
+		return "", warn(err)
+	}
+	coverage, err := GetCoverageFromCoverProfile(dst)
+	if err != nil {
+		return "", warn(err)
+	}
+	if coverage == 0 {
+		return "composite coverage: [no statements]", nil
+	} else if suitesWithProfiles.AnyHaveProgrammaticFocus() {
+		return fmt.Sprintf("composite coverage: %.1f%% of statements however some suites did not contribute because they included programatically focused specs", coverage), nil
+	}
+	return fmt.Sprintf("composite coverage: %.1f%% of statements", coverage), nil
+}
+
+// finalizeReports writes the reports of the suites that could not write their own, and merges every suite's.  With a warn func, it is told
+// each error and carries on when warn returns nil; without one, the first error ends it.
+func finalizeReports(suites TestSuites, cliConfig types.CLIConfig, suiteConfig types.SuiteConfig, reporterConfig types.ReporterConfig, warn func(error) error) ([]string, error) {
+	if warn == nil {
+		warn = func(err error) error { return err }
+	}
+	messages := []string{}
 	type reportFormat struct {
 		ReportName   string
 		GenerateFunc func(types.Report, string) error
@@ -166,7 +225,7 @@ func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIC
 
 	// Generate reports for suites that failed to run
 	reportableSuites := suites.ThatAreGinkgoSuites()
-	for _, suite := range reportableSuites.WithState(TestSuiteStateFailedToCompile, TestSuiteStateFailedDueToTimeout, TestSuiteStateSkippedDueToPriorFailures, TestSuiteStateSkippedDueToEmptyCompilation) {
+	for _, suite := range reportableSuites.WithState(TestSuiteStateFailedToCompile, TestSuiteStateFailedDueToTimeout, TestSuiteStateSkippedDueToPriorFailures, TestSuiteStateSkippedDueToEmptyCompilation, TestSuiteStateSkippedDueToInterrupt) {
 		report := types.Report{
 			SuitePath:      suite.AbsPath(),
 			SuiteConfig:    suiteConfig,
@@ -179,6 +238,8 @@ func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIC
 			report.SpecialSuiteFailureReasons = append(report.SpecialSuiteFailureReasons, TIMEOUT_ELAPSED_FAILURE_REASON)
 		case TestSuiteStateSkippedDueToPriorFailures:
 			report.SpecialSuiteFailureReasons = append(report.SpecialSuiteFailureReasons, PRIOR_FAILURES_FAILURE_REASON)
+		case TestSuiteStateSkippedDueToInterrupt:
+			report.SpecialSuiteFailureReasons = append(report.SpecialSuiteFailureReasons, INTERRUPTED_FAILURE_REASON)
 		case TestSuiteStateSkippedDueToEmptyCompilation:
 			report.SpecialSuiteFailureReasons = append(report.SpecialSuiteFailureReasons, EMPTY_SKIP_FAILURE_REASON)
 			report.SuiteSucceeded = true
@@ -224,7 +285,9 @@ func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIC
 			mergeMessages, err := format.MergeFunc(reports, PathForMergedReport(format.ReportName, cliConfig))
 			messages = append(messages, mergeMessages...)
 			if err != nil {
-				return messages, err
+				if err = warn(err); err != nil {
+					return messages, err
+				}
 			}
 		}
 	}

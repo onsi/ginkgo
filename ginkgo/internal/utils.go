@@ -76,11 +76,17 @@ func FailedSuitesReport(suites TestSuites, f formatter.Formatter) string {
 	for _, suite := range suites {
 		switch suite.State {
 		case TestSuiteStateFailed:
-			out.WriteString(f.Fi(1, "{{red}}"+packageNameFormatter+" {{gray}}%s{{/}}\n", suite.PackageName, suite.Path))
+			if suite.Interrupted {
+				out.WriteString(f.Fi(1, "{{red}}"+packageNameFormatter+" {{gray}}%s {{orange}}[Interrupted]{{/}}\n", suite.PackageName, suite.Path))
+			} else {
+				out.WriteString(f.Fi(1, "{{red}}"+packageNameFormatter+" {{gray}}%s{{/}}\n", suite.PackageName, suite.Path))
+			}
 		case TestSuiteStateFailedToCompile:
 			out.WriteString(f.Fi(1, "{{red}}"+packageNameFormatter+" {{gray}}%s {{magenta}}[Compilation failure]{{/}}\n", suite.PackageName, suite.Path))
 		case TestSuiteStateFailedDueToTimeout:
 			out.WriteString(f.Fi(1, "{{red}}"+packageNameFormatter+" {{gray}}%s {{orange}}[%s]{{/}}\n", suite.PackageName, suite.Path, TIMEOUT_ELAPSED_FAILURE_REASON))
+		case TestSuiteStateSkippedDueToInterrupt:
+			out.WriteString(f.Fi(1, "{{red}}"+packageNameFormatter+" {{gray}}%s {{orange}}[%s]{{/}}\n", suite.PackageName, suite.Path, INTERRUPTED_FAILURE_REASON))
 		}
 	}
 	return out.String()

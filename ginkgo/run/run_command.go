@@ -36,6 +36,7 @@ func BuildRunCommand() command.Command {
 		DocLink:       "running-specs",
 		Command: func(args []string, additionalArgs []string) {
 			formatter.ApplyNoColor(reporterConfig.NoColor)
+			internal.AnnounceInterrupts(interruptHandler)
 			// a plan runs in a loop of its own; the loop below is only ever a run without one
 			if plan := selectPlan(flags, args, &suiteConfig, &reporterConfig, &cliConfig, &goFlagsConfig); plan != nil {
 				runPlan(plan, flags, interruptHandler, additionalArgs)
@@ -139,6 +140,7 @@ OUTER_LOOP:
 				for idx, failed := range opc.StopAndDrain() {
 					suites[idx] = failed
 				}
+				internal.MarkUnrunSuitesInterrupted(suites[suiteIdx:])
 				break OUTER_LOOP
 			}
 
@@ -176,6 +178,10 @@ OUTER_LOOP:
 			}
 		}
 
+		if r.interruptHandler.Status().Interrupted() {
+			break OUTER_LOOP
+		}
+
 		if suites.CountWithState(internal.TestSuiteStateFailureStates...) > 0 {
 			if iteration > 0 {
 				fmt.Printf("\nTests failed on attempt #%d\n\n", iteration+1)
@@ -194,6 +200,11 @@ OUTER_LOOP:
 	}
 
 	internal.Cleanup(r.goFlagsConfig, suites...)
+
+	if r.interruptHandler.Status().Interrupted() {
+		internal.FinalizeInterruptedRun(suites, r.cliConfig, r.suiteConfig, r.reporterConfig, r.goFlagsConfig)
+		internal.AbortInterruptedRun(suites, r.interruptHandler, time.Since(t), r.reporterConfig.NoColor, true)
+	}
 
 	messages, err := internal.FinalizeProfilesAndReportsForSuites(suites, r.cliConfig, r.suiteConfig, r.reporterConfig, r.goFlagsConfig)
 	command.AbortIfError("could not finalize profiles:", err)

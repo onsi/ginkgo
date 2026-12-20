@@ -3,9 +3,11 @@ package main
 import (
 	"fmt"
 	"os"
+
 	"github.com/onsi/ginkgo/v2/ginkgo/build"
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
 	"github.com/onsi/ginkgo/v2/ginkgo/generators"
+	"github.com/onsi/ginkgo/v2/ginkgo/internal"
 	"github.com/onsi/ginkgo/v2/ginkgo/labels"
 	"github.com/onsi/ginkgo/v2/ginkgo/outline"
 	"github.com/onsi/ginkgo/v2/ginkgo/run"
@@ -31,6 +33,7 @@ func GenerateCommands() []command.Command {
 }
 
 func main() {
+	internal.ForgetInheritedLifeline()
 	program = command.Program{
 		Name:           "ginkgo",
 		Heading:        fmt.Sprintf("Ginkgo Version %s", types.VERSION),
@@ -43,6 +46,7 @@ func main() {
 		},
 	}
 	program.Commands = append(program.Commands, program.BuildCompletionCommand())
+	program.Exiter = internal.Exit
 
 	program.RunAndExit(os.Args)
 }

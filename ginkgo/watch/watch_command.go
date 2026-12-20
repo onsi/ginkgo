@@ -35,6 +35,7 @@ func BuildWatchCommand() command.Command {
 		DocLink:       "watching-for-changes",
 		Command: func(args []string, additionalArgs []string) {
 			formatter.ApplyNoColor(reporterConfig.NoColor)
+			internal.AnnounceInterrupts(interruptHandler)
 			var errors []error
 			cliConfig, goFlagsConfig, errors = types.VetAndInitializeCLIAndGoConfig(cliConfig, goFlagsConfig)
 			if err := internal.ResolveFocusFailures(&suiteConfig); err != nil {
@@ -109,6 +110,9 @@ func (w *SpecWatcher) WatchSpecs(args []string, additionalArgs []string) {
 	ticker := time.NewTicker(time.Second)
 
 	for {
+		if w.interruptHandler.Status().Interrupted() {
+			return
+		}
 		select {
 		case <-ticker.C:
 			suites := internal.FindSuites(args, w.cliConfig, excluded, false).WithoutState(internal.TestSuiteStateSkippedByFilter)
@@ -148,16 +152,19 @@ func (w *SpecWatcher) WatchSpecs(args []string, additionalArgs []string) {
 			w.computeSuccinctMode(len(suites))
 			for idx := range suites {
 				if w.interruptHandler.Status().Interrupted() {
-					return
+					internal.MarkUnrunSuitesInterrupted(suites[idx:])
+					break
 				}
 				deltaTracker.WillRun(suites[idx])
 				suites[idx] = w.compileAndRun(suites[idx], additionalArgs)
 			}
-			color := "{{green}}"
-			if suites.CountWithState(internal.TestSuiteStateFailureStates...) > 0 {
-				color = "{{red}}"
+			if !w.interruptHandler.Status().Interrupted() {
+				color := "{{green}}"
+				if suites.CountWithState(internal.TestSuiteStateFailureStates...) > 0 {
+					color = "{{red}}"
+				}
+				fmt.Fprintln(coloredStream, formatter.F(color+"\nDone.  Resuming watch...{{/}}"))
 			}
-			fmt.Fprintln(coloredStream, formatter.F(color+"\nDone.  Resuming watch...{{/}}"))
 
 			w.finalize(suites)
 		case <-w.interruptHandler.Status().Channel:
@@ -166,7 +173,12 @@ func (w *SpecWatcher) WatchSpecs(args []string, additionalArgs []string) {
 	}
 }
 
+// finalize writes the reports of a run.  A run that was interrupted ends the watch, by the signal.
 func (w *SpecWatcher) finalize(suites internal.TestSuites) {
+	if w.interruptHandler.Status().Interrupted() {
+		internal.FinalizeInterruptedRun(suites, w.cliConfig, w.suiteConfig, w.reporterConfig, w.goFlagsConfig)
+		internal.AbortBySignal(w.interruptHandler)
+	}
 	messages, err := internal.FinalizeProfilesAndReportsForSuites(suites, w.cliConfig, w.suiteConfig, w.reporterConfig, w.goFlagsConfig)
 	command.AbortIfError("could not finalize profiles:", err)
 	for _, message := range messages {
@@ -181,6 +193,8 @@ func (w *SpecWatcher) compileAndRun(suite internal.TestSuite, additionalArgs []s
 		return suite
 	}
 	if w.interruptHandler.Status().Interrupted() {
+		internal.Cleanup(w.goFlagsConfig, suite)
+		suite.State = internal.TestSuiteStateSkippedDueToInterrupt
 		return suite
 	}
 	suite = internal.RunCompiledSuite(suite, w.suiteConfig, w.reporterConfig, w.cliConfig, w.goFlagsConfig, additionalArgs)

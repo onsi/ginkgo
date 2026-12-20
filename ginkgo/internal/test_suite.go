@@ -20,6 +20,7 @@ import (
 const TIMEOUT_ELAPSED_FAILURE_REASON = "Suite did not run because the timeout elapsed"
 const PRIOR_FAILURES_FAILURE_REASON = "Suite did not run because prior suites failed and --keep-going is not set"
 const EMPTY_SKIP_FAILURE_REASON = "Suite did not run go test reported that no test files were found"
+const INTERRUPTED_FAILURE_REASON = "Suite did not run because the run was interrupted"
 
 type TestSuiteState uint
 
@@ -38,9 +39,11 @@ const (
 	TestSuiteStateFailed
 	TestSuiteStateFailedDueToTimeout
 	TestSuiteStateFailedToCompile
+
+	TestSuiteStateSkippedDueToInterrupt
 )
 
-var TestSuiteStateFailureStates = []TestSuiteState{TestSuiteStateFailed, TestSuiteStateFailedDueToTimeout, TestSuiteStateFailedToCompile}
+var TestSuiteStateFailureStates = []TestSuiteState{TestSuiteStateFailed, TestSuiteStateFailedDueToTimeout, TestSuiteStateFailedToCompile, TestSuiteStateSkippedDueToInterrupt}
 
 func (state TestSuiteState) Is(states ...TestSuiteState) bool {
 	return slices.Contains(states, state)
@@ -60,6 +63,8 @@ type TestSuite struct {
 
 	HasProgrammaticFocus bool
 	State                TestSuiteState
+	// Interrupted marks a suite that was running when the CLI was interrupted
+	Interrupted bool
 
 	// ReportPrefix names this suite's reports among the suites of a run; NamespacedName when empty
 	ReportPrefix string

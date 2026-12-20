@@ -494,7 +494,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 		})
 
 		Describe("an interrupt", func() {
-			It("never passes, and leaves the suites it never started out of the reports", func() {
+			It("never passes, ends by the signal, and reports the suites it never started as not run", func() {
 				goBinary := fm.AbsPathTo("plan", "go.sh")
 				fm.WriteFile("plan", "go.sh", "#!/bin/sh\ntouch \"$PROBE_GO_COMPILING\"\nwhile [ ! -f \"$PROBE_GO_RELEASE\" ]; do sleep 0.05; done\nexec go \"$@\"\n")
 				Ω(os.Chmod(goBinary, 0o755)).Should(Succeed())
@@ -506,11 +506,14 @@ var _ = Describe("Running a Plan with -plan", func() {
 				// the CLI handles the signal on a goroutine of its own, and has nothing to show for it until the compile returns
 				time.Sleep(time.Second)
 				release("release")
-				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				Eventually(session, time.Minute).Should(gexec.Exit(130), "gexec reports death by SIGINT as 130")
 				out := string(session.Out.Contents())
 				Ω(out).ShouldNot(ContainSubstring("Test Suite Passed"))
 				Ω(out).Should(MatchRegexp(summaryRow("./alpha", 1, "NOT RUN")))
-				Ω(fm.LoadJSONReports("plan", "out.json")).Should(BeEmpty())
+				Ω(out).Should(ContainSubstring("Ginkgo ran 0 of 1 suite in"))
+				reports := fm.LoadJSONReports("plan", "out.json")
+				Ω(reports).Should(HaveLen(1))
+				Ω(reports[0].SpecialSuiteFailureReasons).Should(ConsistOf("Suite did not run because the run was interrupted"))
 			})
 		})
 

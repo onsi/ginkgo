@@ -3910,6 +3910,17 @@ We've seen how nodes can be marked as interruptible and focused on how Ginkgo ca
 
 First, you can signal to a suite that it must stop running by sending a `SIGINT` or `SIGTERM` signal to the running ginkgo process (or just hit `^C`).
 
+The signal need only reach the `ginkgo` CLI: a `kill <pid>`, a `docker stop`, a Kubernetes pod shutdown or a CI timeout that signals the CLI alone interrupts the suites it is running, just as `^C` does.  The CLI never forwards a signal.  Instead it tells each process running a suite how many interrupts it has received, over a pipe that the process inherits as file descriptor 3, and each process acts on whichever is larger: the interrupts it received itself or the CLI's count.  So a `^C`, which your terminal sends to every process at once, still counts as one interrupt, and cleanup still runs.  If the CLI dies outright (say, of `kill -9`), the pipe closes and the processes are interrupted once, so their cleanup runs rather than being orphaned.
+
+Once interrupted, Ginkgo starts no more suites.  The suites it never started are reported as not run: on the console, where the run ends with `Ginkgo ran 1 of 3 suites in 1.6s (interrupted by SIGTERM)` and lists each suite that did not run, and in every report format (`--json-report`, `--junit-report` and the rest), as for suites that never ran because `--timeout` elapsed.  The reports are written first, and a profile (such as a `--coverprofile`) that an interrupted suite left missing or unmergeable is a warning.  `--repeat` and `--until-it-fails` stop.  Finally, `ginkgo` ends by the signal it first received, so the shell sees an exit status of 130 for `SIGINT` or 143 for `SIGTERM` and a script that calls `ginkgo` stops too.  An interrupted `ginkgo watch` ends the same way, once the suite it was running has reported.  If three interrupts arrive and a process running a suite is still running 5 seconds after the third, the CLI kills it, writes the reports and exits.
+
+A few things to keep in mind:
+
+- When you start `ginkgo` with `go run`, as in [CI](#recommended-continuous-integration-configuration), `go run` catches `SIGINT` but dies on a `SIGTERM` without passing it on.  Send the signal to the `ginkgo` process itself, or to the whole process group (as `^C` does).
+- An [`--exec`](#running-specs) program must keep file descriptor 3 open for the test binary it runs.  One that closes the descriptors it inherits, as `sudo` does by default, leaves the suite to hear only the signals that reach it directly.  The suite then checks that file descriptor 3 is the CLI's pipe before it reads it, so a program that hands on some other file descriptor 3 does no harm.  A suite built with an older Ginkgo also hears only the signals that reach it directly.  Either way, the CLI still reports the suites it never started and ends by the signal.
+- On Windows there is no such pipe: Ctrl-C already reaches every process attached to the console.  The CLI still reports the suites it never started and exits with 130 or 143.
+- A test binary you run directly, without the `ginkgo` CLI, handles signals as it always has.
+
 Second, you can also specify a timeout on a suite (or set of suites) via:
 
 ```bash
@@ -4417,6 +4428,8 @@ In this chapter we'll switch gears and illustrate common patterns for how Ginkgo
 When running in CI you must make sure that the version of the `ginkgo` CLI you are using matches the version of Ginkgo in your `go.mod` file.  You can ensure this by invoking the `ginkgo` command via `go run`:
 
 `go run github.com/onsi/ginkgo/v2/ginkgo`
+
+`go run` catches `SIGINT` but dies on a `SIGTERM` without passing it on, so a CI system that stops a job by signalling the process it started should signal the whole process group, or start the `ginkgo` binary directly (for example one built with `go build -o ginkgo github.com/onsi/ginkgo/v2/ginkgo`).  See [Interrupting, Aborting, and Timing Out Suites](#interrupting-aborting-and-timing-out-suites).
 
 Once you have `ginkgo` running on CI, you'll want to pick and choose the optimal set of flags for your test runs.  We recommend the following set of flags when running in a continuous integration environment:
 
@@ -6089,7 +6102,7 @@ To run each test binary through another program, such as `sudo` for specs that n
 ginkgo --exec='sudo -E' -p ./netns/...
 ```
 
-Ginkgo then runs `sudo -E ./netns/netns.test <ARGS>` for every parallel process, for a precompiled `.test` binary, for plain Go test suites and on every run of `ginkgo watch`.  The value is split into words on whitespace and single or double quotes group a word that contains spaces (`--exec='ssh "my host"'`); a bare program name is looked up on your `PATH`, and a relative path to the program, such as `./wrap.sh`, is resolved from the directory you ran `ginkgo` in.  `--exec` is not applied when compiling, so unlike `--toolexec` - which wraps the Go toolchain's programs while the suite compiles - it affects only how the compiled test binary runs.  The wrapper is responsible for passing signals, the environment and the exit status through to the test binary.
+Ginkgo then runs `sudo -E ./netns/netns.test <ARGS>` for every parallel process, for a precompiled `.test` binary, for plain Go test suites and on every run of `ginkgo watch`.  The value is split into words on whitespace and single or double quotes group a word that contains spaces (`--exec='ssh "my host"'`); a bare program name is looked up on your `PATH`, and a relative path to the program, such as `./wrap.sh`, is resolved from the directory you ran `ginkgo` in.  `--exec` is not applied when compiling, so unlike `--toolexec` - which wraps the Go toolchain's programs while the suite compiles - it affects only how the compiled test binary runs.  The wrapper is responsible for passing signals, the environment and the exit status through to the test binary, and must keep file descriptor 3 open for it: that is how the CLI tells the test binary that it has been [interrupted](#interrupting-aborting-and-timing-out-suites).
 
 ### Running Plans
 

@@ -15,6 +15,7 @@ import (
 	"github.com/onsi/ginkgo/v2/formatter"
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
 	"github.com/onsi/ginkgo/v2/internal"
+	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
 	"github.com/onsi/ginkgo/v2/internal/parallel_support"
 	"github.com/onsi/ginkgo/v2/reporters"
 	"github.com/onsi/ginkgo/v2/types"
@@ -93,23 +94,27 @@ func runCompiledSuite(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterC
 	} else {
 		suite = runGoTest(suite, execPrefix, run, ginkgoConfig, cliConfig, goFlagsConfig)
 	}
-	runAfterRunHook(cliConfig.AfterRunHook, reporterConfig.NoColor, suite, run.out.ColorStdout)
+	level := cliInterruptLevel()
+	suite.Interrupted = level > interrupt_handler.InterruptLevelUninterrupted && suite.State.Is(TestSuiteStateFailed)
+	if level < interrupt_handler.InterruptLevelBailOut {
+		runAfterRunHook(cliConfig.AfterRunHook, reporterConfig.NoColor, suite, run.out.ColorStdout)
+	}
 	return suite
 }
 
 func buildAndStartCommand(suite TestSuite, execPrefix []string, run suiteRun, args []string, pipeToStdout bool, outputCaptureLimit int) (*exec.Cmd, *internal.BoundedBuffer) {
 	cmd, buf := buildCommand(suite, execPrefix, run, args, pipeToStdout, outputCaptureLimit)
-	startCommand(cmd, execPrefix)
+	startCommand(cmd, execPrefix, suite.IsGinkgo)
 
 	return cmd, buf
 }
 
-func startCommand(cmd *exec.Cmd, execPrefix []string) {
+func startCommand(cmd *exec.Cmd, execPrefix []string, withLifeline bool) {
 	preamble := "Failed to start test suite"
 	if len(execPrefix) > 0 {
 		preamble += fmt.Sprintf(" through --exec program %q", execPrefix[0])
 	}
-	command.AbortIfError(preamble, cmd.Start())
+	command.AbortIfError(preamble, startChild(cmd, withLifeline))
 }
 
 func buildCommand(suite TestSuite, execPrefix []string, run suiteRun, args []string, pipeToStdout bool, outputCaptureLimit int) (*exec.Cmd, *internal.BoundedBuffer) {
@@ -172,8 +177,8 @@ func runGoTest(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfig 
 	}
 	cmd, buf := buildAndStartCommand(suite, execPrefix, run, args, true, cliOutputCaptureLimit(ginkgoConfig))
 
-	cmd.Wait()
-	command.AbortIfError("Failed to collect Go coverage data", collectGoCoverData(sharedGoCoverDir, goFlagsConfig.GoCoverDir))
+	waitForChild(cmd)
+	profileError(&suite, run.out.Stdout, "Failed to collect Go coverage data", collectGoCoverData(sharedGoCoverDir, goFlagsConfig.GoCoverDir))
 
 	exitStatus := cmd.ProcessState.Sys().(syscall.WaitStatus).ExitStatus()
 	passed := (exitStatus == 0) || (exitStatus == types.GINKGO_FOCUS_EXIT_CODE)
@@ -226,8 +231,8 @@ func runSerial(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfig 
 
 	cmd, buf := buildAndStartCommand(suite, execPrefix, run, args, true, cliOutputCaptureLimit(ginkgoConfig))
 
-	cmd.Wait()
-	command.AbortIfError("Failed to collect Go coverage data", collectGoCoverData(sharedGoCoverDir, goFlagsConfig.GoCoverDir))
+	waitForChild(cmd)
+	profileError(&suite, run.out.Stdout, "Failed to collect Go coverage data", collectGoCoverData(sharedGoCoverDir, goFlagsConfig.GoCoverDir))
 
 	exitStatus := cmd.ProcessState.Sys().(syscall.WaitStatus).ExitStatus()
 	suite.HasProgrammaticFocus = (exitStatus == types.GINKGO_FOCUS_EXIT_CODE)
@@ -481,22 +486,21 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 		fmt.Fprint(run.out.ColorStderr, formatter.Fiw(0, formatter.COLS, "The CLI passed {{light-gray}}--test.run=^%s${{/}} to those processes because it believes %s is the Test function that calls RunSpecs.  If it is not, processes 2..N ran no specs.  Set {{light-gray}}%s=1{{/}} to run without this filtering.\n\n", entrypoint, entrypoint, GoTestEntrypointEscapeHatchEnvVar))
 	}
 
-	command.AbortIfError("Failed to collect Go coverage data", goCoverDataErr)
+	profileError(&suite, run.out.Stdout, "Failed to collect Go coverage data", goCoverDataErr)
 
 	if len(coverProfiles) > 0 {
 		if suite.HasProgrammaticFocus {
 			fmt.Fprintln(run.out.Stdout, "coverage: no coverfile was generated because specs are programmatically focused")
 		} else {
 			coverProfile := AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, suite, cliConfig, 0)
-			err := MergeAndCleanupCoverProfiles(coverProfiles, coverProfile)
-			command.AbortIfError("Failed to combine cover profiles", err)
-
-			coverage, err := GetCoverageFromCoverProfile(coverProfile)
-			command.AbortIfError("Failed to compute coverage", err)
-			if coverage == 0 {
-				fmt.Fprintln(run.out.Stdout, "coverage: [no statements]")
-			} else {
-				fmt.Fprintf(run.out.Stdout, "coverage: %.1f%% of statements\n", coverage)
+			if err := MergeAndCleanupCoverProfiles(coverProfiles, coverProfile); !profileError(&suite, run.out.Stdout, "Failed to combine cover profiles", err) {
+				if coverage, err := GetCoverageFromCoverProfile(coverProfile); !profileError(&suite, run.out.Stdout, "Failed to compute coverage", err) {
+					if coverage == 0 {
+						fmt.Fprintln(run.out.Stdout, "coverage: [no statements]")
+					} else {
+						fmt.Fprintf(run.out.Stdout, "coverage: %.1f%% of statements\n", coverage)
+					}
+				}
 			}
 		}
 	}
@@ -505,8 +509,7 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 			fmt.Fprintln(run.out.Stdout, "no block profile was generated because specs are programmatically focused")
 		} else {
 			blockProfile := AbsPathForGeneratedAsset(goFlagsConfig.BlockProfile, suite, cliConfig, 0)
-			err := MergeProfiles(blockProfiles, blockProfile)
-			command.AbortIfError("Failed to combine blockprofiles", err)
+			profileError(&suite, run.out.Stdout, "Failed to combine blockprofiles", MergeProfiles(blockProfiles, blockProfile))
 		}
 	}
 	if len(cpuProfiles) > 0 {
@@ -514,8 +517,7 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 			fmt.Fprintln(run.out.Stdout, "no cpu profile was generated because specs are programmatically focused")
 		} else {
 			cpuProfile := AbsPathForGeneratedAsset(goFlagsConfig.CPUProfile, suite, cliConfig, 0)
-			err := MergeProfiles(cpuProfiles, cpuProfile)
-			command.AbortIfError("Failed to combine cpuprofiles", err)
+			profileError(&suite, run.out.Stdout, "Failed to combine cpuprofiles", MergeProfiles(cpuProfiles, cpuProfile))
 		}
 	}
 	if len(memProfiles) > 0 {
@@ -523,8 +525,7 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 			fmt.Fprintln(run.out.Stdout, "no mem profile was generated because specs are programmatically focused")
 		} else {
 			memProfile := AbsPathForGeneratedAsset(goFlagsConfig.MemProfile, suite, cliConfig, 0)
-			err := MergeProfiles(memProfiles, memProfile)
-			command.AbortIfError("Failed to combine memprofiles", err)
+			profileError(&suite, run.out.Stdout, "Failed to combine memprofiles", MergeProfiles(memProfiles, memProfile))
 		}
 	}
 	if len(mutexProfiles) > 0 {
@@ -532,12 +533,25 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 			fmt.Fprintln(run.out.Stdout, "no mutex profile was generated because specs are programmatically focused")
 		} else {
 			mutexProfile := AbsPathForGeneratedAsset(goFlagsConfig.MutexProfile, suite, cliConfig, 0)
-			err := MergeProfiles(mutexProfiles, mutexProfile)
-			command.AbortIfError("Failed to combine mutexprofiles", err)
+			profileError(&suite, run.out.Stdout, "Failed to combine mutexprofiles", MergeProfiles(mutexProfiles, mutexProfile))
 		}
 	}
 
 	return suite
+}
+
+// profileError aborts the run on err, as any profile error does, until the CLI is interrupted.  After an interrupt a profile that a process left
+// missing or unmergeable is a warning, and the suite contributes no profiles.  It reports whether there was an error.
+func profileError(suite *TestSuite, out io.Writer, preamble string, err error) bool {
+	if err == nil {
+		return false
+	}
+	if cliInterruptLevel() == interrupt_handler.InterruptLevelUninterrupted {
+		command.AbortIfError(preamble, err)
+	}
+	fmt.Fprintf(out, "%s after the interrupt, so %s contributes no profiles:\n%s\n", preamble, suite.Path, err.Error())
+	suite.ContributesNoProfiles = true
+	return true
 }
 
 // absentProfiles are the profiles a process is told to write that do not exist yet

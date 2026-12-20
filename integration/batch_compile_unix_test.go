@@ -49,7 +49,12 @@ var _ = Describe("Interrupting batched compilation", Label("build"), func() {
 				Ω(err).ShouldNot(HaveOccurred())
 				hungPid(pidFile)
 				Ω(syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)).Should(Succeed())
-				Eventually(session).Should(gexec.Exit(1), "GINKGO_COMPILE_BATCH="+batch)
+				// an interrupted run dies by the signal, which gexec reports as 128+2; an interrupted build fails
+				exitCode := 130
+				if build {
+					exitCode = 1
+				}
+				Eventually(session).Should(gexec.Exit(exitCode), "GINKGO_COMPILE_BATCH="+batch)
 				if build {
 					Ω(session.Err).Should(gbytes.Say("Failed to compile all tests"))
 				} else {
@@ -88,7 +93,7 @@ var _ = Describe("Interrupting batched compilation", Label("build"), func() {
 		session.Interrupt()
 		Eventually(func() error { return syscall.Kill(pid, 0) }).Should(MatchError(syscall.ESRCH))
 		fm.WriteFile("batch_compile", "release", "")
-		Eventually(session, 20*time.Second).Should(gexec.Exit(1))
+		Eventually(session, 20*time.Second).Should(gexec.Exit(130))
 		Ω(session.Out).Should(gbytes.Say("Alpha Suite"))
 		Ω(session.Out).Should(gbytes.Say(`two/internal \[Compilation failure\]`))
 		Ω(session.Out).Should(gbytes.Say("Test Suite Failed"))
@@ -102,7 +107,11 @@ var _ = Describe("Interrupting batched compilation", Label("build"), func() {
 			session := startGinkgo(fm.PathTo("batch_compile"), args...)
 			pid := hungPid(pidFile)
 			session.Interrupt()
-			Eventually(session, 10*time.Second).Should(gexec.Exit(1))
+			exitCode := 130
+			if args[0] == "build" {
+				exitCode = 1
+			}
+			Eventually(session, 10*time.Second).Should(gexec.Exit(exitCode))
 			Eventually(func() error { return syscall.Kill(pid, 0) }).Should(MatchError(syscall.ESRCH))
 		},
 		Entry("go list, which finds its entrypoint", "list", "{{range .TestGoFiles}}", "-r", "--compilers=2"),
@@ -122,7 +131,7 @@ var _ = Describe("Interrupting batched compilation", Label("build"), func() {
 		}
 
 		Ω(syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)).Should(Succeed())
-		Eventually(session).Should(gexec.Exit(1))
+		Eventually(session).Should(gexec.Exit(130))
 		leftovers := []string{}
 		Ω(filepath.WalkDir(fm.PathTo("batch_compile"), func(path string, d os.DirEntry, err error) error {
 			if strings.HasSuffix(path, ".test") {

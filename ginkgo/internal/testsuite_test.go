@@ -456,6 +456,7 @@ var _ = Describe("TestSuite", func() {
 					TestSuiteStateFailed,
 					TestSuiteStateFailedDueToTimeout,
 					TestSuiteStateFailedToCompile,
+					TestSuiteStateSkippedDueToInterrupt,
 				))
 			})
 		})
