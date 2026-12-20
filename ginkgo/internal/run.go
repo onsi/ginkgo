@@ -21,6 +21,11 @@ import (
 var goTestTimingRegexp = regexp.MustCompile(`\(\d+(\.\d+)?s\)`)
 
 func RunCompiledSuite(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string) TestSuite {
+	return RunCompiledSuiteWithEnv(suite, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs, nil)
+}
+
+// RunCompiledSuiteWithEnv runs the suite with env added to the environment of its processes
+func RunCompiledSuiteWithEnv(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string, env []string) TestSuite {
 	suite.State = TestSuiteStateFailed
 	suite.HasProgrammaticFocus = false
 	suite.ReportOfVanishedPrimaryProc = nil
@@ -32,18 +37,18 @@ func RunCompiledSuite(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterC
 	execPrefix := cliConfig.ExecPrefix()
 
 	if suite.IsGinkgo && cliConfig.ComputedProcs() > 1 {
-		suite = runParallel(suite, execPrefix, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs)
+		suite = runParallel(suite, execPrefix, env, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs)
 	} else if suite.IsGinkgo {
-		suite = runSerial(suite, execPrefix, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs)
+		suite = runSerial(suite, execPrefix, env, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs)
 	} else {
-		suite = runGoTest(suite, execPrefix, ginkgoConfig, cliConfig, goFlagsConfig)
+		suite = runGoTest(suite, execPrefix, env, ginkgoConfig, cliConfig, goFlagsConfig)
 	}
 	runAfterRunHook(cliConfig.AfterRunHook, reporterConfig.NoColor, suite)
 	return suite
 }
 
-func buildAndStartCommand(suite TestSuite, execPrefix []string, args []string, pipeToStdout bool, outputCaptureLimit int) (*exec.Cmd, *internal.BoundedBuffer) {
-	cmd, buf := buildCommand(suite, execPrefix, args, pipeToStdout, outputCaptureLimit)
+func buildAndStartCommand(suite TestSuite, execPrefix []string, env []string, args []string, pipeToStdout bool, outputCaptureLimit int) (*exec.Cmd, *internal.BoundedBuffer) {
+	cmd, buf := buildCommand(suite, execPrefix, env, args, pipeToStdout, outputCaptureLimit)
 	startCommand(cmd, execPrefix)
 
 	return cmd, buf
@@ -57,7 +62,8 @@ func startCommand(cmd *exec.Cmd, execPrefix []string) {
 	command.AbortIfError(preamble, cmd.Start())
 }
 
-func buildCommand(suite TestSuite, execPrefix []string, args []string, pipeToStdout bool, outputCaptureLimit int) (*exec.Cmd, *internal.BoundedBuffer) {
+// env is added to the environment of the suite's processes, and only theirs.  Compilation runs elsewhere, so it never sees it.
+func buildCommand(suite TestSuite, execPrefix []string, env []string, args []string, pipeToStdout bool, outputCaptureLimit int) (*exec.Cmd, *internal.BoundedBuffer) {
 	buf := internal.NewBoundedBuffer(outputCaptureLimit)
 	name := suite.PathToCompiledTest
 	if len(execPrefix) > 0 {
@@ -66,6 +72,9 @@ func buildCommand(suite TestSuite, execPrefix []string, args []string, pipeToStd
 	}
 	cmd := exec.Command(name, args...)
 	cmd.Dir = suite.Path
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	if pipeToStdout {
 		cmd.Stderr = io.MultiWriter(os.Stdout, buf)
 		cmd.Stdout = os.Stdout
@@ -92,7 +101,7 @@ func checkForNoTestsWarning(buf *internal.BoundedBuffer) bool {
 	return false
 }
 
-func runGoTest(suite TestSuite, execPrefix []string, ginkgoConfig types.SuiteConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig) TestSuite {
+func runGoTest(suite TestSuite, execPrefix []string, env []string, ginkgoConfig types.SuiteConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig) TestSuite {
 	// As we run the go test from the suite directory, make sure the cover profile is absolute
 	// and placed into the expected output directory when one is configured.
 	if goFlagsConfig.Cover && !filepath.IsAbs(goFlagsConfig.CoverProfile) {
@@ -104,7 +113,7 @@ func runGoTest(suite TestSuite, execPrefix []string, ginkgoConfig types.SuiteCon
 
 	args, err := types.GenerateGoTestRunArgs(goFlagsConfig)
 	command.AbortIfError("Failed to generate test run arguments", err)
-	cmd, buf := buildAndStartCommand(suite, execPrefix, args, true, cliOutputCaptureLimit(ginkgoConfig))
+	cmd, buf := buildAndStartCommand(suite, execPrefix, env, args, true, cliOutputCaptureLimit(ginkgoConfig))
 
 	cmd.Wait()
 	command.AbortIfError("Failed to collect Go coverage data", collectGoCoverData(sharedGoCoverDir, goFlagsConfig.GoCoverDir))
@@ -121,7 +130,7 @@ func runGoTest(suite TestSuite, execPrefix []string, ginkgoConfig types.SuiteCon
 	return suite
 }
 
-func runSerial(suite TestSuite, execPrefix []string, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string) TestSuite {
+func runSerial(suite TestSuite, execPrefix []string, env []string, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string) TestSuite {
 	if goFlagsConfig.Cover {
 		goFlagsConfig.CoverProfile = AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, suite, cliConfig, 0)
 	}
@@ -158,7 +167,7 @@ func runSerial(suite TestSuite, execPrefix []string, ginkgoConfig types.SuiteCon
 	args = append([]string{"--test.timeout=0"}, args...)
 	args = append(args, additionalArgs...)
 
-	cmd, buf := buildAndStartCommand(suite, execPrefix, args, true, cliOutputCaptureLimit(ginkgoConfig))
+	cmd, buf := buildAndStartCommand(suite, execPrefix, env, args, true, cliOutputCaptureLimit(ginkgoConfig))
 
 	cmd.Wait()
 	command.AbortIfError("Failed to collect Go coverage data", collectGoCoverData(sharedGoCoverDir, goFlagsConfig.GoCoverDir))
@@ -206,7 +215,7 @@ func (reporter *parallelSuiteReporter) SuiteDidEnd(report types.Report) {
 	reporter.Reporter.SuiteDidEnd(report)
 }
 
-func runParallel(suite TestSuite, execPrefix []string, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string) TestSuite {
+func runParallel(suite TestSuite, execPrefix []string, env []string, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string) TestSuite {
 	numProcs := cliConfig.ComputedProcs()
 	procs := make([]*parallelProc, numProcs)
 	privateGoCoverDirs := make([]string, numProcs)
@@ -279,7 +288,7 @@ func runParallel(suite TestSuite, execPrefix []string, ginkgoConfig types.SuiteC
 		}
 		args = append(args, additionalArgs...)
 
-		procs[proc-1] = startParallelProc(suite, execPrefix, proc, args, server, outputCaptureLimit)
+		procs[proc-1] = startParallelProcWithEnv(suite, execPrefix, env, proc, args, server, outputCaptureLimit)
 	}
 
 	passed := true

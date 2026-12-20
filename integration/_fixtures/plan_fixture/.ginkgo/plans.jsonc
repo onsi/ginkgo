@@ -1,0 +1,35 @@
+// The plans the plan integration specs run.
+{
+  "$schema": "https://raw.githubusercontent.com/onsi/ginkgo/master/docs/schema/plans.v1.json",
+  "plans": {
+    // Two suites, one after the other.
+    "one": {
+      "max-procs": 2,
+      "flags": "--no-color -v",
+      "env": {"PLAN_FIXTURE_COLOR": "green"},
+      "run": [
+        {"packages": ["./alpha", "./beta"], "procs": 1,},
+      ],
+    },
+    /* One suite across several procs. */
+    "wide": {
+      "max-procs": 4,
+      "flags": "--no-color -v --focus=pass",
+      "env": {"PLAN_FIXTURE_COLOR": "blue", "PLAN_FIXTURE_SHAPE": "circle"},
+      "run": [{"packages": ["./alpha"], "procs": 4}]
+    },
+    "derived": {
+      "extends": "wide",
+      "max-procs": 6,
+      "flags": ["--focus=environment"],
+      "env": {"PLAN_FIXTURE_SHAPE": "square"}
+    },
+    "two-entries": {
+      "max-procs": 2,
+      "run": [
+        {"packages": ["./alpha"], "procs": 1},
+        {"packages": ["./beta"], "procs": 1}
+      ]
+    }
+  }
+}

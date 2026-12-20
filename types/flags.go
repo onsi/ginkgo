@@ -30,6 +30,33 @@ type GinkgoFlag struct {
 
 	// hidden flags are accepted but not listed in usage or completion
 	hidden bool
+
+	// The zero value is scopeUnclassified, so a flag added without a decision fails the spec that checks the run command's flags.
+	configScope configScope
+}
+
+// configScope says where a flag may appear when the run command is driven by -plan.
+type configScope int
+
+const (
+	scopeUnclassified configScope = iota
+	// scopeEntry flags may be set in any layer, including a run entry's flags
+	scopeEntry
+	// scopeRun flags apply to the whole run: they may be set at plan level or typed, not in an entry
+	scopeRun
+	// scopeRefused flags cannot be used with a plan, in any layer
+	scopeRefused
+	// scopeTypedOnly flags may be typed, and are refused inside a plan's flags
+	scopeTypedOnly
+)
+
+func scopeAll(scope configScope, flags GinkgoFlags) GinkgoFlags {
+	out := make(GinkgoFlags, len(flags))
+	for i, flag := range flags {
+		flag.configScope = scope
+		out[i] = flag
+	}
+	return out
 }
 
 type GinkgoFlags []GinkgoFlag
@@ -99,6 +126,9 @@ type GinkgoFlagSet struct {
 	extraGoFlagsSection GinkgoFlagSection
 
 	flagSet *flag.FlagSet
+
+	// names of flags that a plan layer set, which flagSet itself never saw
+	layeredSet map[string]bool
 }
 
 // Call NewGinkgoFlagSet to create GinkgoFlagSet that creates and binds to it's own *flag.FlagSet
@@ -121,6 +151,7 @@ func NewAttachedGinkgoFlagSet(flagSet *flag.FlagSet, flags GinkgoFlags, bindings
 }
 
 func bindFlagSet(f GinkgoFlagSet, flagSet *flag.FlagSet) (GinkgoFlagSet, error) {
+	f.layeredSet = map[string]bool{}
 	if flagSet == nil {
 		f.flagSet = flag.NewFlagSet("", flag.ContinueOnError)
 		//suppress all output as Ginkgo is responsible for formatting usage
@@ -232,7 +263,7 @@ func (f GinkgoFlagSet) Completion(arg string) map[string]string {
 }
 
 func (f GinkgoFlagSet) WasSet(name string) bool {
-	found := false
+	found := f.layeredSet[name]
 	f.flagSet.Visit(func(f *flag.Flag) {
 		if f.Name == name {
 			found = true

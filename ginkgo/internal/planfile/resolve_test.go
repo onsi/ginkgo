@@ -1,0 +1,260 @@
+package planfile_test
+
+import (
+	"strconv"
+
+	"github.com/onsi/ginkgo/v2/ginkgo/internal/planfile"
+	"github.com/onsi/ginkgo/v2/types"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+var _ = Describe("Resolve", func() {
+	const path = "/proj/.ginkgo/plans.jsonc"
+
+	resolve := func(name string, src string) (*planfile.Resolved, error) {
+		GinkgoHelper()
+		file, err := planfile.Parse(path, []byte(src))
+		Ω(err).ShouldNot(HaveOccurred())
+		return file.Resolve(name)
+	}
+
+	mustResolve := func(name string, src string) *planfile.Resolved {
+		GinkgoHelper()
+		resolved, err := resolve(name, src)
+		Ω(err).ShouldNot(HaveOccurred())
+		return resolved
+	}
+
+	It("resolves a plan with no parent", func() {
+		resolved := mustResolve("a", `{"plans": {"a": {
+			"max-procs": 4, "flags": "--randomize-all", "env": {"B": "2", "A": "1"},
+			"run": [{"packages": ["./x", "./y/..."], "procs": 3, "alone": true, "flags": ["--focus=f"], "env": {"A": "override", "C": "3"}}]
+		}}}`)
+		Ω(resolved.Name).Should(Equal("a"))
+		Ω(resolved.MaxProcs).Should(Equal(4))
+		Ω(resolved.Layers).Should(Equal([]types.PlanFlagLayer{{Name: `plan "a"`, Flags: "--randomize-all"}}))
+		Ω(resolved.Entries).Should(HaveLen(1))
+		entry := resolved.Entries[0]
+		Ω(entry.Packages).Should(Equal([]string{"./x", "./y/..."}))
+		Ω(entry.Procs).Should(Equal(3))
+		Ω(entry.Alone).Should(BeTrue())
+		Ω(entry.Layer).Should(Equal(&types.PlanFlagLayer{Name: `plan "a" run entry 1`, Args: []string{"--focus=f"}, Entry: true}))
+		Ω(entry.Env).Should(Equal([]string{"A=override", "B=2", "C=3"}))
+	})
+
+	Describe("extends", func() {
+		const src = `{"plans": {
+			"base": {"max-procs": 8, "flags": "--randomize-all --focus=a", "env": {"X": "base", "Y": "base"},
+				"run": [{"packages": ["./one"], "procs": 8}]},
+			"child": {"extends": "base", "flags": "--focus=b", "env": {"Y": "child", "Z": "child"}},
+			"grandchild": {"extends": "child", "max-procs": 4, "run": [{"packages": ["./two"], "procs": 2}]}
+		}}`
+
+		It("inherits max-procs and run whole, layers flags parent first, and merges env with the child winning", func() {
+			resolved := mustResolve("child", src)
+			Ω(resolved.MaxProcs).Should(Equal(8))
+			Ω(resolved.Entries[0].Packages).Should(Equal([]string{"./one"}))
+			Ω(resolved.Layers).Should(Equal([]types.PlanFlagLayer{
+				{Name: `plan "base"`, Flags: "--randomize-all --focus=a"},
+				{Name: `plan "child"`, Flags: "--focus=b"},
+			}))
+			Ω(resolved.Entries[0].Env).Should(Equal([]string{"X=base", "Y=child", "Z=child"}))
+		})
+
+		It("lets a child replace max-procs and run, through a chain", func() {
+			resolved := mustResolve("grandchild", src)
+			Ω(resolved.MaxProcs).Should(Equal(4))
+			Ω(resolved.Entries).Should(HaveLen(1))
+			Ω(resolved.Entries[0].Packages).Should(Equal([]string{"./two"}))
+			Ω(resolved.Layers).Should(HaveLen(2))
+			Ω(resolved.Entries[0].Env).Should(Equal([]string{"X=base", "Y=child", "Z=child"}))
+		})
+
+		It("errors on a cycle, at the extends line", func() {
+			_, err := resolve("a", `{"plans": {
+  "a": {"extends": "b"},
+  "b": {"extends": "c"},
+  "c": {"extends": "a"}
+}}`)
+			Ω(err).Should(MatchError(And(ContainSubstring("a -> b -> c -> a"), ContainSubstring("cycle"), ContainSubstring(path+":4:"))))
+		})
+
+		It("errors when a plan extends itself", func() {
+			_, err := resolve("a", `{"plans": {"a": {"extends": "a"}}}`)
+			Ω(err).Should(MatchError(ContainSubstring("a -> a")))
+		})
+
+		It("errors on an unknown parent, listing what exists", func() {
+			_, err := resolve("a", `{"plans": {"a": {"extends": "nope"}, "b": {}}}`)
+			Ω(err).Should(MatchError(And(ContainSubstring(`extends "nope"`), ContainSubstring("Available plans: a, b"))))
+		})
+	})
+
+	It("errors on an unknown plan, listing the available names in order", func() {
+		_, err := resolve("nope", `{"plans": {"zed": {}, "alpha": {}, "mid": {}}}`)
+		Ω(err).Should(MatchError(And(ContainSubstring(`no plan named "nope"`), ContainSubstring("Available plans: alpha, mid, zed"))))
+	})
+
+	It("errors when the file defines no plans", func() {
+		_, err := resolve("a", `{"plans": {}}`)
+		Ω(err).Should(MatchError(ContainSubstring("defines no plans")))
+	})
+
+	It("errors when max-procs or run are missing after extends", func() {
+		_, err := resolve("a", `{"plans": {"a": {"run": [{"packages": ["./x"], "procs": 1}]}}}`)
+		Ω(err).Should(MatchError(ContainSubstring("has no max-procs")))
+		_, err = resolve("a", `{"plans": {"a": {"max-procs": 2}}}`)
+		Ω(err).Should(MatchError(ContainSubstring("has no run entries")))
+	})
+
+	It("errors when an entry's procs exceed the max-procs after extends, at the entry's procs", func() {
+		src := `{"plans": {
+  "base": {"max-procs": 8, "run": [{"packages": ["./x"], "procs": 6}]},
+  "small": {"extends": "base", "max-procs": 4}
+}}`
+		_, err := resolve("base", src)
+		Ω(err).Should(Succeed())
+		_, err = resolve("small", src)
+		Ω(err).Should(MatchError(And(ContainSubstring(path+":2:"), ContainSubstring("6 procs"), ContainSubstring("max-procs of 4"))))
+	})
+
+	DescribeTable("validates flags where the file holds them",
+		func(plan string, message string) {
+			_, err := resolve("a", `{"plans": {"a": `+plan+`}}`)
+			Ω(err).Should(MatchError(And(HavePrefix(path+":1:"), ContainSubstring(message))))
+		},
+		Entry("a positional word in a plan's flags",
+			`{"max-procs": 2, "flags": "--race ./pkg", "run": [{"packages": ["./x"], "procs": 1}]}`, `"./pkg"`),
+		Entry("a positional word in an entry's flags",
+			`{"max-procs": 2, "run": [{"packages": ["./x"], "procs": 1, "flags": ["./pkg"]}]}`, `"./pkg"`),
+		Entry("a refused flag in a plan's flags",
+			`{"max-procs": 2, "flags": "--procs=2", "run": [{"packages": ["./x"], "procs": 1}]}`, "--procs cannot be used with -plan"),
+		Entry("-r in an entry's flags",
+			`{"max-procs": 2, "run": [{"packages": ["./x"], "procs": 1, "flags": "-r"}]}`, "-r cannot be used with -plan"),
+		Entry("a run-wide flag in an entry's flags",
+			`{"max-procs": 2, "run": [{"packages": ["./x"], "procs": 1, "flags": "--race"}]}`, "--race applies to the whole run"),
+		Entry("-plan in a plan's flags",
+			`{"max-procs": 2, "flags": "-plan=b", "run": [{"packages": ["./x"], "procs": 1}]}`, "-plan can only be typed"),
+		Entry("an unknown flag",
+			`{"max-procs": 2, "flags": "--nonsense", "run": [{"packages": ["./x"], "procs": 1}]}`, "nonsense"),
+	)
+
+	It("allows a run-wide flag in a plan's own flags", func() {
+		mustResolve("a", `{"plans": {"a": {"max-procs": 2, "flags": "--race --json-report=r.json", "run": [{"packages": ["./x"], "procs": 1}]}}}`)
+	})
+
+	It("only checks the plans in the chain of the plan it resolves", func() {
+		mustResolve("a", `{"plans": {"a": {"max-procs": 2, "run": [{"packages": ["./x"], "procs": 1}]}, "b": {"flags": "--procs=2"}}}`)
+	})
+})
+
+var _ = Describe("Scale", func() {
+	build := func(ceiling int, procs ...int) *planfile.Resolved {
+		GinkgoHelper()
+		src := `{"plans": {"a": {"max-procs": ` + strconv.Itoa(ceiling) + `, "run": [`
+		for i, p := range procs {
+			if i > 0 {
+				src += ","
+			}
+			src += `{"packages": ["./p` + strconv.Itoa(i) + `"], "procs": ` + strconv.Itoa(p) + `}`
+		}
+		src += `]}}}`
+		file, err := planfile.Parse("/p/.ginkgo/plans.jsonc", []byte(src))
+		Ω(err).ShouldNot(HaveOccurred())
+		resolved, err := file.Resolve("a")
+		Ω(err).ShouldNot(HaveOccurred())
+		return resolved
+	}
+
+	procsOf := func(resolved *planfile.Resolved) []int {
+		out := []int{}
+		for _, entry := range resolved.Entries {
+			out = append(out, entry.Procs)
+		}
+		return out
+	}
+
+	parse := func(text string) planfile.Scale {
+		GinkgoHelper()
+		scale, err := planfile.ParseScale(text)
+		Ω(err).ShouldNot(HaveOccurred())
+		return scale
+	}
+
+	Describe("ParseScale", func() {
+		It("is not given when empty", func() {
+			Ω(parse("").Given).Should(BeFalse())
+		})
+
+		It("reads a number or fit", func() {
+			Ω(parse("0.5")).Should(Equal(planfile.Scale{Given: true, Factor: 0.5}))
+			Ω(parse("2")).Should(Equal(planfile.Scale{Given: true, Factor: 2}))
+			Ω(parse("fit")).Should(Equal(planfile.Scale{Given: true, Fit: true}))
+		})
+
+		DescribeTable("rejects anything else",
+			func(text string) {
+				_, err := planfile.ParseScale(text)
+				Ω(err).Should(MatchError(ContainSubstring("must be a number greater than 0")))
+			},
+			Entry("zero", "0"), Entry("negative", "-1"), Entry("words", "half"), Entry("NaN", "NaN"), Entry("Inf", "Inf"), Entry("fit with a number", "fit0.5"),
+		)
+	})
+
+	It("does nothing when no scale was given", func() {
+		resolved := build(10, 4, 10)
+		Ω(resolved.Apply(planfile.Scale{}, 2)).Should(Equal(1.0))
+		Ω(resolved.MaxProcs).Should(Equal(10))
+		Ω(procsOf(resolved)).Should(Equal([]int{4, 10}))
+	})
+
+	It("scales the ceiling and every entry, rounding halves up and never going below 1", func() {
+		resolved := build(10, 1, 3, 5, 10)
+		Ω(resolved.Apply(parse("0.5"), 99)).Should(Equal(0.5))
+		Ω(resolved.MaxProcs).Should(Equal(5))
+		Ω(procsOf(resolved)).Should(Equal([]int{1, 2, 3, 5}))
+	})
+
+	It("scales up when given a number above 1", func() {
+		resolved := build(4, 1, 4)
+		resolved.Apply(parse("2.5"), 1)
+		Ω(resolved.MaxProcs).Should(Equal(10))
+		Ω(procsOf(resolved)).Should(Equal([]int{3, 10}))
+	})
+
+	It("never lets a scaled entry exceed the scaled ceiling", func() {
+		for _, factor := range []string{"0.1", "0.33", "0.5", "0.7", "1.5", "3"} {
+			resolved := build(7, 1, 2, 3, 5, 6, 7)
+			resolved.Apply(parse(factor), 1)
+			for _, procs := range procsOf(resolved) {
+				Ω(procs).Should(BeNumerically("<=", resolved.MaxProcs), "factor %s", factor)
+				Ω(procs).Should(BeNumerically(">=", 1))
+			}
+		}
+	})
+
+	Describe("fit", func() {
+		It("scales by cores over the ceiling", func() {
+			resolved := build(40, 36, 4)
+			Ω(resolved.Apply(parse("fit"), 10)).Should(Equal(0.25))
+			Ω(resolved.MaxProcs).Should(Equal(10))
+			Ω(procsOf(resolved)).Should(Equal([]int{9, 1}))
+		})
+
+		It("never scales up", func() {
+			resolved := build(4, 2, 4)
+			Ω(resolved.Apply(parse("fit"), 64)).Should(Equal(1.0))
+			Ω(resolved.MaxProcs).Should(Equal(4))
+			Ω(procsOf(resolved)).Should(Equal([]int{2, 4}))
+		})
+
+		It("keeps one proc on a one-core machine", func() {
+			resolved := build(24, 16, 8)
+			resolved.Apply(parse("fit"), 1)
+			Ω(resolved.MaxProcs).Should(Equal(1))
+			Ω(procsOf(resolved)).Should(Equal([]int{1, 1}))
+		})
+	})
+})

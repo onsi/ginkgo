@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/onsi/ginkgo/master/docs/schema/plans.v1.json",
+  "title": "Ginkgo plans",
+  "description": "The contents of .ginkgo/plans.jsonc, which ginkgo -plan=NAME reads.  The file is JSON with comments (// and /* */) and trailing commas.  Ginkgo finds it by walking up from the working directory, and runs as if it had been typed in the directory that holds .ginkgo.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["plans"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The location of this schema, for editors."
+    },
+    "plans": {
+      "type": "object",
+      "description": "The plans the file defines, by name.  ginkgo -plan=NAME runs one.",
+      "minProperties": 0,
+      "propertyNames": {"minLength": 1},
+      "additionalProperties": {"$ref": "#/$defs/plan"}
+    }
+  },
+  "$defs": {
+    "plan": {
+      "type": "object",
+      "description": "A named plan: which packages to run, with how many procs, and with which flags and environment.",
+      "additionalProperties": false,
+      "properties": {
+        "extends": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The name of one parent plan.  Chains are allowed; a cycle or an unknown parent is an error.  max-procs and run replace the parent's when given and are otherwise inherited whole.  flags layer, the parent's first and then this plan's: for any one flag, the last layer that sets it wins, and a list flag is replaced whole.  env merges, with this plan's keys winning."
+        },
+        "max-procs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The most procs the plan may use at once.  Required unless inherited through extends.  Every entry's procs must be at most this."
+        },
+        "flags": {"$ref": "#/$defs/flags"},
+        "env": {"$ref": "#/$defs/env"},
+        "run": {
+          "type": "array",
+          "minItems": 1,
+          "description": "The entries to run.  Required unless inherited through extends.  Plans with more than one entry are not supported yet.",
+          "items": {"$ref": "#/$defs/entry"}
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "description": "Some packages and how to run them.",
+      "additionalProperties": false,
+      "required": ["packages", "procs"],
+      "properties": {
+        "packages": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Package paths, written as on the command line (./... works), relative to the directory that holds .ginkgo.  A precompiled .test file is an error.",
+          "items": {"type": "string", "minLength": 1, "not": {"pattern": "\\.test$"}}
+        },
+        "procs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The number of parallel procs each suite of this entry runs with, as ginkgo --procs does: 1 runs a suite serially.  This is per suite: an entry that selects several suites starts as many of them together as fit under max-procs.  Must be at most the plan's max-procs, after extends is applied."
+        },
+        "flags": {
+          "$ref": "#/$defs/flags",
+          "description": "Flags for this entry only.  Flags that apply to the whole run (the report flags, --output-dir, --keep-going, --timeout, --repeat, --until-it-fails, --randomize-suites, --compilers, and the Go build and profile flags such as --race, --cover and --tags) belong in the plan's flags, or on the command line.  Either form may hold only flags."
+        },
+        "env": {"$ref": "#/$defs/env"},
+        "alone": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run this entry's suites with nothing else running."
+        }
+      }
+    },
+    "flags": {
+      "description": "Ginkgo flags.  A string is split into words by the rules of --exec: on whitespace, where a word that starts with a single or double quote runs to the matching quote, so a value with spaces is its own quoted word (--label-filter '!a && !b').  An array is taken verbatim, one word per element.  -r, -p, --procs, --nodes and --fd, and positional words, are errors, and -plan and -plan-proc-scale can only be typed.",
+      "oneOf": [
+        {"type": "string"},
+        {"type": "array", "items": {"type": "string"}}
+      ]
+    },
+    "env": {
+      "type": "object",
+      "description": "Environment variables for the suite's processes (the spec processes and any --exec wrapper), added to the inherited environment.  They never reach compilation or the ginkgo CLI itself.",
+      "additionalProperties": {"type": "string"},
+      "propertyNames": {"minLength": 1, "pattern": "^[^=]+$"}
+    }
+  }
+}

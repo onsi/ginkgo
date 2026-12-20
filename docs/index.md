@@ -6089,6 +6089,52 @@ ginkgo --exec='sudo -E' -p ./netns/...
 
 Ginkgo then runs `sudo -E ./netns/netns.test <ARGS>` for every parallel process, for a precompiled `.test` binary, for plain Go test suites and on every run of `ginkgo watch`.  The value is split into words on whitespace and single or double quotes group a word that contains spaces (`--exec='ssh "my host"'`); a bare program name is looked up on your `PATH`, and a relative path to the program, such as `./wrap.sh`, is resolved from the directory you ran `ginkgo` in.  `--exec` is not applied when compiling, so unlike `--toolexec` - which wraps the Go toolchain's programs while the suite compiles - it affects only how the compiled test binary runs.  The wrapper is responsible for passing signals, the environment and the exit status through to the test binary.
 
+### Running Plans
+
+Teams that run the same set of packages with the same flags every time can write that down once, in a plan, and run it by name:
+
+```bash
+ginkgo -plan=test
+```
+
+Plans live in `.ginkgo/plans.jsonc`.  Ginkgo looks for the file in the current directory and then in each parent directory, and runs as if you had typed the command in the directory that holds `.ginkgo`: the plan's package paths and any relative paths you type are resolved there.  The file is JSON with `//` and `/* */` comments and trailing commas allowed.  Ginkgo never writes to it, and a JSON Schema for it is published at `docs/schema/plans.v1.json` so editors can help you write it:
+
+```jsonc
+// .ginkgo/plans.jsonc
+{
+  "$schema": "https://raw.githubusercontent.com/onsi/ginkgo/master/docs/schema/plans.v1.json",
+  "plans": {
+    "test": {
+      "max-procs": 8,
+      "flags": "--randomize-all --keep-going",
+      "env": {"GOMAXPROCS": "2"},
+      "run": [{"packages": ["./integration"], "procs": 8}]
+    },
+    "race": {"extends": "test", "flags": "--race"}
+  }
+}
+```
+
+A plan has these keys:
+
+- `max-procs` is the most procs the plan may use at once.
+- `run` is a list of entries.  Each entry has `packages` (written as on the command line, `./...` included, relative to the directory that holds `.ginkgo`), `procs`, and optionally `flags`, `env` and `alone`.  An entry's `procs` is the number of parallel procs **per suite**, as with `--procs`: an entry that selects several suites starts as many of them together as fit under `max-procs`.  An entry's `procs` can't be more than `max-procs`.
+- `flags` are Ginkgo flags, as either a string or an array of strings.  A string is split into words the way `--exec` is: on whitespace, with a word that starts with a quote running to the matching quote, so a value with spaces is its own quoted word (`"--label-filter '!slow && !flaky'"`).  An array is taken as written.  Package paths don't belong in `flags`, and neither do `-r`, `-p`, `--procs`, `--nodes` or `--fd`: the plan chooses the packages and the procs.
+- `env` adds environment variables to the suite's processes: the spec processes and any `--exec` program.  It never reaches compilation or the `ginkgo` CLI itself.  Ginkgo does not set `GOMAXPROCS` for you, so a plan that runs many procs at once should set it, as `GOMAXPROCS=2` does above.
+- `extends` names one parent plan.  A child inherits `max-procs` and `run` whole unless it sets its own, its `flags` are layered after the parent's, and its `env` is merged with the child's keys winning.  Chains are fine; a cycle or an unknown parent is an error.
+
+Flags are layered, in order: the parent plan, the plan, the entry, and then the flags you type.  When more than one layer sets a flag the last one wins, whatever the value (so `--race=false` turns `--race` off), and a flag that takes a list, like `--focus`, is replaced whole rather than added to.  That means you can narrow any plan from the command line:
+
+```bash
+ginkgo -plan=test --focus=billing -v
+```
+
+Flags that apply to the whole run - the report flags, `--output-dir`, `--keep-going`, `--timeout`, `--repeat`, `--until-it-fails`, `--randomize-suites`, `--compilers`, and the Go build and profile flags such as `--race`, `--cover` and `--tags` - can be set in a plan's `flags` or typed, but not in an entry's `flags`.  `ginkgo -plan` refuses package arguments, and `-plan` itself can only be typed.  `ginkgo watch` and `ginkgo build` don't accept it.
+
+`-plan-proc-scale` scales a plan to a different machine.  `ginkgo -plan=test -plan-proc-scale=0.5` multiplies `max-procs` and every entry's `procs` by 0.5, rounding each to the nearest whole number and never going below 1.  `-plan-proc-scale=fit` scales by the smaller of 1 and the number of cores the `ginkgo` CLI sees (its `GOMAXPROCS`) divided by `max-procs`, so a plan never asks for more procs than the machine has and is never scaled up.  Ginkgo prints a line at the start of the run naming the plan, the directory it came from, `max-procs` and any scale factor.
+
+At the moment a plan can have only one entry in `run`; plans with more than one entry are coming, and until then `ginkgo` stops with a message.
+
 ### Precompiling Suites
 
 It is often convenient to precompile suites and distribute them as binaries.  You can do this with `ginkgo build`:

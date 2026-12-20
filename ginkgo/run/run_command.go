@@ -35,6 +35,10 @@ func BuildRunCommand() command.Command {
 		Documentation: "Any arguments after -- will be passed to the test.",
 		DocLink:       "running-specs",
 		Command: func(args []string, additionalArgs []string) {
+			selectedPlan := selectPlan(flags, args, &cliConfig)
+			if selectedPlan != nil {
+				args = selectedPlan.packages
+			}
 			formatter.ApplyNoColor(reporterConfig.NoColor)
 			var errors []error
 			cliConfig, goFlagsConfig, errors = types.VetAndInitializeCLIAndGoConfig(cliConfig, goFlagsConfig)
@@ -56,6 +60,9 @@ func BuildRunCommand() command.Command {
 
 				interruptHandler: interruptHandler,
 			}
+			if selectedPlan != nil {
+				runner.suiteEnv = selectedPlan.env
+			}
 
 			runner.RunSpecs(args, additionalArgs)
 		},
@@ -68,6 +75,9 @@ type SpecRunner struct {
 	cliConfig      types.CLIConfig
 	goFlagsConfig  types.GoFlagsConfig
 	flags          types.GinkgoFlagSet
+
+	// suiteEnv is added to the environment of each suite's processes, and only theirs: compilation does not see it
+	suiteEnv []string
 
 	interruptHandler *interrupt_handler.InterruptHandler
 }
@@ -161,7 +171,7 @@ OUTER_LOOP:
 				}
 			}
 
-			suites[suiteIdx] = internal.RunCompiledSuite(suites[suiteIdx], r.suiteConfig, r.reporterConfig, r.cliConfig, r.goFlagsConfig, additionalArgs)
+			suites[suiteIdx] = internal.RunCompiledSuiteWithEnv(suites[suiteIdx], r.suiteConfig, r.reporterConfig, r.cliConfig, r.goFlagsConfig, additionalArgs, r.suiteEnv)
 		}
 
 		if suites.CountWithState(internal.TestSuiteStateFailureStates...) > 0 {

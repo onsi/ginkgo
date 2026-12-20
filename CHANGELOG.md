@@ -1,6 +1,7 @@
 ## Unreleased
 
 ### Features
+- `ginkgo -plan=NAME` runs a named plan from `.ginkgo/plans.jsonc`, which Ginkgo finds by walking up from the working directory and runs as if you had typed the command there.  A plan names the packages to run, how many procs to run each suite with, and the flags and environment variables to run them with, so a team can check in the invocation it uses every day.  The file is JSON with comments and trailing commas, with a JSON Schema at `docs/schema/plans.v1.json`.  A plan can `extends` another, flags layer from the parent plan to the plan to the entry to what you type (the last layer to set a flag wins, and a list flag is replaced whole), and `-plan-proc-scale=F` or `-plan-proc-scale=fit` scales the procs to another machine.  A plan `env` reaches the suites' processes and never compilation.  `-plan` refuses package arguments, `-r`, `-p`, `--procs`, `--nodes` and `--fd`.  This first release runs plans with a single entry in `run`; plans with several entries are coming.  Nothing changes when you don't pass `-plan`.
 
 ### Fixes
 
