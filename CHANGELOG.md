@@ -7,6 +7,7 @@
 ### Fixes
 
 ### Maintenance
+- `make test` runs `ginkgo -plan=test`; scripts/test-lanes.sh is gone.
 
 ## 2.39.1
 

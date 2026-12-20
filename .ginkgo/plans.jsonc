@@ -1,0 +1,13 @@
+// Plans for `ginkgo -plan=NAME`: see "Running Plans" in docs/index.md.
+{
+  "plans": {
+    "test": {
+      "max-procs": 20,
+      "flags": "--randomize-all --keep-going",
+      "run": [
+        {"packages": ["./integration"], "procs": 16},
+        {"packages": ["./..."], "procs": 4}
+      ]
+    }
+  }
+}

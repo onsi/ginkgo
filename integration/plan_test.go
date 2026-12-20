@@ -849,8 +849,8 @@ var _ = Describe("Running a Plan with -plan", func() {
 		})
 
 		It("says so when there is no file", func() {
-			fm.MkEmpty("bare")
-			output := failureOutput(startGinkgo(fm.PathTo("bare"), "-plan=one"))
+			// outside the repo, whose own .ginkgo/plans.jsonc a fixture under integration/ would find
+			output := failureOutput(startGinkgo(GinkgoT().TempDir(), "-plan=one"))
 			Ω(output).Should(ContainSubstring(filepath.Join(".ginkgo", "plans.jsonc") + " found in"))
 		})
 
