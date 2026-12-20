@@ -272,6 +272,12 @@ var _ = Describe("the summary that closes a plan's run", func() {
 		Expect(summary()).To(HavePrefix("Plan \"ci\" · typed: --focus=billing -v\n  Suite"))
 	})
 
+	It("shows INTERRUPTED for a suite that was running when the run was interrupted, and FAILED for one that failed on its own", func() {
+		queue[2].ended, queue[2].suite.State, queue[2].suite.Interrupted = true, internal.TestSuiteStateFailed, true
+		Expect(summary()).To(MatchRegexp(`\n  \./b +1 +- +FAILED\n  \./c +1 +- +INTERRUPTED\n`))
+		Expect(planSuiteCount(queue)).To(Equal("3 suites"))
+	})
+
 	It("notes that a dry run ran each suite in one proc", func() {
 		Expect(summary()).NotTo(ContainSubstring("dry run"))
 		for _, ps := range queue {

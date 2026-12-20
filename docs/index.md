@@ -6282,7 +6282,7 @@ Report flags apply to the whole plan, as they do to any run of several suites.  
 - two suites whose reports would land on the same file, as `--json-report=../reports/report.json` does for `./alpha` and `./beta`, get their suite prefix as they would in `--output-dir`, producing `reports/alpha_report.json` and `reports/beta_report.json`;
 - every suite reads the `--focus-failures` report as it was when the plan started, so the failures it records are still focused when a report flag names the same file and an earlier suite replaces it.
 
-An interrupted plan never passes.  The suites it never reached are reported as not run, with a placeholder in every report format, and contribute no profiles; the suites it found running keep the result their processes report.  See [Interrupting, Aborting, and Timing Out Suites](#interrupting-aborting-and-timing-out-suites).
+An interrupted plan never passes.  The suites it never reached are reported as not run, with a placeholder in every report format, and contribute no profiles; the suites it found running keep the result their processes report, except that the summary table shows one that ends failed after the interrupt as `INTERRUPTED`, where one that failed on its own before it stays `FAILED`.  See [Interrupting, Aborting, and Timing Out Suites](#interrupting-aborting-and-timing-out-suites).
 
 ### Precompiling Suites
 

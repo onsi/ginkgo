@@ -111,6 +111,9 @@ func planSuiteResult(suite internal.TestSuite) (string, string) {
 		}
 		return "passed", "green"
 	case internal.TestSuiteStateFailed:
+		if suite.Interrupted {
+			return "INTERRUPTED", "red"
+		}
 		return "FAILED", "red"
 	case internal.TestSuiteStateFailedToCompile:
 		return "FAILED TO COMPILE", "red"

@@ -429,7 +429,7 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		})
 	})
 
-	It("reports the suites a plan had queued as not run, and the suites it was running with their own result", func() {
+	It("reports the suites a plan had queued as not run, and the suites it was running as interrupted", func() {
 		fm.MkEmpty(filepath.Join("cancel", ".ginkgo"))
 		fm.WriteFile("cancel", ".ginkgo/plans.jsonc", `{"plans": {"p": {"max-procs": 2, "flags": ["--no-color"], "run": [
 			{"packages": ["./a"], "procs": 1},
@@ -444,8 +444,8 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		cleanedUp(1)
 		Ω(count("cleanup b 1")()).Should(Equal(1))
 		out := string(session.Out.Contents())
-		Ω(out).Should(MatchRegexp(`(?m)^  \./a +.* FAILED$`))
-		Ω(out).Should(MatchRegexp(`(?m)^  \./b +.* FAILED$`))
+		Ω(out).Should(MatchRegexp(`(?m)^  \./a +.* INTERRUPTED$`))
+		Ω(out).Should(MatchRegexp(`(?m)^  \./b +.* INTERRUPTED$`))
 		Ω(out).Should(MatchRegexp(`(?m)^  \./c +.* NOT RUN$`))
 		Ω(out).Should(ContainSubstring("Ginkgo ran 2 of 3 suites"))
 		Ω(out).Should(ContainSubstring("(interrupted by SIGTERM)"))

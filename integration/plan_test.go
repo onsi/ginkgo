@@ -840,6 +840,21 @@ var _ = Describe("Running a Plan with -plan", func() {
 			})
 		})
 
+		Describe("an interrupt while suites run", func() {
+			It("shows INTERRUPTED for the suites it found running, and FAILED for one that had failed on its own", func() {
+				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_AWAIT": "start two", "PROBE_ONE_FAIL": "1", "PROBE_TWO_HOLD": sentinel("two")},
+					"run": []any{entry(1, probe("one"), probe("two"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(probeLog, time.Minute).Should(ConsistOf("start one", "start two", "end one"))
+				Eventually(stdout(session), time.Minute).Should(ContainSubstring("two: started"))
+				session.Interrupt()
+				Eventually(session, time.Minute).Should(gexec.Exit(130), "gexec reports death by SIGINT as 130")
+				out := string(session.Out.Contents())
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/one", 1, "FAILED")))
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/two", 1, "INTERRUPTED")))
+			})
+		})
+
 		Describe("an interrupt while suites compile one by one", func() {
 			It("kills the compile, and ends by the signal", func() {
 				goBinary := fm.AbsPathTo("plan", "go.sh")
