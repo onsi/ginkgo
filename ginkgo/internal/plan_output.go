@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"regexp"
 	"sync"
 )
 
@@ -12,8 +13,9 @@ import (
 type PlanOutput struct {
 	lock           sync.Mutex
 	stdout, stderr io.Writer
-	// midLine is set when what was last written to stdout did not end a line
+	// midLine is set when what was last written to stdout did not end a line, and owner is the suite that wrote it, or nil for the CLI
 	midLine bool
+	owner   *PlanSuiteOutput
 	// direct is set when suites print straight to the CLI's own stdout and stderr, holding nothing
 	direct bool
 }
@@ -35,13 +37,26 @@ func (p *PlanOutput) Stdout() io.Writer {
 	return planTerminalWriter{plan: p}
 }
 
-func (p *PlanOutput) write(stderr bool, data []byte) (int, error) {
+// write sends data to the terminal, first ending a line that another writer left unfinished.  A suite that finds another writer's output
+// between its own starts with the prefix its output began with, so that what it goes on to print is attributed to it.
+func (p *PlanOutput) write(from *PlanSuiteOutput, stderr bool, data []byte) (int, error) {
 	if stderr {
 		return p.stderr.Write(data)
 	}
-	if len(data) > 0 {
-		p.midLine = data[len(data)-1] != '\n'
+	if len(data) == 0 {
+		return p.stdout.Write(data)
 	}
+	if p.midLine && (from == nil || from != p.owner) {
+		p.stdout.Write([]byte("\n"))
+	}
+	if from != nil {
+		if from.wrote && from != p.owner && from.prefix != "" && data[0] != '\n' {
+			p.stdout.Write([]byte(from.prefix))
+		}
+		from.wrote = true
+	}
+	p.midLine = data[len(data)-1] != '\n'
+	p.owner = from
 	return p.stdout.Write(data)
 }
 
@@ -52,10 +67,7 @@ type planTerminalWriter struct {
 func (w planTerminalWriter) Write(data []byte) (int, error) {
 	w.plan.lock.Lock()
 	defer w.plan.lock.Unlock()
-	if w.plan.midLine && len(data) > 0 {
-		w.plan.write(false, []byte("\n"))
-	}
-	return w.plan.write(false, data)
+	return w.plan.write(nil, false, data)
 }
 
 // PlanSuiteOutput is what one suite of a plan prints, held in order, stdout and stderr apart, until the suite streams
@@ -64,6 +76,27 @@ type PlanSuiteOutput struct {
 	lock      sync.Mutex
 	streaming bool
 	held      []heldWrite
+	// prefix is how the suite's output began, through its name: "[1700000000] Suite Name - "
+	prefix     string
+	firstLine  []byte
+	prefixDone bool
+	// wrote is set once the suite has written to stdout
+	wrote bool
+}
+
+var suitePrefixPattern = regexp.MustCompile(`^\[\d+\] .*? - `)
+
+func (o *PlanSuiteOutput) notePrefix(data []byte) {
+	if o.prefixDone {
+		return
+	}
+	o.firstLine = append(o.firstLine, data...)
+	line, _, ended := bytes.Cut(o.firstLine, []byte("\n"))
+	if m := suitePrefixPattern.Find(line); m != nil {
+		o.prefix, o.prefixDone, o.firstLine = string(m), true, nil
+	} else if ended || len(o.firstLine) > 1024 {
+		o.prefixDone, o.firstLine = true, nil
+	}
 }
 
 type heldWrite struct {
@@ -93,11 +126,8 @@ func (o *PlanSuiteOutput) Stream() {
 	defer o.lock.Unlock()
 	o.plan.lock.Lock()
 	defer o.plan.lock.Unlock()
-	if len(o.held) > 0 && o.plan.midLine {
-		o.plan.write(false, []byte("\n"))
-	}
 	for _, w := range o.held {
-		o.plan.write(w.stderr, w.data)
+		o.plan.write(o, w.stderr, w.data)
 	}
 	o.held = nil
 	o.streaming = true
@@ -112,10 +142,13 @@ func (s planSuiteStream) Write(data []byte) (int, error) {
 	o := s.output
 	o.lock.Lock()
 	defer o.lock.Unlock()
+	if !s.stderr {
+		o.notePrefix(data)
+	}
 	if o.streaming {
 		o.plan.lock.Lock()
 		defer o.plan.lock.Unlock()
-		return o.plan.write(s.stderr, data)
+		return o.plan.write(o, s.stderr, data)
 	}
 	if n := len(o.held); n > 0 && o.held[n-1].stderr == s.stderr {
 		o.held[n-1].data = append(o.held[n-1].data, data...)

@@ -7,6 +7,7 @@
 //	FAIL=1        fail
 //	TIMEOUT=1     print the suite's timeout
 //	STDOUT=1      print whether its stdout is a regular file
+//	PARTIAL=1     leave a line unfinished until it is done waiting
 package probe
 
 import (
@@ -35,6 +36,9 @@ func Define(name string) bool {
 	}, func() {})
 
 	It("probes", func(ctx SpecContext) {
+		if setting("PARTIAL") != "" {
+			say("%s: working ", name)
+		}
 		if line := setting("AWAIT"); line != "" {
 			await(ctx, "the line "+line, func() bool { return slices.Contains(lines(), line) })
 		}
