@@ -1,6 +1,6 @@
 ---
 name: ci
-description: Configure Ginkgo for continuous integration — the recommended CLI flag set and the rationale for each flag (-r -p --randomize-all --randomize-suites --fail-on-pending --fail-on-empty --keep-going --cover --race --trace --json-report --timeout --poll-progress-after/-interval), invoking via go run to pin the CLI to go.mod, the exit-code safeguards that catch committed Focus/Pending and empty filters, collecting report and coverage artifacts with --output-dir, CI-friendly output (--github-output/--force-newlines/--no-color), and the fixed per-suite cost --race adds (GORACE=atexit_sleep_ms=0). Use when setting up or hardening a CI pipeline for a Ginkgo suite.
+description: Configure Ginkgo for continuous integration — the recommended CLI flag set and the rationale for each flag (-r -p --randomize-all --randomize-suites --fail-on-pending --fail-on-empty --keep-going --cover --race --trace --json-report --timeout --poll-progress-after/-interval), invoking via go run to pin the CLI to go.mod, the exit-code safeguards that catch committed Focus/Pending and empty filters, collecting report and coverage artifacts with --output-dir, CI-friendly output (--github-output/--force-newlines/--no-color), the fixed per-suite cost --race adds (GORACE=atexit_sleep_ms=0), running the same invocation from a checked-in plan (ginkgo -plan=NAME, -plan-proc-scale=fit for smaller runners), and what happens when CI signals the run (SIGTERM/SIGINT, exit status 143/130, --exec and fd 3). Use when setting up or hardening a CI pipeline for a Ginkgo suite.
 ---
 
 # Ginkgo in CI
@@ -34,6 +34,41 @@ go run github.com/onsi/ginkgo/v2/ginkgo \
 | `--json-report=report.json` | structured results for diagnosis and downstream tools (→ `ginkgo:debugging-failures`) |
 | `--timeout=TIMEOUT` | cap the whole run (default 1h — often not enough) |
 | `--poll-progress-after`/`--poll-progress-interval` | emit progress reports for stuck specs (→ `ginkgo:timeouts-and-async`) |
+
+## Running a plan in CI
+
+If the repo has a plan (`.ginkgo/plans.jsonc` → `ginkgo:running`), CI and `make test` can run the same invocation as developers, so what passes locally is what CI runs. Put the CI-only flags in a plan that `extends` the everyday one:
+
+```jsonc
+// .ginkgo/plans.jsonc
+{
+  "plans": {
+    "test": {
+      "max-procs": 24,
+      "flags": "--randomize-all --keep-going",
+      "run": [
+        {"packages": ["./integration"], "procs": 16},
+        {"packages": ["./..."], "procs": 4}
+      ]
+    },
+    "ci": {
+      "extends": "test",
+      "flags": "--randomize-suites --fail-on-pending --fail-on-empty --cover --coverprofile=cover.profile --race --trace --json-report=report.json --output-dir=.ginkgo-report --timeout=40m --poll-progress-after=120s --poll-progress-interval=30s"
+    }
+  }
+}
+```
+
+```bash
+go run github.com/onsi/ginkgo/v2/ginkgo -plan=ci -plan-proc-scale=fit
+```
+
+- **The plan replaces `-r -p`**: the plan picks packages and per-suite `procs`, and `-plan` refuses `-r`, `-p`, `--procs` and package arguments. Every other flag in the table above still applies, in the plan's `flags` or typed (typed wins).
+- **`-plan-proc-scale` fits the plan to the runner.** Write the plan for your biggest machine. On a smaller runner, `-plan-proc-scale=fit` multiplies `max-procs` and every entry's `procs` by `min(1, cores / max-procs)` (cores = the CLI's `GOMAXPROCS`), so the plan never asks for more procs than the machine has and is never scaled up. `-plan-proc-scale=0.5` is an explicit factor. Scaled values round to the nearest whole number and never drop below 1. The first output line names the plan, its directory, `max-procs` and the scale. Don't shrink `max-procs` in a child plan to do this: an entry's `procs` can't exceed `max-procs`.
+- **`--timeout` is one deadline for the whole plan**, not per suite: each suite that starts gets the time left. Once it passes, nothing more starts and the waiting suites are reported as not run for the timeout. Set it below your CI job's own limit so Ginkgo ends the run itself, with reports written, instead of CI killing it.
+- **Reports merge across the plan**: `--json-report` writes one report holding every Ginkgo suite, including suites reported as not run; `--output-dir` collects it with the profiles (→ `ginkgo:reporting`).
+- **Plan `env`** reaches the suites' processes and `--exec` programs, never compilation or the CLI.
+- Reproduce a CI failure locally with the same plan, scaled to your machine and narrowed from the command line: `ginkgo -plan=ci -plan-proc-scale=fit --focus=…`.
 
 ## The exit-code safeguards — CI's real value
 
@@ -73,14 +108,28 @@ GORACE=atexit_sleep_ms=0 go run github.com/onsi/ginkgo/v2/ginkgo -r -p --race ..
 
 This slightly weakens detection at the very *end* of a suite — a reasonable trade for a suite whose races are found by its specs rather than at teardown, but not one to make blindly. Write the reason at the call site.
 
+## When CI signals the run: SIGTERM, SIGINT and exit status
+
+A `SIGTERM` or `SIGINT` that reaches only the `ginkgo` CLI (a CI timeout, `docker stop`, a Kubernetes pod shutdown, `kill <pid>`) now interrupts the suites it is running. Before, the specs ran on and passed, later suites were silently skipped, and the run printed `Test Suite Passed` and exited 0. Now:
+
+- Interrupted suites run their cleanup and reporting nodes, suites that never started are listed as **not run** (with a placeholder in every report format, as for `--timeout`), reports are written before profiles, and a missing profile is only a warning.
+- **`ginkgo` exits by the signal: 130 for `SIGINT`, 143 for `SIGTERM`.** A CI job that used to "pass" when its time ran out now fails; that is the point. A script calling `ginkgo` stops too.
+- The CLI never forwards the signal. It tells each suite process how many interrupts it has received over a pipe the process inherits as **file descriptor 3** (so a `^C` that reaches everything still counts once). If the CLI is killed outright, the closed pipe interrupts the processes so their cleanup runs. A third interrupt kills a process still running 5 seconds later.
+- **`go run` catches `SIGINT` but dies on `SIGTERM` without passing it on.** If CI stops the job by signalling the process it started, signal the whole process group, or build the CLI and run the binary directly: `go build -o ginkgo github.com/onsi/ginkgo/v2/ginkgo`.
+- **An `--exec` wrapper must keep file descriptor 3 open** for the test binary. One that closes inherited descriptors (`sudo` does by default) leaves the suite hearing only the signals that reach it directly; the CLI still reports the unrun suites and exits by the signal. A wrapper that runs the binary as a child instead of `exec`ing it is not killed by the CLI's 5-second kill.
+- Windows has no pipe (Ctrl-C reaches every attached process) but the CLI still reports the unrun suites and exits 130/143. Suites built with an older Ginkgo hear only direct signals.
+
+→ `ginkgo:timeouts-and-async` for what a suite does when interrupted. Docs: <https://onsi.github.io/ginkgo/#interrupting-aborting-and-timing-out-suites>.
+
 ## Flakes and timeouts in CI
 
 - **Collect, don't bail.** `--keep-going` (across suites) plus Ginkgo's default keep-going *within* a suite gives you the full failure picture in one run. Avoid `--fail-fast` in CI — it truncates the report (→ `ginkgo:debugging-failures`).
 - **Don't paper over flakes.** `--flake-attempts=N` exists, but treat it as explicit, temporary tech debt rather than a standing CI flag — fix the root cause (→ `ginkgo:ordering-and-flakes`).
-- **Set `--timeout` deliberately** (default 1h) and add `--poll-progress-after`/`--poll-progress-interval` so a stuck spec emits a progress report (current node + goroutine stacks) instead of silently eating the budget. For long suites, `120s`/`30s` are reasonable; skip them for fast unit suites. If you precompile and run elsewhere, set `--source-root` so progress reports can show source.
+- **Set `--timeout` deliberately** (default 1h) and add `--poll-progress-after`/`--poll-progress-interval` so a stuck spec emits a progress report (current node + goroutine stacks) instead of silently eating the budget. For long suites, `120s`/`30s` are reasonable; skip them for fast unit suites. If you precompile and run elsewhere, set `--source-root` so progress reports can show source. Under a plan, `--timeout` bounds the whole plan.
 
 ## See also
 
-- The CLI surface and randomization details → `ginkgo:running`
+- The CLI surface, randomization, and writing a plan → `ginkgo:running`
+- Choosing a plan's `procs`, `max-procs` and `alone` → `ginkgo:parallelism`
 - Report formats, programmatic reporters, and profiling → `ginkgo:reporting`
 - Reading the JSON report after a failed CI run → `ginkgo:debugging-failures`

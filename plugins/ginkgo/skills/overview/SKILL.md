@@ -28,7 +28,7 @@ Read the canonical narrative docs at <https://onsi.github.io/ginkgo/> — they a
 
 ## The Parallelism Model
 
-Ginkgo's parallelism model is process-based: each process runs a subset of the specs, with no shared memory.
+Ginkgo's parallelism model is process-based: each process runs a subset of the specs, with no shared memory. `-p` parallelizes the specs *within* a suite; a **plan** budgets procs *across* suites (see below).
 
 ## The node taxonomy at a glance
 
@@ -40,6 +40,10 @@ Ginkgo's parallelism model is process-based: each process runs a subset of the s
 
 Failures work by panic: `Fail` (which Gomega calls for you) panics; Ginkgo recovers it, records the failure, and runs cleanup. **A goroutine that might fail needs `defer GinkgoRecover()`** or its panic crashes the suite. → `ginkgo:timeouts-and-async`.
 
+## Running the whole repo: `-r -p`, or a plan
+
+`ginkgo -r -p` runs every suite, each in parallel, one suite after another. To check a team's invocation into the repo, write a **plan** in `.ginkgo/plans.jsonc` and run it by name: `ginkgo -plan=test`. A plan lists the packages, the procs each suite gets, the flags and environment, and which suites must run `alone`, and runs small suites side by side under one `max-procs` budget. Make the Makefile and CI call the plan so every machine runs the same thing, and use `-plan-proc-scale=fit` on a machine smaller than the plan was written for. Writing and running one → `ginkgo:running`; sizing procs and `alone` → `ginkgo:parallelism`; CI → `ginkgo:ci`.
+
 ## Where to go next
 
 - **Wiring Ginkgo into a project** (bootstrap, `RunSpecs`, the CLI, dot-import alternatives) → `ginkgo:setup`
@@ -47,10 +51,10 @@ Failures work by panic: `Fail` (which Gomega calls for you) panics; Ginkgo recov
 - **Table-driven and generated specs** (`DescribeTable`, shared behaviors) → `ginkgo:tables-and-dynamic-specs`
 - **Looking up a decorator** → `ginkgo:decorators`
 - **Running a subset** (focus, skip, labels) → `ginkgo:filtering`
-- **Running in parallel / integration suites** → `ginkgo:parallelism`
+- **Running in parallel / integration suites, and budgeting procs across suites in a plan** → `ginkgo:parallelism`
 - **Ordered containers and flaky-spec management** → `ginkgo:ordering-and-flakes`
 - **Timeouts, interruptible nodes, and async assertions** → `ginkgo:timeouts-and-async`
-- **The CLI, randomization, and running multiple suites** → `ginkgo:running`
-- **A recommended CI configuration** → `ginkgo:ci`
-- **Reports, profiling, and attaching data** → `ginkgo:reporting`
+- **The CLI, randomization, running multiple suites, and running a checked-in plan (`ginkgo -plan=…`)** → `ginkgo:running`
+- **A recommended CI configuration, a plan in CI, and what a CI timeout or `SIGTERM` does** → `ginkgo:ci`
+- **Reports, profiling, and attaching data (including reports across a plan)** → `ginkgo:reporting`
 - **A suite failed and you want to know why** → `ginkgo:debugging-failures`

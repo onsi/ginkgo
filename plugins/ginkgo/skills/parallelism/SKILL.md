@@ -1,6 +1,6 @@
 ---
 name: parallelism
-description: Run Ginkgo suites in parallel — ginkgo -p / --procs, the separate-process (not goroutine) model, SynchronizedBeforeSuite/SynchronizedAfterSuite vs BeforeSuite, GinkgoParallelProcess() for sharding ports/tmpdirs/databases, building a binary once via gexec, piping child-process output to GinkgoWriter, and what N processes actually cost (compilation vs teardown, and the fixed ~1s --race adds per suite — GORACE=atexit_sleep_ms=0). Use when parallelizing a suite, speeding up integration tests, auditing why a parallel run is slow, fixing parallel-only flakes/races, sharding external resources, or choosing between BeforeSuite and SynchronizedBeforeSuite.
+description: Run Ginkgo suites in parallel — ginkgo -p / --procs, the separate-process (not goroutine) model, SynchronizedBeforeSuite/SynchronizedAfterSuite vs BeforeSuite, GinkgoParallelProcess() for sharding ports/tmpdirs/databases, building a binary once via gexec, piping child-process output to GinkgoWriter, and what N processes actually cost (compilation vs teardown, and the fixed ~1s --race adds per suite — GORACE=atexit_sleep_ms=0). Use when parallelizing a suite, speeding up integration tests, auditing why a parallel run is slow, fixing parallel-only flakes/races, sharding external resources, choosing between BeforeSuite and SynchronizedBeforeSuite, or budgeting procs across suites with a plan (max-procs, per-entry procs, alone).
 ---
 
 # Running Ginkgo in parallel
@@ -30,7 +30,7 @@ This is the one thing to internalize. Ginkgo compiles the suite once (`go test -
 
 Going parallel is cheap, but not free — and the cost is rarely where people look for it.
 
-- **Compilation is once per *suite*, not once per process.** Ginkgo builds the test binary a single time and runs N copies of it; under `-r` the CLI also overlaps compiling the next suite with running the current one. It is usually not the bottleneck it's assumed to be.
+- **Compilation is once per *suite*, not once per process.** Ginkgo builds the test binary a single time and runs N copies of it; under `-r` the CLI also overlaps compiling the other suites with running the first (each module's other suites share one batched `go test -c`). It is usually not the bottleneck it's assumed to be.
 - **Teardown is once per process — but they overlap**, so a suite pays roughly *one* process teardown, not N.
 - **Under `--race` that one teardown is ~1s.** ThreadSanitizer sleeps for a second at process exit (`atexit_sleep_ms`, its default) so races reported by goroutines still running at exit aren't lost. Every process pays it however trivial the suite: a 2-spec package pays exactly what a 2000-spec package pays.
 
@@ -104,6 +104,32 @@ client.SetNamespace(fmt.Sprintf("test-%d", GinkgoParallelProcess()))
   ```
 - **Databases — pick a strategy by cost:** a fresh DB per spec (`BeforeEach`) is bulletproof but slow; a DB per process spun up in `BeforeSuite` with snapshot/restore between specs is the common sweet spot; a single shared singleton sharded by `GinkgoParallelProcess()` namespace works when you can't spin up your own.
 - **Pipe child-process stdout/stderr to `GinkgoWriter`, never `os.Stdout`/`os.Stderr`.** If a process you spawn outlives the spec and its output is wired to `os.Stdout`, **it hangs Ginkgo's output interceptor**. `gexec.Start(cmd, GinkgoWriter, GinkgoWriter)` is the safe default. → `ginkgo:writing-specs` (GinkgoWriter).
+
+## Budgeting procs across suites: plans
+
+`-p` parallelizes the specs *within* one suite; suites themselves run one after another. A **plan** (`.ginkgo/plans.jsonc` → `ginkgo:running`) budgets procs *across* suites, so small suites run side by side and heavy ones get the machine. It replaces `-p`/`--procs` (`-plan` refuses both). Docs: <https://onsi.github.io/ginkgo/#running-plans>.
+
+```jsonc
+{
+  "plans": {
+    "test": {
+      "max-procs": 24,                                  // everything running at once uses at most 24 procs
+      "env": {"GOMAXPROCS": "2"},                       // Ginkgo doesn't set this for you
+      "run": [
+        {"packages": ["./db"], "procs": 1, "alone": true},   // nothing runs beside ./db
+        {"packages": ["./integration"], "procs": 16},        // one suite, 16 procs
+        {"packages": ["./..."], "procs": 4}                  // each suite 4 procs: six at a time
+      ]
+    }
+  }
+}
+```
+
+- **`procs` is per suite**, like `--procs`: 1 runs the suite in series, more runs it in parallel (`ginkgo:parallelism` rules apply: `SynchronizedBeforeSuite`, sharding by `GinkgoParallelProcess()`). An entry matching many suites starts as many together as fit, so `./...` at 4 procs under `max-procs` 24 runs six suites at once. `procs` can't exceed `max-procs`.
+- **`max-procs`** is the budget for the whole plan. Write it for your biggest machine and let `-plan-proc-scale=fit` shrink it elsewhere, rather than editing the file per machine (→ `ginkgo:ci`). A plan with many procs at once should set `GOMAXPROCS` in `env`, or each proc may use every core.
+- **`alone`** makes each of an entry's suites run with *nothing else running*. Use it for suites that can't share a machine: fixed ports or other global state that isn't sharded by process, a shared database, benchmarks, or an integration suite heavy enough to starve its neighbours. Sharding by `GinkgoParallelProcess()` makes procs of *one* suite safe together; it doesn't protect one suite from another, which is what `alone` is for.
+- **The queue is strictly ordered.** The head starts once it has compiled and fits; nothing behind it jumps ahead, not even a suite that would fit. In the plan above, `./db` waits for nothing (it's first), and `./integration` can't start until it finishes. Put `alone` entries *first* (a package runs once per plan, so `./db` can't be listed after `./...` already selected it), and big entries before the long tail of small ones.
+- **`Serial` is within a suite, `alone` is across suites.** A `Serial` spec runs last on process #1 of its own suite; an `alone` suite blocks every other suite. → `ginkgo:ordering-and-flakes`.
 
 ## Related
 

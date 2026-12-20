@@ -40,9 +40,10 @@ On timeout or interrupt, Ginkgo **cancels the context** to tell the node to stop
 
 ## Interrupting the whole suite
 
-- **`ginkgo --timeout=DURATION`** — suite-wide budget across *all* suites (default `1h`).
+- **`ginkgo --timeout=DURATION`** — suite-wide budget across *all* suites (default `1h`); under `ginkgo -plan=…` it is one deadline for the whole plan, and each suite gets the time left.
 - **`Abort("reason")`** — end the suite immediately from within a spec (programmatic interrupt).
 - **`SIGINT`/`SIGTERM` (`^C`)** — interrupt: cancel the current interruptible node, run its cleanup + reporting nodes, skip the rest, exit failed. **Escalation: a 2nd interrupt skips cleanup (still runs reporting); a 3rd bails immediately.** To inspect a suite *without* stopping it, send `SIGINFO`/`SIGUSR1` for a progress report → `ginkgo:debugging-failures`.
+- **The signal need only reach the `ginkgo` CLI** (`kill <pid>`, `docker stop`, a CI timeout). The CLI doesn't forward it; it counts interrupts to each suite process over a pipe inherited as **file descriptor 3** (a `^C` that reaches every process still counts once, and an `--exec` wrapper must keep fd 3 open). Suites that never started are reported as not run, and `ginkgo` exits **130 for `SIGINT`, 143 for `SIGTERM`**. A third interrupt kills a process still running 5 seconds later. Under `-p --fail-fast`, one `^C` no longer skips cleanup. → `ginkgo:ci` for the CI consequences.
 
 ## Async assertions: Eventually / Consistently
 

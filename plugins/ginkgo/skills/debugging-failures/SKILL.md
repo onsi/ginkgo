@@ -15,6 +15,8 @@ Ginkgo's terminal output is good for a human; for *programmatic* diagnosis, pref
 ginkgo -r -p --no-color --json-report=report.json --output-dir=.ginkgo-report
 ```
 
+**If the repo has a plan** (`ls .ginkgo/plans.jsonc`; → `ginkgo:running`), run the team's plan so you reproduce what they and CI run, instead of `-r -p`: `ginkgo -plan=test --no-color --json-report=report.json --output-dir=.ginkgo-report` (`-plan` refuses `-r`/`-p`; the report flags still work and merge all suites into one report). Suites' output is never interleaved (all but the earliest running suite print whole when they finish), and the run ends with a table of every suite's result in place of one `FAIL!` verdict; a suite marked `NOT RUN` never started because an earlier one failed (add `--keep-going`) or the `--timeout` elapsed. Narrow a plan with `--focus`/`--label-filter` as usual.
+
 1. **Read the terminal tail** for the one-line verdict: `FAIL! -- 5 Passed | 6 Failed | 1 Pending | 1 Skipped`. Cheap, immediate.
 2. **If there are failures, query the JSON with `jq`** (filters below) to get exactly the failing specs — stable, addressable, order-independent.
 3. **Clean up** the report dir when done.
