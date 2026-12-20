@@ -74,6 +74,20 @@ var _ = Describe("Running a Plan with -plan", func() {
 			Ω(out).Should(ContainSubstring("Ginkgo ran 2 suites"))
 		})
 
+		It("does not look above the root of the Go module", func() {
+			module := fm.PathTo("outside", "module")
+			Ω(os.MkdirAll(filepath.Join(fm.PathTo("outside"), ".ginkgo"), 0o755)).Should(Succeed())
+			Ω(os.MkdirAll(filepath.Join(module, "inner"), 0o755)).Should(Succeed())
+			Ω(os.WriteFile(filepath.Join(fm.PathTo("outside"), ".ginkgo", "plans.jsonc"), []byte(`{"plans": {"x": {"run": [{"packages": ["./inner"]}]}}}`), 0o644)).Should(Succeed())
+			Ω(os.WriteFile(filepath.Join(module, "go.mod"), []byte("module example.com/outside\n\ngo 1.18\n"), 0o644)).Should(Succeed())
+
+			session := startWith(filepath.Join(module, "inner"), []string{"GOWORK=off"}, "-plan=x")
+			output := failureOutput(session)
+			Ω(output).Should(ContainSubstring("-plan=x: no .ginkgo/plans.jsonc found in "))
+			Ω(output).Should(ContainSubstring(" or its parent directories up to the module root "))
+			Ω(output).ShouldNot(ContainSubstring("Running plan"))
+		})
+
 		It("applies the plan's env to the spec process, and the entry's procs", func() {
 			session := startGinkgo(fm.PathTo("plan"), "-plan=one")
 			Eventually(session).Should(gexec.Exit(0))

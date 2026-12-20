@@ -1,10 +1,12 @@
 package planfile
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -57,9 +59,33 @@ type entry struct {
 	alone    bool
 }
 
-// Find returns the plan file closest to dir, looking in dir and then each parent
+// Find returns the plan file closest to dir, looking in dir and then each parent up to the root of the Go module, or of the go.work workspace when one is in use
 func Find(dir string) (string, error) {
-	for current := dir; ; current = filepath.Dir(current) {
+	gomod, gowork, err := goEnvRoots(dir)
+	if err != nil {
+		return "", fmt.Errorf("could not find the root of the Go module with go env GOMOD GOWORK: %w", err)
+	}
+
+	root, kind := "", ""
+	switch {
+	case gowork != "" && gowork != "off":
+		root, kind = filepath.Dir(gowork), "workspace"
+	case gomod != "" && gomod != os.DevNull:
+		root, kind = filepath.Dir(gomod), "module"
+	}
+
+	levels, outside := 0, false
+	if root != "" {
+		rel, err := filepath.Rel(resolved(root), resolved(dir))
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			outside = true
+		} else if rel != "." {
+			levels = strings.Count(rel, string(filepath.Separator)) + 1
+		}
+	}
+
+	current := dir
+	for i := 0; ; i++ {
 		path := filepath.Join(current, RelativePath)
 		info, err := os.Stat(path)
 		if err == nil && !info.IsDir() {
@@ -68,10 +94,46 @@ func Find(dir string) (string, error) {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
 			return "", fmt.Errorf("could not look for %s: %w", path, err)
 		}
-		if filepath.Dir(current) == current {
-			return "", fmt.Errorf("no %s found in %s or any of its parent directories", filepath.ToSlash(RelativePath), dir)
+		if i >= levels || filepath.Dir(current) == current {
+			break
 		}
+		current = filepath.Dir(current)
 	}
+
+	name := filepath.ToSlash(RelativePath)
+	switch {
+	case root == "":
+		return "", fmt.Errorf("no %s found in %s, which is not in a Go module", name, dir)
+	case outside:
+		return "", fmt.Errorf("no %s found in %s, which is outside the %s root %s", name, dir, kind, root)
+	}
+	return "", fmt.Errorf("no %s found in %s or its parent directories up to the %s root %s", name, dir, kind, root)
+}
+
+func resolved(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return path
+}
+
+// The roots come from the go command, not a walk up for go.mod, so that GOWORK and GOFLAGS are honoured.
+var goEnvRoots = func(dir string) (gomod, gowork string, err error) {
+	cmd := exec.Command("go", "env", "GOMOD", "GOWORK")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && len(bytes.TrimSpace(exitErr.Stderr)) > 0 {
+			return "", "", fmt.Errorf("%w: %s", err, bytes.TrimSpace(exitErr.Stderr))
+		}
+		return "", "", err
+	}
+	lines := strings.Split(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n")
+	if len(lines) < 2 {
+		return "", "", fmt.Errorf("unexpected output %q", out)
+	}
+	return lines[0], lines[1], nil
 }
 
 // Load reads and checks the plans file at path.  An error in its contents names a line and column.

@@ -6112,7 +6112,7 @@ Teams that run the same set of packages with the same flags every time can write
 ginkgo -plan=test
 ```
 
-Plans live in `.ginkgo/plans.jsonc`.  Ginkgo looks for the file in the current directory and then in each parent directory, and runs as if you had typed the command in the directory that holds `.ginkgo`: the plan's package paths and any relative paths you type are resolved there.  The file is JSON with `//` and `/* */` comments and trailing commas allowed.  Ginkgo never writes to it, and a JSON Schema for it is published at `docs/schema/plans.v1.json` so editors can help you write it:
+Plans live in `.ginkgo/plans.jsonc`.  Ginkgo looks for the file in the current directory and then in each parent directory, up to the root of your Go module (or of your `go.work` workspace when you use one), as for `.ginkgo` templates.  It never looks above that root.  Ginkgo runs as if you had typed the command in the directory that holds `.ginkgo`: the plan's package paths and any relative paths you type are resolved there.  The file is JSON with `//` and `/* */` comments and trailing commas allowed.  Ginkgo never writes to it, and a JSON Schema for it is published at `docs/schema/plans.v1.json` so editors can help you write it:
 
 ```jsonc
 // .ginkgo/plans.jsonc

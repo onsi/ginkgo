@@ -112,11 +112,19 @@ var _ = Describe("Parse", func() {
 })
 
 var _ = Describe("Find and Load", func() {
-	var root string
+	var root, gomod, gowork string
+	var goEnvDirs []string
 
 	BeforeEach(func() {
 		root = GinkgoT().TempDir()
 		Ω(os.MkdirAll(filepath.Join(root, "a", "b", "c"), 0o755)).Should(Succeed())
+		gomod, gowork, goEnvDirs = filepath.Join(root, "go.mod"), "", nil
+		original := *planfile.GoEnvRoots
+		DeferCleanup(func() { *planfile.GoEnvRoots = original })
+		*planfile.GoEnvRoots = func(dir string) (string, string, error) {
+			goEnvDirs = append(goEnvDirs, dir)
+			return gomod, gowork, nil
+		}
 	})
 
 	write := func(dir string, content string) string {
@@ -137,6 +145,111 @@ var _ = Describe("Find and Load", func() {
 	It("errors when there is no file", func() {
 		_, err := planfile.Find(filepath.Join(root, "a"))
 		Ω(err).Should(MatchError(ContainSubstring(filepath.Join(".ginkgo", "plans.jsonc") + " found in")))
+	})
+
+	Describe("where the walk stops", func() {
+		It("asks the go command from the directory it searches from", func() {
+			start := filepath.Join(root, "a", "b")
+			_, err := planfile.Find(start)
+			Ω(err).Should(HaveOccurred())
+			Ω(goEnvDirs).Should(Equal([]string{start}))
+		})
+
+		It("does not look above the module root", func() {
+			module := filepath.Join(root, "a")
+			write(root, `{"plans": {}}`)
+			gomod = filepath.Join(module, "go.mod")
+
+			_, err := planfile.Find(filepath.Join(module, "b", "c"))
+			Ω(err).Should(MatchError("no .ginkgo/plans.jsonc found in " + filepath.Join(module, "b", "c") + " or its parent directories up to the module root " + module))
+		})
+
+		It("finds the file in the module root from a subdirectory", func() {
+			module := filepath.Join(root, "a")
+			path := write(module, `{"plans": {}}`)
+			gomod = filepath.Join(module, "go.mod")
+
+			Ω(planfile.Find(filepath.Join(module, "b", "c"))).Should(Equal(path))
+			Ω(planfile.Find(module)).Should(Equal(path))
+		})
+
+		It("keeps walking to the go.work directory above the module when there is a workspace", func() {
+			module := filepath.Join(root, "a", "b")
+			path := write(filepath.Join(root, "a"), `{"plans": {}}`)
+			gomod = filepath.Join(module, "go.mod")
+			gowork = filepath.Join(root, "a", "go.work")
+
+			Ω(planfile.Find(filepath.Join(module, "c"))).Should(Equal(path))
+		})
+
+		It("does not look above the go.work directory", func() {
+			module := filepath.Join(root, "a", "b")
+			write(root, `{"plans": {}}`)
+			gomod = filepath.Join(module, "go.mod")
+			gowork = filepath.Join(root, "a", "go.work")
+
+			_, err := planfile.Find(filepath.Join(module, "c"))
+			Ω(err).Should(MatchError(ContainSubstring("up to the workspace root " + filepath.Join(root, "a"))))
+		})
+
+		It("ignores a go.work of off, and a go.mod of the null device", func() {
+			path := write(root, `{"plans": {}}`)
+			gomod, gowork = filepath.Join(root, "a", "go.mod"), "off"
+			_, err := planfile.Find(filepath.Join(root, "a", "b"))
+			Ω(err).Should(MatchError(ContainSubstring("up to the module root " + filepath.Join(root, "a"))))
+
+			gomod, gowork = os.DevNull, ""
+			_, err = planfile.Find(filepath.Join(root, "a", "b"))
+			Ω(err).Should(MatchError(ContainSubstring("which is not in a Go module")))
+			Ω(planfile.Find(root)).Should(Equal(path))
+		})
+
+		It("searches only the starting directory when there is no module", func() {
+			write(root, `{"plans": {}}`)
+			gomod = ""
+			start := filepath.Join(root, "a", "b")
+
+			_, err := planfile.Find(start)
+			Ω(err).Should(MatchError("no .ginkgo/plans.jsonc found in " + start + ", which is not in a Go module"))
+
+			path := write(start, `{"plans": {}}`)
+			Ω(planfile.Find(start)).Should(Equal(path))
+		})
+
+		It("searches only the starting directory when it is not under the root", func() {
+			elsewhere := GinkgoT().TempDir()
+			write(elsewhere, `{"plans": {}}`)
+			start := filepath.Join(root, "a", "b")
+			gomod = filepath.Join(elsewhere, "go.mod")
+
+			_, err := planfile.Find(start)
+			Ω(err).Should(MatchError("no .ginkgo/plans.jsonc found in " + start + ", which is outside the module root " + elsewhere))
+
+			path := write(start, `{"plans": {}}`)
+			Ω(planfile.Find(start)).Should(Equal(path))
+		})
+
+		It("compares the starting directory and the root with symlinks resolved", func() {
+			if runtime.GOOS == "windows" {
+				Skip("symlinks need privileges here")
+			}
+			link := filepath.Join(GinkgoT().TempDir(), "link")
+			Ω(os.Symlink(root, link)).Should(Succeed())
+			write(root, `{"plans": {}}`)
+
+			Ω(planfile.Find(filepath.Join(link, "a", "b"))).Should(Equal(filepath.Join(link, ".ginkgo", "plans.jsonc")))
+		})
+
+		It("reports a go command that fails", func() {
+			*planfile.GoEnvRoots = func(string) (string, string, error) {
+				return "", "", fmt.Errorf("exit status 1: go: unknown environment setting")
+			}
+			write(root, `{"plans": {}}`)
+
+			_, err := planfile.Find(filepath.Join(root, "a"))
+			Ω(err).Should(MatchError(ContainSubstring("go env GOMOD GOWORK")))
+			Ω(err).Should(MatchError(ContainSubstring("unknown environment setting")))
+		})
 	})
 
 	It("reports a directory it cannot look into, rather than walking past it", func() {
