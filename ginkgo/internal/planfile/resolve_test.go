@@ -203,6 +203,21 @@ var _ = Describe("Scale", func() {
 		)
 	})
 
+	Describe("merging env layers", func() {
+		parent := map[string]string{"Path": "parent", "KEEP": "1"}
+		child := map[string]string{"PATH": "child"}
+		entry := map[string]string{"path": "entry", "Other": "2"}
+
+		It("keeps names that differ in case apart where names are case sensitive", func() {
+			Ω(planfile.Overlay(false, parent, child)).Should(Equal(map[string]string{"Path": "parent", "PATH": "child", "KEEP": "1"}))
+		})
+
+		It("lets a later layer replace a name that differs only in case, keeping its spelling", func() {
+			Ω(planfile.Overlay(true, parent, child)).Should(Equal(map[string]string{"PATH": "child", "KEEP": "1"}))
+			Ω(planfile.Overlay(true, parent, child, entry)).Should(Equal(map[string]string{"path": "entry", "KEEP": "1", "Other": "2"}))
+		})
+	})
+
 	It("does nothing when no scale was given", func() {
 		resolved := build(10, 4, 10)
 		Ω(resolved.Apply(planfile.Scale{}, 2)).Should(Equal(1.0))
@@ -265,6 +280,13 @@ var _ = Describe("Scale", func() {
 			Ω(resolved.Apply(parse("fit"), 10)).Should(Equal(0.25))
 			Ω(resolved.MaxProcs).Should(Equal(10))
 			Ω(procsOf(resolved)).Should(Equal([]int{9, 1}))
+		})
+
+		It("does not overflow 32-bit arithmetic", func() {
+			resolved := build(1048576, 1048576)
+			resolved.Apply(parse("fit"), 1024)
+			Ω(resolved.MaxProcs).Should(Equal(1024))
+			Ω(procsOf(resolved)).Should(Equal([]int{1024}))
 		})
 
 		It("never scales up", func() {

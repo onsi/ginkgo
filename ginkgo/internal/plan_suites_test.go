@@ -3,6 +3,7 @@ package internal_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/ginkgo/v2/ginkgo/internal"
@@ -86,6 +87,19 @@ var _ = Describe("PlanSelection", func() {
 	It("identifies a package by its cleaned directory", func() {
 		_, err := NewPlanSelection().Select(1, []string{"./alpha", "alpha/../alpha/"}, cliConf, nil)
 		Ω(err).Should(HaveOccurred())
+	})
+
+	It("identifies a package by the directory a symlink resolves to", func() {
+		if runtime.GOOS == "windows" {
+			Skip("symlinks need privileges on Windows")
+		}
+		Ω(os.Symlink("alpha", "alias")).Should(Succeed())
+		_, err := NewPlanSelection().Select(1, []string{"./alpha", "./alias"}, cliConf, nil)
+		Ω(err).Should(MatchError(`entry 1 selects "./alias", but entry 1 through "./alpha" already selected it: a package runs once per plan`))
+
+		suites, err := NewPlanSelection().Select(1, []string{"./alpha", "./..."}, cliConf, nil)
+		Ω(err).ShouldNot(HaveOccurred())
+		Ω(paths(suites)).Should(HaveLen(3), "alias is alpha, which ./... skips silently")
 	})
 
 	It("lets a /... selector over a directory with no suites select nothing", func() {

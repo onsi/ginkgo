@@ -8,13 +8,25 @@ import (
 	"github.com/onsi/ginkgo/v2/types"
 )
 
-// PlanSelection finds the suites a plan's entries select, so that each package runs once per plan.  A package is identified by its directory.
+// PlanSelection finds the suites a plan's entries select, so that each package runs once per plan.  A package is identified by the resolved directory it lives in.
 type PlanSelection struct {
 	selectedBy map[string]string
 }
 
 func NewPlanSelection() *PlanSelection {
 	return &PlanSelection{selectedBy: map[string]string{}}
+}
+
+// packageIdentity is the directory a path resolves to, so that a symlink to a package is the package
+func packageIdentity(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved, nil
+	}
+	return abs, nil
 }
 
 // Select returns the suites that the packages of one entry select, in order.
@@ -28,7 +40,7 @@ func (p *PlanSelection) Select(entry int, packages []string, cliConfig types.CLI
 		if recursive && selector == "/..." {
 			root, recursive = selector, false
 		}
-		rootDir, err := filepath.Abs(root)
+		rootDir, err := packageIdentity(root)
 		if err != nil {
 			return nil, err
 		}
@@ -37,7 +49,10 @@ func (p *PlanSelection) Select(entry int, packages []string, cliConfig types.CLI
 		}
 
 		for _, suite := range FindSuites([]string{selector}, cliConfig, excluded, false) {
-			dir := suite.AbsPath()
+			dir, err := packageIdentity(suite.Path)
+			if err != nil {
+				return nil, err
+			}
 			if _, taken := p.selectedBy[dir]; taken {
 				continue
 			}

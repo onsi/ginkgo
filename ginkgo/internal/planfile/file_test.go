@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2/ginkgo/internal/planfile"
@@ -50,6 +51,8 @@ var _ = Describe("Parse", func() {
 		Entry("a missing colon", `{"plans": {"a" 1}}`, "1}}", "invalid JSON: "),
 		Entry("a misspelled literal", `{"plans": {"a": {"flags": tru}}}`, "tru}", "invalid JSON: "),
 		Entry("a value that cannot start here", `{"plans": {"a": {"run": [}}}}`, "}}}}", "invalid JSON: "),
+		Entry("a second colon", `{"plans":: {}}`, ": {}}", "invalid JSON: "),
+		Entry("a comma after the document", "{\"plans\":{}},\n", ",\n", "after the top-level value"),
 		Entry("content after the document", "{\"plans\": {}}\n{\"extra\": 1}", `{"extra"`, "after the top-level value"),
 		Entry("a missing plans key", "{}", "{}", `no "plans" key`),
 		Entry("an unterminated comment", "{\n/* oops\n\"plans\": {}}", "/*", "unterminated"),
@@ -130,8 +133,8 @@ var _ = Describe("Find and Load", func() {
 	})
 
 	It("reports a directory it cannot look into, rather than walking past it", func() {
-		if os.Geteuid() == 0 {
-			Skip("root can read anything")
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			Skip("directory permissions do not guard anything here")
 		}
 		write(filepath.Join(root, "a"), `{"plans": {}}`)
 		guarded := filepath.Join(root, "a", "b", ".ginkgo")
@@ -142,6 +145,13 @@ var _ = Describe("Find and Load", func() {
 		_, err := planfile.Find(filepath.Join(root, "a", "b", "c"))
 		Ω(err).Should(MatchError(ContainSubstring(filepath.Join(guarded, "plans.jsonc"))))
 		Ω(err).Should(MatchError(ContainSubstring("permission denied")))
+	})
+
+	It("keeps walking up past an ancestor holding a regular file named .ginkgo", func() {
+		path := write(root, `{"plans": {}}`)
+		Ω(os.WriteFile(filepath.Join(root, "a", "b", ".ginkgo"), []byte("not a directory"), 0o644)).Should(Succeed())
+		Ω(planfile.Find(filepath.Join(root, "a", "b", "c"))).Should(Equal(path))
+		Ω(planfile.Find(filepath.Join(root, "a", "b"))).Should(Equal(path))
 	})
 
 	It("loads a file, whose directory is the one holding .ginkgo", func() {

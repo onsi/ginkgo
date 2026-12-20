@@ -48,40 +48,48 @@ func parseTree(data []byte) (*node, error) {
 	if err != nil {
 		return nil, err
 	}
-	start := tokenStart(dec, data)
+	start := skipSpace(data, int(dec.InputOffset()))
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, &SyntaxError{Offset: start, Message: "unexpected content after the top-level value"}
 	}
 	return root, nil
 }
 
-func tokenStart(dec *json.Decoder, data []byte) int {
-	offset := int(dec.InputOffset())
-	for offset < len(data) && bytes.IndexByte([]byte(" \t\r\n,:"), data[offset]) >= 0 {
+func skipSpace(data []byte, offset int) int {
+	for offset < len(data) && bytes.IndexByte([]byte(" \t\r\n"), data[offset]) >= 0 {
 		offset++
 	}
 	return offset
 }
 
-// tokenError points a syntax error at the start of the token that could not be read: the offsets of encoding/json's own errors differ between its implementations
-func tokenError(dec *json.Decoder, data []byte, err error) error {
+// tokenStart is where the next token begins: after whitespace and at most one separator, so that a second separator is where the error points
+func tokenStart(dec *json.Decoder, data []byte) int {
+	offset := skipSpace(data, int(dec.InputOffset()))
+	if offset < len(data) && (data[offset] == ',' || data[offset] == ':') {
+		offset = skipSpace(data, offset+1)
+	}
+	return offset
+}
+
+// tokenError points a syntax error at the start of the token that could not be read, which the caller works out before reading it, because the offsets of encoding/json's own errors differ between its implementations
+func tokenError(at int, data []byte, err error) error {
 	var syntaxErr *json.SyntaxError
 	switch {
 	case errors.As(err, &syntaxErr) && syntaxErr.Error() == "unexpected end of JSON input":
 		return &SyntaxError{Offset: len(data), Message: "unexpected end of file"}
 	case errors.As(err, &syntaxErr):
-		return &SyntaxError{Offset: tokenStart(dec, data), Message: "invalid JSON: " + syntaxErr.Error()}
+		return &SyntaxError{Offset: at, Message: "invalid JSON: " + syntaxErr.Error()}
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return &SyntaxError{Offset: len(data), Message: "unexpected end of file"}
 	}
-	return &SyntaxError{Offset: tokenStart(dec, data), Message: err.Error()}
+	return &SyntaxError{Offset: at, Message: err.Error()}
 }
 
 func parseValue(dec *json.Decoder, data []byte) (*node, error) {
 	start := tokenStart(dec, data)
 	token, err := dec.Token()
 	if err != nil {
-		return nil, tokenError(dec, data, err)
+		return nil, tokenError(start, data, err)
 	}
 	switch token := token.(type) {
 	case json.Delim:
@@ -93,7 +101,7 @@ func parseValue(dec *json.Decoder, data []byte) (*node, error) {
 				keyStart := tokenStart(dec, data)
 				keyToken, err := dec.Token()
 				if err != nil {
-					return nil, tokenError(dec, data, err)
+					return nil, tokenError(keyStart, data, err)
 				}
 				key, ok := keyToken.(string)
 				if !ok {
@@ -109,8 +117,9 @@ func parseValue(dec *json.Decoder, data []byte) (*node, error) {
 				}
 				obj.members = append(obj.members, member{key: key, keyPos: keyStart, val: val})
 			}
+			closeAt := tokenStart(dec, data)
 			if _, err := dec.Token(); err != nil {
-				return nil, tokenError(dec, data, err)
+				return nil, tokenError(closeAt, data, err)
 			}
 			return obj, nil
 		case '[':
@@ -122,8 +131,9 @@ func parseValue(dec *json.Decoder, data []byte) (*node, error) {
 				}
 				arr.elems = append(arr.elems, elem)
 			}
+			closeAt := tokenStart(dec, data)
 			if _, err := dec.Token(); err != nil {
-				return nil, tokenError(dec, data, err)
+				return nil, tokenError(closeAt, data, err)
 			}
 			return arr, nil
 		}

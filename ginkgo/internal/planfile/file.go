@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // MaxProcsLimit is the largest procs value, in the file or after scaling
@@ -62,7 +63,7 @@ func Find(dir string) (string, error) {
 		if err == nil && !info.IsDir() {
 			return path, nil
 		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
 			return "", fmt.Errorf("could not look for %s: %w", path, err)
 		}
 		if filepath.Dir(current) == current {

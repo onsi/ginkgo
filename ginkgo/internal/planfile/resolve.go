@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,9 +70,7 @@ func (f *File) Resolve(name string) (*Resolved, error) {
 		if c.hasRun {
 			run = c.run
 		}
-		for k, v := range c.env {
-			env[k] = v
-		}
+		env = overlay(envKeysAreCaseInsensitive, env, c.env)
 		if c.flags != nil {
 			layer := planlayers.Layer{Name: fmt.Sprintf("plan %q", link), Flags: c.flags.text, Args: c.flags.args}
 			if err := checkFlags(c.flags.pos, layer); err != nil {
@@ -99,7 +98,7 @@ func (f *File) Resolve(name string) (*Resolved, error) {
 				return nil, err
 			}
 		}
-		merged := overlay(env, e.env)
+		merged := overlay(envKeysAreCaseInsensitive, env, e.env)
 		for _, key := range sortedKeys(merged) {
 			out.Env = append(out.Env, key+"="+merged[key])
 		}
@@ -107,11 +106,21 @@ func (f *File) Resolve(name string) (*Resolved, error) {
 	return resolved, nil
 }
 
-func overlay(layers ...map[string]string) map[string]string {
+var envKeysAreCaseInsensitive = runtime.GOOS == "windows"
+
+// overlay merges env layers, later ones winning.  On Windows a variable name differing only in case is the same variable, and the later layer's spelling is kept.
+func overlay(caseInsensitive bool, layers ...map[string]string) map[string]string {
 	merged := map[string]string{}
+	spelledAs := map[string]string{}
 	for _, layer := range layers {
-		for k, v := range layer {
-			merged[k] = v
+		for _, k := range sortedKeys(layer) {
+			id := k
+			if caseInsensitive {
+				id = strings.ToUpper(k)
+				delete(merged, spelledAs[id])
+				spelledAs[id] = k
+			}
+			merged[k] = layer[k]
 		}
 	}
 	return merged
@@ -189,7 +198,7 @@ func (r *Resolved) Apply(scale Scale, gomaxprocs int) float64 {
 				return procs
 			}
 			// 2*procs*G/max, plus a half, in integers: exact round-half-up
-			return max(1, (2*procs*gomaxprocs+maxProcs)/(2*maxProcs))
+			return max(1, int((2*int64(procs)*int64(gomaxprocs)+int64(maxProcs))/(2*int64(maxProcs))))
 		}
 	}
 	r.MaxProcs = scaled(r.MaxProcs)
