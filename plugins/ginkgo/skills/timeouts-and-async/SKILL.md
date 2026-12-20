@@ -43,7 +43,7 @@ On timeout or interrupt, Ginkgo **cancels the context** to tell the node to stop
 - **`ginkgo --timeout=DURATION`** — suite-wide budget across *all* suites (default `1h`).
 - **`Abort("reason")`** — end the suite immediately from within a spec (programmatic interrupt).
 - **`SIGINT`/`SIGTERM` (`^C`)** — interrupt: cancel the current interruptible node, run its cleanup + reporting nodes, skip the rest, exit failed. **Escalation: a 2nd interrupt skips cleanup (still runs reporting); a 3rd bails immediately.** To inspect a suite *without* stopping it, send `SIGINFO`/`SIGUSR1` for a progress report → `ginkgo:debugging-failures`.
-- **A signal that reaches only the `ginkgo` CLI** interrupts the running suites too, and `ginkgo` exits 130 (`SIGINT`) or 143 (`SIGTERM`) → `ginkgo:ci`.
+- **A signal that reaches only the `ginkgo` CLI** interrupts the running suites too, and `ginkgo` exits 130 (`SIGINT`) or 143 (`SIGTERM`), but it doesn't reach processes your specs started: stop them in cleanup → `ginkgo:ci`.
 
 ## Async assertions: Eventually / Consistently
 

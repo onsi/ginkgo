@@ -35,7 +35,7 @@ This is the one thing to internalize. Ginkgo compiles the suite once (`go test -
 GORACE=atexit_sleep_ms=0 ginkgo -r -p --race
 ```
 
-This slightly weakens detection at the very *end* of a suite. It's a reasonable trade when your specs find your races, but a deliberate one: write the reason down where you set it. → `ginkgo:ci` for the whole CI flag set.
+This slightly weakens detection at the very *end* of a suite. It's a reasonable trade when your specs find your races, but a deliberate one: write the reason down where you set it (in a plan, the race plan's `env` → `ginkgo:plans`). → `ginkgo:ci` for the whole CI flag set.
 
 ## Suite setup when N copies is wrong: Synchronized*Suite
 

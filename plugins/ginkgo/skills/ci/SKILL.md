@@ -38,7 +38,7 @@ bin/ginkgo \
 
 ## Running a plan in CI
 
-If the repo has a plan (→ `ginkgo:plans`), CI and `make test` run the same invocation as developers, so what passes locally is what CI runs. Put the CI-only flags from the table in a `ci` plan that `extends` the everyday `test` plan (`"ci": {"extends": "test", "flags": ["--race", "--randomize-suites", …]}`), and run it with the same binary:
+If the repo has a plan (→ `ginkgo:plans`), CI and `make test` run what developers run. Put the CI-only flags from the table in a `ci` plan that `extends` the everyday `test` plan (`"ci": {"extends": "test", "flags": ["--race", "--randomize-suites", …]}`), and run it with the same binary:
 
 ```bash
 bin/ginkgo -plan=ci -plan-proc-scale=fit
@@ -46,7 +46,7 @@ bin/ginkgo -plan=ci -plan-proc-scale=fit
 
 - **The plan replaces `-r -p`**: it picks the packages and per-suite `procs`. Every other flag in the table still applies, in the plan's `flags` or typed (typed wins).
 - **Set `--timeout` below your CI job's own limit**, so Ginkgo ends the plan itself, with reports written, instead of CI killing it.
-- **Use `-plan-proc-scale=fit` on a runner smaller than the plan's `max-procs`** → `ginkgo:plans`.
+- **On a runner smaller than the plan's `max-procs`, `fit` reshapes the everyday split** (on 4 cores a 16-of-24-proc suite gets 3). To keep CI's existing shape, give `ci` its own `max-procs` and `run` → `ginkgo:plans`.
 
 ## The exit-code safeguards — CI's real value
 
@@ -77,6 +77,7 @@ Point reports and profiles at one directory and upload it as a build artifact:
 A `SIGTERM` or `SIGINT` that reaches only the `ginkgo` CLI (a CI timeout, `docker stop`, a pod shutdown, `kill <pid>`) interrupts the running suites, as `^C` does. They run their cleanup and reporting nodes, suites that never started are reported **not run** (a placeholder in every report format), and **`ginkgo` exits by the signal: 130 for `SIGINT`, 143 for `SIGTERM`**.
 
 - **`go run` dies on `SIGTERM` without passing it on.** Run the built binary.
+- **The signal reaches the suites' processes, not the ones your specs start.** A server or `gexec` session outlives `ginkgo` unless the spec stops it in cleanup (`DeferCleanup(func() { session.Kill().Wait() })`). `^C` reaches them, as does signalling the process group (`kill -INT -<pgid>`).
 - **An `--exec` wrapper must keep file descriptor 3 open** (the CLI counts interrupts through it; `sudo` closes inherited descriptors by default) and `exec` the test binary rather than run it as a child, or the binary outlives the CLI's kill.
 
 → `ginkgo:timeouts-and-async` for what a suite does when interrupted.
