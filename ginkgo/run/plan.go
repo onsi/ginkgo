@@ -74,6 +74,9 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 		if scaleText != "" {
 			command.AbortWith("-plan-proc-scale needs -plan to name the plan it scales")
 		}
+		if flags.WasSet("plan-output-interval") {
+			command.AbortWith("--plan-output-interval needs -plan")
+		}
 		return nil
 	}
 	if name == "" {

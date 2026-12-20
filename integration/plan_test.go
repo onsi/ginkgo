@@ -1323,6 +1323,18 @@ var _ = Describe("Running a Plan with -plan", func() {
 			Ω(output).Should(ContainSubstring(`plan "a" run entry 1`))
 		})
 
+		It("refuses --plan-output-interval in an entry's flags, at 0 or less, and without -plan", func() {
+			Ω(failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=one", "--plan-output-interval=0"))).Should(ContainSubstring("--plan-output-interval must be greater than 0, but is 0s"))
+			Ω(failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=one", "--plan-output-interval=-1s"))).Should(ContainSubstring("--plan-output-interval must be greater than 0, but is -1s"))
+
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 2, "run": [{"packages": ["./alpha"], "procs": 1, "flags": ["--plan-output-interval=1s"]}]}}}`)
+			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
+			Ω(output).Should(ContainSubstring("--plan-output-interval applies to the whole run"))
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 2, "flags": ["--plan-output-interval=0s"], "run": [{"packages": ["./alpha"], "procs": 1}]}}}`)
+			Ω(failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))).Should(ContainSubstring("--plan-output-interval must be greater than 0"))
+			Ω(failureOutput(startGinkgo(fm.PathTo("plan", "alpha"), "--plan-output-interval=1s"))).Should(ContainSubstring("--plan-output-interval needs -plan"))
+		})
+
 		It("refuses deprecated spellings in a plan's flags, naming the replacement", func() {
 			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "flags": ["--failFast"], "run": [{"packages": ["./alpha"], "procs": 1}]}}}`)
 			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
@@ -1447,6 +1459,8 @@ var _ = Describe("Running a Plan with -plan", func() {
 			session := startGinkgo(fm.PathTo("plan"), "help", "run")
 			Eventually(session).Should(gexec.Exit(0))
 			Ω(string(session.Out.Contents())).Should(ContainSubstring("-plan-proc-scale"))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring("-plan-output-interval"))
+			Ω(strings.Join(strings.Fields(string(session.Out.Contents())), " ")).Should(ContainSubstring("(beta) Run the named plan"))
 			Ω(strings.Join(strings.Fields(string(session.Out.Contents())), " ")).Should(ContainSubstring("searching no higher than the root of the Go module"))
 			Ω(strings.Join(strings.Fields(string(session.Out.Contents())), " ")).Should(ContainSubstring("so -plan refuses package arguments, -r, -p, --procs, --nodes, --fd and --execution-trace."))
 		})

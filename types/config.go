@@ -176,6 +176,9 @@ type CLIConfig struct {
 	Repeat          int
 	RandomizeSuites bool
 
+	//for run with -plan only
+	PlanOutputInterval time.Duration
+
 	//for watch only
 	Depth       int
 	WatchRegExp string
@@ -183,8 +186,9 @@ type CLIConfig struct {
 
 func NewDefaultCLIConfig() CLIConfig {
 	return CLIConfig{
-		Depth:       1,
-		WatchRegExp: `\.go$`,
+		Depth:              1,
+		WatchRegExp:        `\.go$`,
+		PlanOutputInterval: 10 * time.Second,
 	}
 }
 
@@ -614,12 +618,14 @@ var GinkgoCLIRunAndWatchFlags = GinkgoFlags{
 	{KeyPath: "D.Notify", planScope: scopeEntry, DeprecatedName: "notify", DeprecatedDocLink: "removed--notify", DeprecatedVersion: "2.0.0"},
 }
 
-// ginkgoCLIPlanFlags select a plan for the run command.  They apply to the whole run and can only be typed.
+// ginkgoCLIPlanFlags select and shape a plan for the run command.  They apply to the whole run.
 var ginkgoCLIPlanFlags = GinkgoFlags{
 	{KeyPath: "X.Plan", Name: "plan", planScope: scopeTypedOnly, SectionKey: "multiple-suites", UsageArgument: "name",
-		Usage: "Run the named plan from the .ginkgo/plans.jsonc found in this directory or the closest parent, searching no higher than the root of the Go module (or of the go.work workspace).  The plan chooses the packages and the number of procs, so -plan refuses package arguments, -r, -p, --procs, --nodes, --fd and --execution-trace.  Other flags may be typed alongside it and win over the plan's own."},
+		Usage: "(beta) Run the named plan from the .ginkgo/plans.jsonc found in this directory or the closest parent, searching no higher than the root of the Go module (or of the go.work workspace).  The plan chooses the packages and the number of procs, so -plan refuses package arguments, -r, -p, --procs, --nodes, --fd and --execution-trace.  Other flags may be typed alongside it and win over the plan's own."},
 	{KeyPath: "X.ProcScale", Name: "plan-proc-scale", planScope: scopeTypedOnly, SectionKey: "multiple-suites", UsageArgument: "factor, fit or max-procs:N",
 		Usage: "With -plan, multiply the plan's max-procs and every entry's procs by this factor (a number greater than 0), rounding each result and keeping at least 1.  'fit' scales by the smaller of 1 and this machine's GOMAXPROCS divided by the plan's max-procs, so a plan never asks for more procs than the machine has.  'max-procs:N' scales by N divided by the plan's max-procs, so the plan's max-procs becomes N (a whole number from 1; it may be more than the plan's own)."},
+	{KeyPath: "C.PlanOutputInterval", Name: "plan-output-interval", planScope: scopeRun, SectionKey: "multiple-suites", UsageArgument: "duration", UsageDefaultValue: "10s",
+		Usage: "With -plan and no live panel, how often each suite's output is printed while two or more suites run at once.  Each suite holds its output and prints what is new, in one chunk under a [plan] line that names it, at every interval and when it finishes.  A suite that runs alone streams its output as it runs.  It must be greater than 0."},
 }
 
 // GinkgoCLIRunFlags provides flags for Ginkgo CLI's run command that aren't shared by any other commands

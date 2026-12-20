@@ -2,6 +2,7 @@ package types_test
 
 import (
 	"strings"
+	"time"
 
 	"github.com/onsi/ginkgo/v2/internal/planlayers"
 	"github.com/onsi/ginkgo/v2/types"
@@ -46,6 +47,7 @@ var _ = Describe("Plan flag scopes", func() {
 		Entry("execution-trace, whose one file every suite would write", "execution-trace", "refused"),
 		Entry("the plan flag", "plan", "typed-only"),
 		Entry("the plan scale flag", "plan-proc-scale", "typed-only"),
+		Entry("the plan output interval", "plan-output-interval", "run"),
 	)
 })
 
@@ -207,6 +209,13 @@ var _ = Describe("ApplyPlanLayers", func() {
 			Ω(cliConfig.NumCompilers).Should(Equal(2))
 		})
 
+		It("takes --plan-output-interval from a plan's flags, as a list element, and defaults it to 10s", func() {
+			Ω(applyLayers(nil)).Should(Succeed())
+			Ω(cliConfig.PlanOutputInterval).Should(Equal(10 * time.Second))
+			Ω(applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"--plan-output-interval=200ms"}}})).Should(Succeed())
+			Ω(cliConfig.PlanOutputInterval).Should(Equal(200 * time.Millisecond))
+		})
+
 		DescribeTable("refuses run-wide flags in an entry's flags, naming the flag",
 			func(words string, named string) {
 				err := applyLayers([]planlayers.Layer{{Name: "entry 1", Args: strings.Fields(words), Entry: true}})
@@ -217,6 +226,7 @@ var _ = Describe("ApplyPlanLayers", func() {
 			Entry("timeout", "--timeout=1m", "--timeout"),
 			Entry("a go run flag", "--cpuprofile=cpu.out", "--cpuprofile"),
 			Entry("compilers", "--compilers=2", "--compilers"),
+			Entry("plan-output-interval", "--plan-output-interval=1s", "--plan-output-interval"),
 		)
 
 		It("allows entry-scoped flags in an entry's flags", func() {

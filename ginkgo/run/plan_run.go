@@ -87,6 +87,9 @@ func (r *planRunner) vet() {
 		note(prefix, internal.ResolveFocusFailures(&config.suiteConfig))
 	}
 	vet("", &r.plan.base)
+	if interval := r.plan.base.cliConfig.PlanOutputInterval; interval <= 0 {
+		note("", fmt.Errorf("--plan-output-interval must be greater than 0, but is %s", interval))
+	}
 	for _, entry := range r.plan.entries {
 		vet(fmt.Sprintf("plan %q run entry %d: ", r.plan.name, entry.number), &entry.planConfig)
 	}
