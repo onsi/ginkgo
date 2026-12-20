@@ -3,6 +3,7 @@ package internal_integration_test
 import (
 	"context"
 	"errors"
+	"os"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -54,19 +55,25 @@ var _ = Describe("Deferring from a node Ginkgo has abandoned", func() {
 			Ω(success).Should(BeFalse())
 		})
 
-		It("runs the late cleanup at once and still runs the cleanups registered earlier", func() {
-			Ω(rt).Should(HaveTracked("before-suite", "cleanup-registered-second", "late-cleanup", "cleanup-registered-first"))
+		It("queues the late cleanup and runs it after the cleanups registered earlier", func() {
+			Ω(rt).Should(HaveTracked("before-suite", "cleanup-registered-second", "cleanup-registered-first", "late-cleanup"))
 			Ω(reporter.Did.FindByLeafNodeType(types.NodeTypeBeforeSuite)).Should(HaveBeenInterrupted(interrupt_handler.InterruptCauseSignal))
+			Ω(reporter.Did.WithLeafNodeType(types.NodeTypeCleanupAfterSuite)).Should(HaveLen(2))
 			Ω(reporter.Did.WithLeafNodeType(types.NodeTypeCleanupAfterSuite)).Should(HaveEach(HavePassed()))
 		})
 
 		It("warns, naming the call site and the abandoned node, in the output and in the report of the node that was running", func() {
-			Ω(warnings()).Should(HaveLen(1))
+			Ω(warnings()).Should(HaveLen(2))
 			Ω(warnings()[0]).Should(ContainSubstring("DeferCleanup was called at "))
 			Ω(warnings()[0]).Should(ContainSubstring("abandoned_node_test.go:"))
 			Ω(warnings()[0]).Should(ContainSubstring("by a node Ginkgo has abandoned"))
 			Ω(warnings()[0]).Should(ContainSubstring("[BeforeSuite]{{/}} at"))
-			Ω(warnings()[0]).Should(ContainSubstring("The callback succeeded."))
+			Ω(warnings()[0]).Should(ContainSubstring("Ginkgo will run the callback at the end of the suite"))
+			Ω(warnings()[0]).ShouldNot(ContainSubstring("The callback succeeded."))
+			Ω(warnings()[1]).Should(ContainSubstring("ran at the end of the suite"))
+			Ω(warnings()[1]).Should(ContainSubstring("abandoned_node_test.go:"))
+			Ω(warnings()[1]).Should(ContainSubstring("[BeforeSuite]{{/}} at"))
+			Ω(warnings()[1]).Should(ContainSubstring("The callback succeeded."))
 
 			var reports []types.ProgressReport
 			for _, report := range reporter.Did.WithLeafNodeType(types.NodeTypeCleanupAfterSuite) {
@@ -96,11 +103,12 @@ var _ = Describe("Deferring from a node Ginkgo has abandoned", func() {
 			Ω(success).Should(BeFalse())
 		})
 
-		It("runs the late cleanup at once instead of exiting, and warns", func() {
-			Ω(rt).Should(HaveTracked("before-suite", "cleanup-registered-second", "late-cleanup", "cleanup-registered-first"))
-			Ω(warnings()).Should(HaveLen(1))
+		It("queues the late cleanup instead of exiting, and warns", func() {
+			Ω(rt).Should(HaveTracked("before-suite", "cleanup-registered-second", "cleanup-registered-first", "late-cleanup"))
+			Ω(warnings()).Should(HaveLen(2))
 			Ω(warnings()[0]).Should(ContainSubstring("where it can't be registered, while a node Ginkgo has abandoned is still running"))
-			Ω(warnings()[0]).Should(ContainSubstring("The callback succeeded."))
+			Ω(warnings()[1]).Should(ContainSubstring("while a node Ginkgo had abandoned was still running ran at the end of the suite"))
+			Ω(warnings()[1]).Should(ContainSubstring("The callback succeeded."))
 		})
 	})
 
@@ -135,17 +143,19 @@ var _ = Describe("Deferring from a node Ginkgo has abandoned", func() {
 			Ω(success).Should(BeFalse())
 		})
 
-		It("runs the cleanup at once, with a live context, instead of attaching it to the other spec", func() {
-			Ω(rt).Should(HaveTracked("A", "B", "late-cleanup", "B-end"))
+		It("runs the cleanup at the end of the suite, with a live context, instead of attaching it to the other spec", func() {
+			Ω(rt).Should(HaveTracked("A", "B", "B-end", "late-cleanup"))
 			Ω(rt.DataFor("late-cleanup")).Should(HaveKeyWithValue("ctx-err", BeNil()))
 			Ω(reporter.Did.Find("A")).Should(HaveTimedOut())
 			Ω(reporter.Did.Find("B")).Should(HavePassed())
 		})
 
-		It("warns in the report of the spec that was running", func() {
-			Ω(warnings()).Should(HaveLen(1))
+		It("warns in the report of the spec that was running, and again when the cleanup has run", func() {
+			Ω(warnings()).Should(HaveLen(2))
 			Ω(warnings()[0]).Should(ContainSubstring("[It]{{/}} at"))
 			Ω(reporter.Did.Find("B").ProgressReports).Should(ContainElement(HaveField("Message", warnings()[0])))
+			Ω(warnings()[1]).Should(ContainSubstring("ran at the end of the suite"))
+			Ω(warnings()[1]).Should(ContainSubstring("The callback succeeded."))
 		})
 
 		Context("and the cleanup fails", func() {
@@ -154,10 +164,10 @@ var _ = Describe("Deferring from a node Ginkgo has abandoned", func() {
 			})
 
 			It("reports the failure in the warning, not as a failure of the spec that was running", func() {
-				Ω(rt).Should(HaveTracked("A", "B", "late-cleanup", "B-end"))
+				Ω(rt).Should(HaveTracked("A", "B", "B-end", "late-cleanup"))
 				Ω(reporter.Did.Find("B")).Should(HavePassed())
-				Ω(warnings()).Should(HaveLen(1))
-				Ω(warnings()[0]).Should(ContainSubstring("The callback failed:{{/}} DeferCleanup callback returned error: boom"))
+				Ω(warnings()).Should(HaveLen(2))
+				Ω(warnings()[1]).Should(ContainSubstring("The callback failed:{{/}} DeferCleanup callback returned error: boom"))
 			})
 		})
 
@@ -170,11 +180,11 @@ var _ = Describe("Deferring from a node Ginkgo has abandoned", func() {
 			})
 
 			It("reports the panic in the warning, not as a failure of the spec that was running", func() {
-				Ω(rt).Should(HaveTracked("A", "B", "late-cleanup", "B-end"))
+				Ω(rt).Should(HaveTracked("A", "B", "B-end", "late-cleanup"))
 				Ω(reporter.Did.Find("B")).Should(HavePassed())
-				Ω(warnings()).Should(HaveLen(1))
-				Ω(warnings()[0]).Should(ContainSubstring("The callback panicked:{{/}} Test Panicked"))
-				Ω(warnings()[0]).Should(ContainSubstring("bam"))
+				Ω(warnings()).Should(HaveLen(2))
+				Ω(warnings()[1]).Should(ContainSubstring("The callback panicked:{{/}} Test Panicked"))
+				Ω(warnings()[1]).Should(ContainSubstring("bam"))
 			})
 		})
 
@@ -188,10 +198,10 @@ var _ = Describe("Deferring from a node Ginkgo has abandoned", func() {
 			})
 
 			It("reports the failure in the warning, not as a failure of the spec that was running", func() {
-				Ω(rt).Should(HaveTracked("A", "B", "late-cleanup", "B-end"))
+				Ω(rt).Should(HaveTracked("A", "B", "B-end", "late-cleanup"))
 				Ω(reporter.Did.Find("B")).Should(HavePassed())
-				Ω(warnings()).Should(HaveLen(1))
-				Ω(warnings()[0]).Should(ContainSubstring("The callback failed:{{/}} nope"))
+				Ω(warnings()).Should(HaveLen(2))
+				Ω(warnings()[1]).Should(ContainSubstring("The callback failed:{{/}} nope"))
 			})
 		})
 
@@ -206,8 +216,9 @@ var _ = Describe("Deferring from a node Ginkgo has abandoned", func() {
 			})
 
 			It("cancels the cleanup's context when the NodeTimeout elapses", func() {
-				Ω(rt).Should(HaveTracked("A", "B", "late-cleanup", "B-end"))
-				Ω(rt.DataFor("late-cleanup")).Should(HaveKeyWithValue("cause", "DeferCleanup callback timeout occurred"))
+				Ω(rt).Should(HaveTracked("A", "B", "B-end", "late-cleanup"))
+				Ω(rt.DataFor("late-cleanup")).Should(HaveKeyWithValue("cause", "node timeout occurred"))
+				Ω(warnings()[1]).Should(ContainSubstring("The callback timedout:{{/}} A node timeout occurred"))
 			})
 		})
 	})
@@ -238,6 +249,214 @@ var _ = Describe("Deferring from a node Ginkgo has abandoned", func() {
 			Ω(warnings()).Should(HaveLen(1))
 			Ω(warnings()[0]).Should(ContainSubstring("DeferOnFailure was called at"))
 			Ω(warnings()[0]).Should(ContainSubstring("by a node Ginkgo has abandoned"))
+			Ω(warnings()[0]).Should(ContainSubstring("Ginkgo ran the callback right away"))
+			Ω(warnings()[0]).Should(ContainSubstring("The callback succeeded."))
+		})
+	})
+
+	Context("when a timed-out spec calls GinkgoT() helpers that register their cleanup before they act", func() {
+		const envKey = "GINKGO_ABANDONED_NODE_TEST_ENV"
+		var dir string
+		var ctx context.Context
+
+		BeforeEach(func() {
+			dir, ctx = "", nil
+			Ω(os.Unsetenv(envKey)).Should(Succeed())
+			DeferCleanup(os.Unsetenv, envKey)
+			check := func(text string) {
+				_, statErr := os.Stat(dir)
+				rt.RunWithData(text, "dir-err", statErr, "env", os.Getenv(envKey), "ctx-err", ctx.Err())
+			}
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Describe("container", func() {
+					It("A", func(_ SpecContext) {
+						rt.Run("A")
+						<-release
+						dir = GinkgoT().TempDir()
+						GinkgoT().Setenv(envKey, "late")
+						ctx = GinkgoT().Context()
+						close(lateDone)
+					}, NodeTimeout(50*time.Millisecond), GracePeriod(10*time.Millisecond))
+					It("B", func() {
+						awaitLate()
+						check("B")
+					})
+					It("C", func() {
+						check("C")
+					})
+				})
+			})
+			Ω(success).Should(BeFalse())
+		})
+
+		It("keeps what they set up until the end of the suite, and cleans it up then", func() {
+			Ω(rt).Should(HaveTracked("A", "B", "C"))
+			for _, spec := range []string{"B", "C"} {
+				Ω(rt.DataFor(spec)).Should(HaveKeyWithValue("dir-err", BeNil()), spec)
+				Ω(rt.DataFor(spec)).Should(HaveKeyWithValue("env", "late"), spec)
+				Ω(rt.DataFor(spec)).Should(HaveKeyWithValue("ctx-err", BeNil()), spec)
+			}
+			Ω(reporter.Did.Find("B")).Should(HavePassed())
+			Ω(reporter.Did.Find("C")).Should(HavePassed())
+
+			Ω(dir).ShouldNot(BeAnExistingFile())
+			_, set := os.LookupEnv(envKey)
+			Ω(set).Should(BeFalse())
+			Ω(ctx.Err()).Should(MatchError(context.Canceled))
+			Ω(warnings()).Should(HaveLen(6))
+		})
+	})
+
+	Context("when a node Ginkgo has abandoned calls DeferCleanup after the queue has run", func() {
+		BeforeEach(func() {
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				It("A", func(_ SpecContext) {
+					rt.Run("A")
+					<-release
+					DeferCleanup(rt.T("late-cleanup"))
+					close(lateDone)
+				}, NodeTimeout(50*time.Millisecond), GracePeriod(10*time.Millisecond))
+				ReportAfterSuite("report", func(_ Report) {
+					rt.Run("report")
+					awaitLate()
+					rt.Run("report-end")
+				})
+			})
+			Ω(success).Should(BeFalse())
+		})
+
+		It("runs the cleanup at once, and warns", func() {
+			Ω(rt).Should(HaveTracked("A", "report", "late-cleanup", "report-end"))
+			Ω(reporter.Did.Find("report")).Should(HavePassed())
+			Ω(warnings()).Should(ContainElement(SatisfyAll(
+				ContainSubstring("DeferCleanup was called at"),
+				ContainSubstring("Ginkgo ran the callback right away"),
+				ContainSubstring("The callback succeeded."),
+			)))
+		})
+	})
+
+	Describe("waiting at the end of the suite", func() {
+		var stuck chan struct{}
+		BeforeEach(func() {
+			stuck = make(chan struct{})
+			DeferCleanup(func() { close(stuck) })
+		})
+
+		Context("when a node Ginkgo has abandoned is still running", func() {
+			var elapsed time.Duration
+			BeforeEach(func() {
+				start := time.Now()
+				success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+					It("A", func(_ SpecContext) {
+						rt.Run("A")
+						time.Sleep(500 * time.Millisecond)
+						DeferCleanup(rt.T("late-cleanup"))
+						rt.Run("A-end")
+					}, NodeTimeout(50*time.Millisecond), GracePeriod(300*time.Millisecond))
+				})
+				elapsed = time.Since(start)
+				Ω(success).Should(BeFalse())
+			})
+
+			It("waits, up to the node's grace period, for it to finish, so that a DeferCleanup it calls still runs", func() {
+				Ω(rt).Should(HaveTracked("A", "A-end", "late-cleanup"))
+				Ω(elapsed).Should(BeElapsedAround(500*time.Millisecond, 0))
+				Ω(warnings()).ShouldNot(ContainElement(ContainSubstring("Waiting up to")))
+			})
+		})
+
+		Context("when the wait may last a second or more", func() {
+			BeforeEach(func() {
+				success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+					It("A", func(_ SpecContext) {
+						rt.Run("A")
+						time.Sleep(1200 * time.Millisecond)
+					}, NodeTimeout(50*time.Millisecond), GracePeriod(time.Second))
+				})
+				Ω(success).Should(BeFalse())
+			})
+
+			It("says why it waits", func() {
+				Ω(warnings()).Should(HaveLen(1))
+				Ω(warnings()[0]).Should(ContainSubstring("Waiting up to"))
+				Ω(warnings()[0]).Should(ContainSubstring("1 node(s) that did not exit after a timeout or an interrupt are still running in the background"))
+			})
+		})
+
+		Context("when a node Ginkgo has abandoned never finishes", func() {
+			var elapsed time.Duration
+			BeforeEach(func() {
+				start := time.Now()
+				success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+					It("A", func(_ SpecContext) {
+						rt.Run("A")
+						<-stuck
+					}, NodeTimeout(50*time.Millisecond), GracePeriod(200*time.Millisecond))
+					It("B", func() {
+						rt.Run("B")
+						interruptHandler.Interrupt(interrupt_handler.InterruptCauseSignal)
+						<-stuck
+					})
+				})
+				elapsed = time.Since(start)
+				Ω(success).Should(BeFalse())
+			})
+
+			It("waits no longer than the node's grace period, and not at all for a node without a context", func() {
+				Ω(rt).Should(HaveTracked("A", "B"))
+				Ω(elapsed).Should(BeElapsedAround(250*time.Millisecond+200*time.Millisecond, 0))
+			})
+		})
+
+		Context("when the suite is interrupted while it waits", func() {
+			var elapsed time.Duration
+			BeforeEach(func() {
+				start := time.Now()
+				success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+					It("A", func(_ SpecContext) {
+						rt.Run("A")
+						go func() {
+							time.Sleep(300 * time.Millisecond)
+							interruptHandler.Interrupt(interrupt_handler.InterruptCauseSignal)
+						}()
+						<-stuck
+					}, NodeTimeout(50*time.Millisecond), GracePeriod(100*time.Millisecond))
+				})
+				elapsed = time.Since(start)
+				Ω(success).Should(BeFalse())
+			})
+
+			It("stops waiting", func() {
+				Ω(elapsed).Should(BeNumerically("<", 2*time.Second))
+			})
+		})
+
+		Context("when a late callback that runs at once is still running before the suite ends", func() {
+			BeforeEach(func() {
+				started := make(chan struct{})
+				success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+					It("A", func(_ SpecContext) {
+						rt.Run("A")
+						<-release
+						DeferCleanup(func() {
+							close(started)
+							time.Sleep(200 * time.Millisecond)
+							rt.Run("late-cleanup-end")
+						})
+					}, NodeTimeout(50*time.Millisecond), GracePeriod(10*time.Millisecond))
+					ReportAfterSuite("report", func(_ Report) {
+						close(release)
+						<-started
+						rt.Run("report-end")
+					})
+				})
+				Ω(success).Should(BeFalse())
+			})
+
+			It("waits for it before the suite ends", func() {
+				Ω(rt).Should(HaveTracked("A", "report-end", "late-cleanup-end"))
+			})
 		})
 	})
 })

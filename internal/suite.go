@@ -95,8 +95,31 @@ type Suite struct {
 	client      parallel_support.Client
 	numWillRuns int
 
-	abandonedNodes    map[uint64]Node
+	abandonedNodes    map[uint64]*abandonedNode
 	hasAbandonedNodes atomic.Bool
+
+	lateCleanups       []lateCleanup
+	lateCleanupsClosed bool
+	lateCallsInFlight  int
+	lateCallsChanged   chan struct{}
+}
+
+type abandonedNode struct {
+	node        Node
+	gracePeriod time.Duration
+	returned    bool
+	waitUntil   time.Time
+}
+
+type lateCleanup struct {
+	node          Node
+	abandonedNode Node
+	callSite      types.CodeLocation
+}
+
+type nodeGoroutine struct {
+	exited    bool
+	abandoned bool
 }
 
 func NewSuite() *Suite {
@@ -319,13 +342,13 @@ func (suite *Suite) pushCleanupNode(node Node) error {
 	}
 
 	if abandonedNode, ok := suite.abandonedNodeOfCaller(); ok {
-		suite.runDeferredNodeOfAbandonedNode(node, "DeferCleanup", abandonedNode, errorLocation())
+		suite.deferLateCleanup(node, abandonedNode, errorLocation())
 		return nil
 	}
 
 	err := suite.registerCleanupNode(node, errorLocation)
 	if err != nil && suite.hasAbandonedNodes.Load() {
-		suite.runDeferredNodeOfAbandonedNode(node, "DeferCleanup", Node{}, errorLocation())
+		suite.deferLateCleanup(node, Node{}, errorLocation())
 		return nil
 	}
 	return err
@@ -365,13 +388,13 @@ func (suite *Suite) registerCleanupNode(node Node, errorLocation func() types.Co
 
 func (suite *Suite) pushOnFailureNode(node Node) error {
 	if abandonedNode, ok := suite.abandonedNodeOfCaller(); ok {
-		suite.runDeferredNodeOfAbandonedNode(node, "DeferOnFailure", abandonedNode, node.CodeLocation)
+		suite.runLateCallNow(node, "DeferOnFailure", abandonedNode, node.CodeLocation)
 		return nil
 	}
 
 	err := suite.registerOnFailureNode(node)
 	if err != nil && suite.hasAbandonedNodes.Load() {
-		suite.runDeferredNodeOfAbandonedNode(node, "DeferOnFailure", Node{}, node.CodeLocation)
+		suite.runLateCallNow(node, "DeferOnFailure", Node{}, node.CodeLocation)
 		return nil
 	}
 	return err
@@ -866,6 +889,7 @@ func (suite *Suite) runSpecs(description string, suiteLabels Labels, suiteSemVer
 	if ranBeforeSuite {
 		suite.runAfterSuiteCleanup(numSpecsThatWillBeRun)
 	}
+	suite.runLateCleanups()
 
 	interruptStatus := suite.interruptHandler.Status()
 	if interruptStatus.Interrupted() {
@@ -880,6 +904,7 @@ func (suite *Suite) runSpecs(description string, suiteLabels Labels, suiteSemVer
 	}
 
 	suite.runReportSuiteNodesIfNeedBe(types.NodeTypeReportAfterSuite)
+	suite.waitForLateCalls()
 	suite.reporter.SuiteDidEnd(suite.report)
 	if suite.isRunningInParallel() {
 		suite.client.PostSuiteDidEnd(suite.report)
@@ -1350,13 +1375,15 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (typ
 	}
 	var gracePeriodChannel <-chan time.Time
 
-	outcomeC := make(chan types.SpecState)
-	failureC := make(chan types.Failure)
+	outcomeC := make(chan types.SpecState, 1)
+	failureC := make(chan types.Failure, 1)
 	goroutineIDC := make(chan uint64, 1)
+	run := &nodeGoroutine{}
 
 	go func() {
 		// the goroutine id is how a DeferCleanup or DeferOnFailure that arrives after Ginkgo abandons this node is recognized
-		goroutineIDC <- currentGoroutineID()
+		goroutineID := currentGoroutineID()
+		goroutineIDC <- goroutineID
 		finished := false
 		defer func() {
 			if e := recover(); e != nil || !finished {
@@ -1364,6 +1391,14 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (typ
 			}
 
 			outcomeFromRun, failureFromRun := suite.failer.Drain()
+			suite.selectiveLock.Lock()
+			abandoned := run.abandoned
+			run.exited = true
+			suite.selectiveLock.Unlock()
+			if abandoned {
+				suite.abandonedNodeReturned(goroutineID)
+				return
+			}
 			failureFromRun.TimelineLocation = suite.generateTimelineLocation()
 			outcomeC <- outcomeFromRun
 			failureC <- failureFromRun
@@ -1376,7 +1411,7 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (typ
 	exited := false
 	defer func() {
 		if !exited {
-			suite.abandonNode(node, <-goroutineIDC)
+			suite.abandonNode(node, gracePeriod, <-goroutineIDC, run)
 		}
 	}()
 
@@ -1548,14 +1583,25 @@ func currentGoroutineID() uint64 {
 	return id
 }
 
-func (suite *Suite) abandonNode(node Node, goroutineID uint64) {
+func (suite *Suite) abandonNode(node Node, gracePeriod time.Duration, goroutineID uint64, run *nodeGoroutine) {
 	suite.selectiveLock.Lock()
-	if suite.abandonedNodes == nil {
-		suite.abandonedNodes = map[uint64]Node{}
+	defer suite.selectiveLock.Unlock()
+	if run.exited {
+		return
 	}
-	suite.abandonedNodes[goroutineID] = node
-	suite.selectiveLock.Unlock()
+	run.abandoned = true
+	if suite.abandonedNodes == nil {
+		suite.abandonedNodes = map[uint64]*abandonedNode{}
+	}
+	suite.abandonedNodes[goroutineID] = &abandonedNode{node: node, gracePeriod: gracePeriod}
 	suite.hasAbandonedNodes.Store(true)
+}
+
+func (suite *Suite) abandonedNodeReturned(goroutineID uint64) {
+	suite.selectiveLock.Lock()
+	defer suite.selectiveLock.Unlock()
+	suite.abandonedNodes[goroutineID].returned = true
+	suite.notifyLateCallsChanged()
 }
 
 func (suite *Suite) abandonedNodeOfCaller() (Node, bool) {
@@ -1565,11 +1611,48 @@ func (suite *Suite) abandonedNodeOfCaller() (Node, bool) {
 	goroutineID := currentGoroutineID()
 	suite.selectiveLock.Lock()
 	defer suite.selectiveLock.Unlock()
-	node, ok := suite.abandonedNodes[goroutineID]
-	return node, ok
+	if abandoned, ok := suite.abandonedNodes[goroutineID]; ok {
+		return abandoned.node, true
+	}
+	return Node{}, false
 }
 
-func (suite *Suite) runDeferredNodeOfAbandonedNode(node Node, deferredBy string, abandonedNode Node, callSite types.CodeLocation) {
+// The caller holds selectiveLock.
+func (suite *Suite) notifyLateCallsChanged() {
+	if suite.lateCallsChanged != nil {
+		close(suite.lateCallsChanged)
+	}
+	suite.lateCallsChanged = make(chan struct{})
+}
+
+func (suite *Suite) deferLateCleanup(node Node, abandonedNode Node, callSite types.CodeLocation) {
+	suite.selectiveLock.Lock()
+	if suite.lateCleanupsClosed {
+		suite.selectiveLock.Unlock()
+		suite.runLateCallNow(node, "DeferCleanup", abandonedNode, callSite)
+		return
+	}
+	queued := node
+	queued.NodeType = types.NodeTypeCleanupAfterSuite
+	queued.AroundNodes = types.AroundNodes{}.Append(abandonedNode.AroundNodes...).Append(node.AroundNodes...)
+	// helpers such as GinkgoT().TempDir() register their cleanup before they act, so running it now would undo what they set up
+	suite.lateCleanups = append(suite.lateCleanups, lateCleanup{node: queued, abandonedNode: abandonedNode, callSite: callSite})
+	suite.selectiveLock.Unlock()
+
+	suite.emitLateCallWarning(lateCallMessage("DeferCleanup", abandonedNode, callSite) + "  Ginkgo will run the callback at the end of the suite instead of attaching it to whatever is running now.")
+}
+
+func (suite *Suite) runLateCallNow(node Node, deferredBy string, abandonedNode Node, callSite types.CodeLocation) {
+	suite.selectiveLock.Lock()
+	suite.lateCallsInFlight += 1
+	suite.selectiveLock.Unlock()
+	defer func() {
+		suite.selectiveLock.Lock()
+		suite.lateCallsInFlight -= 1
+		suite.notifyLateCallsChanged()
+		suite.selectiveLock.Unlock()
+	}()
+
 	timeout := node.NodeTimeout
 	if timeout <= 0 {
 		timeout = suite.config.GracePeriod
@@ -1591,18 +1674,125 @@ func (suite *Suite) runDeferredNodeOfAbandonedNode(node Node, deferredBy string,
 	timer.Stop()
 	sc.cancel(fmt.Errorf("%s callback has finished", deferredBy))
 
-	message := fmt.Sprintf("{{bold}}{{orange}}%s was called at %s by a node Ginkgo has abandoned{{/}}\n{{bold}}[%s]{{/}} at %s did not exit after a timeout or an interrupt and is still running in the background.  Ginkgo ran the callback right away instead of attaching it to whatever is running now.", deferredBy, callSite, abandonedNode.NodeType, abandonedNode.CodeLocation)
-	if abandonedNode.IsZero() {
-		message = fmt.Sprintf("{{bold}}{{orange}}%s was called at %s, where it can't be registered, while a node Ginkgo has abandoned is still running{{/}}\nA node that did not exit after a timeout or an interrupt is still running in the background.  Ginkgo takes the call to come from that node's code and ran the callback right away instead of exiting.", deferredBy, callSite)
-	}
-	if state == types.SpecStatePassed {
-		message += "\n{{green}}The callback succeeded.{{/}}"
-	} else {
-		message += fmt.Sprintf("\n{{red}}The callback %s:{{/}} %s\n%s", state, failure.Message, failure.Location)
-		if failure.ForwardedPanic != "" {
-			message += "\n" + failure.ForwardedPanic
+	suite.emitLateCallWarning(lateCallMessage(deferredBy, abandonedNode, callSite) + "  Ginkgo ran the callback right away instead of attaching it to whatever is running now." + lateCallOutcome(state, failure))
+}
+
+func (suite *Suite) runLateCleanups() {
+	suite.waitForLateCalls()
+	suite.selectiveLock.Lock()
+	suite.lateCleanupsClosed = true
+	lateCleanups := suite.lateCleanups
+	suite.lateCleanups = nil
+	suite.selectiveLock.Unlock()
+
+	for i := len(lateCleanups) - 1; i >= 0; i-- {
+		lateCleanup := lateCleanups[i]
+		suite.selectiveLock.Lock()
+		suite.currentSpecReport = types.SpecReport{
+			LeafNodeType:      lateCleanup.node.NodeType,
+			LeafNodeLocation:  lateCleanup.node.CodeLocation,
+			ParallelProcess:   suite.config.ParallelProcess,
+			RunningInParallel: suite.isRunningInParallel(),
 		}
+		suite.selectiveLock.Unlock()
+		state, failure := suite.runNode(lateCleanup.node, time.Time{}, "")
+
+		message := fmt.Sprintf("{{bold}}{{orange}}The DeferCleanup called at %s by a node Ginkgo had abandoned ran at the end of the suite{{/}}\n{{bold}}[%s]{{/}} at %s did not exit after a timeout or an interrupt, so Ginkgo queued the callback and ran it after the suite's own cleanup.", lateCleanup.callSite, lateCleanup.abandonedNode.NodeType, lateCleanup.abandonedNode.CodeLocation)
+		if lateCleanup.abandonedNode.IsZero() {
+			message = fmt.Sprintf("{{bold}}{{orange}}The DeferCleanup called at %s while a node Ginkgo had abandoned was still running ran at the end of the suite{{/}}\nGinkgo took the call to come from that node's code, so it queued the callback and ran it after the suite's own cleanup.", lateCleanup.callSite)
+		}
+		suite.emitLateCallWarning(message + lateCallOutcome(state, failure))
 	}
+}
+
+func (suite *Suite) waitForLateCalls() {
+	if !suite.hasAbandonedNodes.Load() {
+		return
+	}
+	interruptStatus := suite.interruptHandler.Status()
+	if interruptStatus.Level >= interrupt_handler.InterruptLevelReportOnly {
+		return
+	}
+
+	start := time.Now()
+	inFlightDeadline := start.Add(suite.config.GracePeriod)
+	announced := false
+	for {
+		now := time.Now()
+		var until time.Time
+		running := 0
+		suite.selectiveLock.Lock()
+		for _, abandoned := range suite.abandonedNodes {
+			if abandoned.returned {
+				continue
+			}
+			if abandoned.waitUntil.IsZero() {
+				abandoned.waitUntil = start.Add(abandoned.gracePeriod)
+			}
+			if now.Before(abandoned.waitUntil) {
+				running += 1
+				until = latest(until, abandoned.waitUntil)
+			}
+		}
+		inFlight := suite.lateCallsInFlight > 0 && now.Before(inFlightDeadline)
+		if inFlight {
+			until = latest(until, inFlightDeadline)
+		}
+		if suite.lateCallsChanged == nil {
+			suite.lateCallsChanged = make(chan struct{})
+		}
+		changed := suite.lateCallsChanged
+		suite.selectiveLock.Unlock()
+
+		if running == 0 && !inFlight {
+			return
+		}
+		if !announced && running > 0 && until.Sub(start) >= time.Second {
+			announced = true
+			suite.emitLateCallWarning(fmt.Sprintf("{{bold}}{{orange}}Waiting up to %s for nodes Ginkgo has abandoned{{/}}\n%d node(s) that did not exit after a timeout or an interrupt are still running in the background.  Ginkgo gives them up to their grace period to finish, so that a DeferCleanup they call still runs.  Interrupt to stop waiting.", until.Sub(now).Round(time.Millisecond), running))
+		}
+
+		timer := time.NewTimer(until.Sub(now))
+		select {
+		case <-changed:
+		case <-timer.C:
+		case <-interruptStatus.Channel:
+			timer.Stop()
+			return
+		}
+		timer.Stop()
+	}
+}
+
+func latest(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+func lateCallMessage(deferredBy string, abandonedNode Node, callSite types.CodeLocation) string {
+	if abandonedNode.IsZero() {
+		return fmt.Sprintf("{{bold}}{{orange}}%s was called at %s, where it can't be registered, while a node Ginkgo has abandoned is still running{{/}}\nA node that did not exit after a timeout or an interrupt is still running in the background, and Ginkgo takes the call to come from that node's code.", deferredBy, callSite)
+	}
+	return fmt.Sprintf("{{bold}}{{orange}}%s was called at %s by a node Ginkgo has abandoned{{/}}\n{{bold}}[%s]{{/}} at %s did not exit after a timeout or an interrupt and is still running in the background.", deferredBy, callSite, abandonedNode.NodeType, abandonedNode.CodeLocation)
+}
+
+func lateCallOutcome(state types.SpecState, failure types.Failure) string {
+	if state == types.SpecStatePassed {
+		return "\n{{green}}The callback succeeded.{{/}}"
+	}
+	if state == types.SpecStateSkipped && failure.Message == "" {
+		return "\n{{orange}}The callback was skipped.{{/}}"
+	}
+	outcome := fmt.Sprintf("\n{{red}}The callback %s:{{/}} %s\n%s", state, failure.Message, failure.Location)
+	if failure.ForwardedPanic != "" {
+		outcome += "\n" + failure.ForwardedPanic
+	}
+	return outcome
+}
+
+func (suite *Suite) emitLateCallWarning(message string) {
 	suite.emitProgressReport(types.ProgressReport{
 		Message:           message,
 		ParallelProcess:   suite.config.ParallelProcess,
