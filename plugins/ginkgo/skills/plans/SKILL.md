@@ -41,9 +41,9 @@ A realistic plan (`ci` shows some of `ginkgo:ci`'s flags):
 }
 ```
 
-**To turn `ginkgo -r -p --randomize-all --keep-going` into a plan**: drop `-r -p`, move the other flags (`--skip-package` too) into `flags`, and end `run` with `./...` after entries for the `alone` and heavy suites, which it skips. These stay outside the plan:
+**To turn `ginkgo -r -p --randomize-all --keep-going` into a plan**: drop `-r -p` and any `--procs`, move the other flags (`--skip-package` too) into `flags`, and end `run` with `./...` after entries for the `alone` and heavy suites. These stay outside the plan:
 
-- **Env your Makefile computes**: suites inherit the CLI's environment; `env` only adds.
+- **Env your Makefile computes**: suites inherit the CLI's environment; `env` adds or overrides, never removes.
 - **A lane that picks packages at run time**: a plan's packages are static.
 - **A trailing `go test ./...`**, if you also run suites under `go test`: a plan `go test`s only packages without Ginkgo specs.
 
@@ -64,7 +64,6 @@ A realistic plan (`ci` shows some of `ginkgo:ci`'s flags):
 - **`fit` reads the `GOMAXPROCS` the CLI sees**: one exported in `make` or CI lowers it, one in the plan's `env` doesn't. Scaling never touches `env`, and Ginkgo never sets `GOMAXPROCS` for the suites: a plan running many procs at once should set it there.
 - **`alone`** runs the entry's suites with nothing else running: fixed ports or other unsharded global state, a shared database, a suite that reads or walks the source tree while another writes into it, benchmarks (`Serial` is the in-suite counterpart → `ginkgo:ordering-and-flakes`). A plan is the first time your suites overlap: run a new one a few times with `--randomize-suites` before trusting it.
 - **The queue is strictly ordered**: the head starts once it has compiled and fits under `max-procs`, and nothing behind it jumps ahead. List `alone` and big entries first.
-- **Compare timings on one Ginkgo version**: batched compilation alone speeds up multi-suite runs.
 
 ## Running it
 

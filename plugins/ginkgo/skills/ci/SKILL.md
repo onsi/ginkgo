@@ -5,7 +5,7 @@ description: Use when setting up or hardening CI for a Ginkgo suite: the recomme
 
 # Ginkgo in CI
 
-A CI invocation should maximize signal — surface flakes and spec pollution, catch mistakes that pass locally, emit machine-readable artifacts — and collect *every* failure in one run. This builds on the CLI (→ `ginkgo:running`) and report formats (→ `ginkgo:reporting`). Full rationale: <https://onsi.github.io/ginkgo/#recommended-continuous-integration-configuration>.
+A CI invocation should maximize signal — surface flakes and spec pollution, catch local-only mistakes, emit machine-readable artifacts — and collect *every* failure in one run. This builds on the CLI (→ `ginkgo:running`) and report formats (→ `ginkgo:reporting`). Full rationale: <https://onsi.github.io/ginkgo/#recommended-continuous-integration-configuration>.
 
 ## The recommended flag set
 
@@ -38,19 +38,19 @@ bin/ginkgo \
 
 ## Running a plan in CI
 
-If the repo has a plan (→ `ginkgo:plans`), CI and `make test` run what developers run. Put the CI-only flags from the table in a `ci` plan that `extends` the everyday `test` plan (`"ci": {"extends": "test", "flags": ["--race", "--randomize-suites", …]}`), and run it with the same binary:
+If the repo has a plan (→ `ginkgo:plans`), CI and `make test` run what developers run. Put the CI-only flags from the table in a `ci` plan that `extends` the everyday plan (`"ci": {"extends": "race", "flags": ["--randomize-suites", …]}`, where `race` extends `test` and adds `--race`), and run it with the same binary:
 
 ```bash
 bin/ginkgo -plan=ci -plan-proc-scale=fit
 ```
 
 - **The plan replaces `-r -p`**: it picks the packages and per-suite `procs`. Every other flag in the table still applies, in the plan's `flags` or typed (typed wins).
-- **Set `--timeout` below your CI job's own limit**, so Ginkgo ends the plan itself, with reports written, instead of CI killing it.
+- **Set `--timeout` below your CI job's limit**, so Ginkgo ends the plan itself, with reports written.
 - **On a runner smaller than the plan's `max-procs`, `fit` reshapes the everyday split** (on 4 cores a 16-of-24-proc suite gets 3). To keep CI's existing shape, give `ci` its own `max-procs` and `run` → `ginkgo:plans`.
 
 ## The exit-code safeguards — CI's real value
 
-Three flags turn "looks green" into "is actually trustworthy." They make CI fail on mistakes that pass silently on a developer's machine:
+Three safeguards make CI fail on mistakes that pass silently on a developer's machine:
 
 - **`--fail-on-pending`** — a committed `Pending`/`PIt`/`XIt` becomes a CI failure, so dev-time placeholders can't rot into the suite.
 - **`--fail-on-empty`** — a typo'd `--label-filter` (or an over-aggressive `--skip`) that selects *zero* specs fails instead of falsely passing.
@@ -61,7 +61,7 @@ Three flags turn "looks green" into "is actually trustworthy." They make CI fail
 Point reports and profiles at one directory and upload it as a build artifact:
 
 - `--output-dir=.ginkgo-report` collects the JSON report (merged across all suites under `-r`) plus coverage and profiles into one place. → `ginkgo:reporting` for `--keep-separate-reports` and the other formats.
-- `--junit-report=junit.xml` *additionally* if your CI system renders JUnit — but keep `--json-report` as the source of truth; JUnit loses Ginkgo metadata.
+- `--junit-report=junit.xml` *additionally* if your CI renders JUnit; keep `--json-report` as the source of truth, as JUnit loses Ginkgo metadata.
 - `--gocoverdir=DIR` additionally has every process write Go binary coverage data (for `go tool covdata`) to `DIR`; it implies `--cover`. Pass the flag, not `GOCOVERDIR`, which test binaries ignore. It isn't placed under `--output-dir`, so upload it separately.
 - To retry only what failed, keep `report.json` and rerun with `--focus-failures=report.json` (→ `ginkgo:filtering`).
 - Diagnose failures straight from `report.json` with `jq` → `ginkgo:debugging-failures`.
@@ -74,19 +74,21 @@ Point reports and profiles at one directory and upload it as a build artifact:
 
 ## When CI signals the run
 
-A `SIGTERM` or `SIGINT` that reaches only the `ginkgo` CLI (a CI timeout, `docker stop`, a pod shutdown, `kill <pid>`) interrupts the running suites, as `^C` does. They run their cleanup and reporting nodes, suites that never started are reported **not run** (a placeholder in every report format), and **`ginkgo` exits by the signal: 130 for `SIGINT`, 143 for `SIGTERM`**.
+A `SIGTERM` or `SIGINT` that reaches only the `ginkgo` CLI (a CI timeout, `docker stop`, a pod shutdown, `kill <pid>`) interrupts the running suites, as `^C` does. The CLI never forwards it: it tells each suite process, over a pipe on file descriptor 3, how many interrupts it has received, and each takes the larger of that and its own count, so a `^C` that reaches both counts once. If the CLI is `kill -9`'d the pipe closes and the suites are interrupted once, so cleanup runs.
 
+- **Suites** run their cleanup and reporting nodes. No more suites start (`--repeat` and `--until-it-fails` stop too), and those unstarted are reported **not run**, a placeholder in every report format. Reports are written first, then profiles; a missing profile is a warning. The last line reads `Ginkgo ran 1 of 3 suites in 1.6s (interrupted by SIGTERM)`, and **`ginkgo` exits by the signal: 130 for `SIGINT`, 143 for `SIGTERM`**, as an interrupted `ginkgo watch` does. A third interrupt kills any suite process still running 5 seconds later.
 - **`go run` dies on `SIGTERM` without passing it on.** Run the built binary.
 - **The signal reaches the suites' processes, not the ones your specs start.** A server or `gexec` session outlives `ginkgo` unless the spec stops it in cleanup (`DeferCleanup(func() { session.Kill().Wait() })`). `^C` reaches them, as does signalling the process group (`kill -INT -<pgid>`).
-- **An `--exec` wrapper must keep file descriptor 3 open** (the CLI counts interrupts through it; `sudo` closes inherited descriptors by default) and `exec` the test binary rather than run it as a child, or the binary outlives the CLI's kill.
+- **An `--exec` wrapper must keep file descriptor 3 open** (a suite reads it only once it has checked it is the CLI's pipe; `sudo` closes inherited descriptors by default) and `exec` the test binary rather than run it as a child: the CLI kills only the process it started.
+- **Suites built with an older Ginkgo, and bare test binaries**, hear only signals that reach them directly; the CLI still reports and exits by the signal, on Windows too.
 
 → `ginkgo:timeouts-and-async` for what a suite does when interrupted.
 
 ## Flakes and timeouts in CI
 
-- **Collect, don't bail.** `--keep-going` (across suites) plus Ginkgo's default keep-going *within* a suite gives you the full failure picture in one run. Avoid `--fail-fast` in CI — it truncates the report (→ `ginkgo:debugging-failures`).
+- **Collect, don't bail.** `--keep-going` plus Ginkgo's default keep-going *within* a suite gives the full failure picture. Avoid `--fail-fast` in CI — it truncates the report (→ `ginkgo:debugging-failures`).
 - **Don't paper over flakes.** `--flake-attempts=N` exists, but treat it as explicit, temporary tech debt rather than a standing CI flag — fix the root cause (→ `ginkgo:ordering-and-flakes`).
-- **Set `--timeout` deliberately** (default 1h) and add `--poll-progress-after`/`--poll-progress-interval` so a stuck spec emits a progress report (current node + goroutine stacks) instead of silently eating the budget. For long suites, `120s`/`30s` are reasonable. If you precompile and run elsewhere, set `--source-root` so progress reports can show source.
+- **Add `--poll-progress-after`/`--poll-progress-interval`** so a stuck spec emits a progress report (current node + goroutine stacks) instead of silently eating the `--timeout` budget; `120s`/`30s` suit long suites. If you precompile and run elsewhere, set `--source-root` so progress reports can show source.
 
 ## See also
 
