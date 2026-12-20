@@ -275,19 +275,14 @@ func withBoundedCompilers(args []string) []string {
 }
 
 func startGinkgo(dir string, args ...string) *gexec.Session {
-	cmd := ginkgoCommand(dir, args...)
-	session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-	Ω(err).ShouldNot(HaveOccurred())
-	return session
+	return startFixture(ginkgoCommand(dir, args...))
 }
 
 // startGinkgoWithColor runs the CLI with GINKGO_NO_COLOR scrubbed from the environment so that colored output is expected unless --no-color is passed
 func startGinkgoWithColor(dir string, args ...string) *gexec.Session {
 	cmd := ginkgoCommand(dir, args...)
 	cmd.Env = slices.DeleteFunc(cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, "GINKGO_NO_COLOR=") })
-	session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-	Ω(err).ShouldNot(HaveOccurred())
-	return session
+	return startFixture(cmd)
 }
 
 func raceDetectorSupported() bool {

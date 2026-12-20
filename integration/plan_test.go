@@ -39,9 +39,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 		GinkgoHelper()
 		cmd := ginkgoCommand(dir, args...)
 		cmd.Env = append(cmd.Env, env...)
-		session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-		Ω(err).ShouldNot(HaveOccurred())
-		return session
+		return startFixture(cmd)
 	}
 
 	failureOutput := func(session *gexec.Session) string {

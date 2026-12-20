@@ -115,11 +115,7 @@ var _ = Describe("Interrupting batched compilation", Label("build"), func() {
 	startInGroup := func(dir string, args ...string) *gexec.Session {
 		GinkgoHelper()
 		cmd := ginkgoCommand(dir, args...)
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-		Ω(err).ShouldNot(HaveOccurred())
-		DeferCleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
-		return session
+		return startFixture(cmd)
 	}
 	threeSIGTERMs := func(session *gexec.Session) {
 		for range 3 {

@@ -41,15 +41,11 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		}
 		cmd := ginkgoCommand(fm.PathTo("cancel"), args...)
 		cmd.Env = append(append(cmd.Env, "CANCEL_LOG="+log), env...)
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		if slices.Contains(env, "CANCEL_IGNORE=INT") {
 			cmd.Args = append([]string{"sh", "-c", `trap '' INT; exec "$0" "$@"`, cmd.Path}, cmd.Args[1:]...)
 			cmd.Path = "/bin/sh"
 		}
-		session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-		Ω(err).ShouldNot(HaveOccurred())
-		DeferCleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
-		return session
+		return startFixture(cmd)
 	}
 	lines := func() []string {
 		content, _ := os.ReadFile(log)
