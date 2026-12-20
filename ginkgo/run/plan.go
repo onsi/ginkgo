@@ -3,6 +3,7 @@ package run
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"runtime"
 	"slices"
@@ -136,7 +137,14 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 	filter := internal.NewBuildConstraintFilter(selected.base.goFlagsConfig.Tags)
 	warnings := ""
 	for _, e := range selected.entries {
-		internal.VerifyPackagePathsExist(e.packages)
+		for i, pkg := range e.packages {
+			if _, err := os.Stat(strings.TrimSuffix(pkg, "/...")); err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					command.AbortWith("-plan=%s: %s: entry %d names %q, which doesn't exist", name, e.packagesPos[i], e.number, pkg)
+				}
+				command.AbortWith("-plan=%s: %s: entry %d names %q: %s", name, e.packagesPos[i], e.number, pkg, err)
+			}
+		}
 		suites, nothingNew, err := selection.Select(e.number, e.packages, e.cliConfig, filter)
 		var overlap *internal.PlanOverlapError
 		if errors.As(err, &overlap) {

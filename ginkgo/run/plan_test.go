@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -19,7 +20,7 @@ import (
 
 var _ = Describe("selectPlan", func() {
 	// selectIn writes a plan file in a module of its own, with the packages a, b, c and d, each holding a suite, and returns the entries of its plan "p" as the arguments choose them, and what selecting them printed
-	selectIn := func(plan string, args ...string) ([]*planEntry, string) {
+	selectOutcome := func(plan string, args ...string) (selected *selectedPlan, printed string, aborted error) {
 		GinkgoHelper()
 		dir := GinkgoT().TempDir()
 		for _, pkg := range []string{"a", "b", "c", "d"} {
@@ -45,15 +46,31 @@ var _ = Describe("selectPlan", func() {
 		reader, writer, err := os.Pipe()
 		Expect(err).NotTo(HaveOccurred())
 		os.Stdout = writer
-		selected := func() *selectedPlan {
+		func() {
 			defer func() { os.Stdout = stdout }()
-			return selectPlan(flags, rest, &suiteConfig, &reporterConfig, &cliConfig, &goFlagsConfig)
+			defer func() {
+				if r := recover(); r != nil {
+					details, ok := r.(command.AbortDetails)
+					if !ok {
+						panic(r)
+					}
+					aborted = details.Error
+				}
+			}()
+			selected = selectPlan(flags, rest, &suiteConfig, &reporterConfig, &cliConfig, &goFlagsConfig)
 		}()
 		Expect(writer.Close()).To(Succeed())
-		printed, err := io.ReadAll(reader)
+		out, err := io.ReadAll(reader)
 		Expect(err).NotTo(HaveOccurred())
+		return selected, string(out), aborted
+	}
+
+	selectIn := func(plan string, args ...string) ([]*planEntry, string) {
+		GinkgoHelper()
+		selected, printed, aborted := selectOutcome(plan, args...)
+		Expect(aborted).NotTo(HaveOccurred())
 		Expect(selected).NotTo(BeNil())
-		return selected.entries, string(printed)
+		return selected.entries, printed
 	}
 
 	entriesFor := func(plan string, args ...string) []*planEntry {
@@ -85,6 +102,19 @@ var _ = Describe("selectPlan", func() {
 		_, printed := selectIn(plan)
 		Expect(printed).To(MatchRegexp(`(?s)^Running plan "p" from [^\n]*: max-procs 4\n  \./\.\.\. 2 · \./\.\.\. 1\n`))
 		Expect(printed).To(MatchRegexp(`\n  warning: [^\n]*plans\.jsonc:3:[0-9]+: entry 2 selects nothing new through "\./\.\.\.", as every package it reaches was already selected\n$`))
+	})
+
+	It("names where a package that does not exist is written, with the entry that names it, before it prints anything", func() {
+		plan := "{\"plans\": {\"p\": {\"max-procs\": 4, \"run\": [\n" +
+			"  {\"packages\": [\"./a\"], \"procs\": 1},\n" +
+			"  {\"packages\": [\"./b\", \"./nosuch\"], \"procs\": 1}\n" +
+			"]}}}"
+		selected, printed, aborted := selectOutcome(plan)
+		Expect(selected).To(BeNil())
+		Expect(printed).To(BeEmpty())
+		Expect(aborted).To(MatchError(MatchRegexp(`^-plan=p: [^\n]*plans\.jsonc:3:[0-9]+: entry 2 names "\./nosuch", which doesn't exist$`)))
+		_, _, aborted = selectOutcome(strings.Replace(plan, "./nosuch", "./nosuch/...", 1))
+		Expect(aborted).To(MatchError(ContainSubstring(`entry 2 names "./nosuch/...", which doesn't exist`)))
 	})
 
 	It("warns of nothing when each selector adds a package", func() {

@@ -66,11 +66,12 @@ var _ = Describe("Running a Plan with -plan", func() {
 			Ω(string(session.Out.Contents())).Should(ContainSubstring(`Running plan "one" from ` + fm.AbsPathTo("plan") + ": max-procs 1\n  ./alpha,./beta 1\n"))
 		})
 
-		It("reports a package that does not exist before it announces the plan", func() {
-			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "run": [{"packages": ["./alpha"], "procs": 1}, {"packages": ["./nowhere"], "procs": 1}]}}}`)
+		It("reports a package that does not exist, where the plan names it, before it announces the plan", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\"a\": {\"max-procs\": 1, \"run\": [\n  {\"packages\": [\"./alpha\"], \"procs\": 1},\n  {\"packages\": [\"./nowhere\"], \"procs\": 1}\n]}}}")
 			session := startGinkgo(fm.PathTo("plan"), "-plan=a")
 			output := failureOutput(session)
-			Ω(output).Should(ContainSubstring(`Could not find package "./nowhere"`))
+			Ω(output).Should(MatchRegexp(`-plan=a: \S*` + regexp.QuoteMeta(filepath.Join(".ginkgo", "plans.jsonc")) + `:3:\d+: entry 2 names "\./nowhere", which doesn't exist`))
+			Ω(output).ShouldNot(ContainSubstring("Could not find package"))
 			Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("Running plan"))
 		})
 
@@ -1214,12 +1215,31 @@ var _ = Describe("Running a Plan with -plan", func() {
 		It("refuses a string of flags, at its line and column, and shows the list it would have meant", func() {
 			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\n  \"a\": {\"max-procs\": 1, \"flags\": \"--race --trace\", \"run\": [{\"packages\": [\"./alpha\"], \"procs\": 1}]}\n}}")
 			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
-			Ω(output).Should(ContainSubstring(filepath.Join(".ginkgo", "plans.jsonc") + `:2:34: flags must be a list of strings, one argument each, but found a string; write "flags": ["--race", "--trace"]`))
+			Ω(output).Should(ContainSubstring(filepath.Join(".ginkgo", "plans.jsonc") + `:2:34: plan "a": flags must be a list of strings, one argument each, but found a string; write "flags": ["--race", "--trace"]`))
 			Ω(output).ShouldNot(ContainSubstring("one element"))
 
 			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "run": [{"packages": ["./alpha"], "procs": 1, "flags": "--exec 'sudo -E'"}]}}}`)
 			output = failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
 			Ω(output).Should(ContainSubstring(`write "flags": ["--exec", "sudo -E"] (a value with spaces is one element: "--exec=sudo -E")`))
+		})
+
+		It("reports every string of flags in the file at once, saying that the file's other plans are fine", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\n"+
+				"  \"ci\": {\"max-procs\": 1, \"flags\": \"--race --trace\", \"run\": [{\"packages\": [\"./alpha\"], \"procs\": 1}]},\n"+
+				"  \"good\": {\"max-procs\": 1, \"run\": [{\"packages\": [\"./alpha\"], \"procs\": 1}]},\n"+
+				"  \"test\": {\"max-procs\": 1, \"run\": [\n"+
+				"    {\"packages\": [\"./alpha\"], \"procs\": 1},\n"+
+				"    {\"packages\": [\"./beta\"], \"procs\": 1, \"flags\": \"-v\"}\n"+
+				"  ]}\n}}")
+			plansFile := regexp.QuoteMeta(filepath.Join(".ginkgo", "plans.jsonc"))
+			for _, name := range []string{"good", "ci"} {
+				output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan="+name))
+				Ω(output).Should(MatchRegexp(plansFile + `:2:\d+: plan "ci": flags must be a list of strings`))
+				Ω(output).Should(MatchRegexp(plansFile + `:6:\d+: plan "test" run entry 2: flags must be a list of strings.*write "flags": \["-v"\]`))
+				Ω(output).Should(ContainSubstring("The file's other plans are fine, but no plan can run until this is fixed."))
+				Ω(strings.Count(output, "other plans are fine")).Should(Equal(1))
+				Ω(output).ShouldNot(ContainSubstring("Running plan"))
+			}
 		})
 
 		It("takes each element of a list of flags as one argument, however many words it holds", func() {

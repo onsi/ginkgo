@@ -55,6 +55,30 @@ var _ = Describe("Parse", func() {
 		Ω(err).Should(MatchError(And(ContainSubstring(`write "flags": ["--focus=a", "b"]`), Not(ContainSubstring("one element:")))))
 	})
 
+	It("reports every string of flags in one error, naming each one's plan and run entry and where it is written", func() {
+		src := "{\"plans\": {\n" +
+			"  \"ci\": {\"flags\": \"--race --trace\", \"run\": [{\"packages\": [\"./x\"], \"procs\": 1}]},\n" +
+			"  \"test\": {\"run\": [\n" +
+			"    {\"packages\": [\"./x\"], \"procs\": 1, \"flags\": [\"-v\"]},\n" +
+			"    {\"packages\": [\"./y\"], \"procs\": 1, \"flags\": \"--label-filter '!a && !b'\"}\n" +
+			"  ]}\n" +
+			"}}"
+		_, err := parse(src)
+		Ω(err).Should(HaveOccurred())
+		lines := strings.Split(err.Error(), "\n")
+		Ω(lines).Should(HaveLen(3))
+		Ω(lines[0]).Should(Equal(path + `:2:19: plan "ci": flags must be a list of strings, one argument each, but found a string; write "flags": ["--race", "--trace"]`))
+		Ω(lines[1]).Should(Equal(path + `:5:48: plan "test" run entry 2: flags must be a list of strings, one argument each, but found a string; write "flags": ["--label-filter", "!a && !b"] (a value with spaces is one element: "--label-filter=!a && !b")`))
+		Ω(lines[2]).Should(Equal("The file's other plans are fine, but no plan can run until this is fixed."))
+	})
+
+	It("reports a string of flags once, with the note, and keeps checking the rest of the file", func() {
+		_, err := parse(`{"plans": {"a": {"flags": "--race", "max-procs": "four"}}}`)
+		Ω(err).Should(MatchError(ContainSubstring(`plan "a": flags must be a list of strings`)))
+		Ω(err).Should(MatchError(ContainSubstring("max-procs must be an integer")))
+		Ω(err).Should(MatchError(Not(ContainSubstring("other plans are fine"))))
+	})
+
 	It("suggests the words an unterminated quote leaves", func() {
 		_, err := parse(`{"plans": {"a": {"flags": "--race --focus='a b"}}}`)
 		Ω(err).Should(MatchError(ContainSubstring(`write "flags": ["--race", "--focus=a b"]`)))

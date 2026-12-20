@@ -170,8 +170,9 @@ func Parse(path string, src []byte) (*File, error) {
 		var root *node
 		root, err = parseTree(stripped)
 		if err == nil {
-			p := parser{path: path, src: src}
-			return p.file(root)
+			p := parser{path: path, src: src, flagErrors: &[]string{}}
+			file, err := p.file(root)
+			return file, p.withFlagErrors(err)
 		}
 	}
 	var syntaxErr *SyntaxError
@@ -184,6 +185,8 @@ func Parse(path string, src []byte) (*File, error) {
 type parser struct {
 	path string
 	src  []byte
+	// flagErrors holds a line for each flags that is a string, in the order the file has them.  A string of flags does not stop the parse, so that one error names them all.
+	flagErrors *[]string
 }
 
 type fileError struct{ message string }
@@ -195,6 +198,18 @@ func (p parser) errorf(offset int, format string, args ...any) error {
 }
 
 func (p parser) pos(offset int) string { return position(p.path, p.src, offset) }
+
+// withFlagErrors adds the strings of flags the parse found to err, which is nil when nothing else was wrong
+func (p parser) withFlagErrors(err error) error {
+	if len(*p.flagErrors) == 0 {
+		return err
+	}
+	lines := strings.Join(*p.flagErrors, "\n")
+	if err != nil {
+		return fileError{lines + "\n" + err.Error()}
+	}
+	return fileError{lines + "\nThe file's other plans are fine, but no plan can run until this is fixed."}
+}
 
 func (p parser) file(root *node) (*File, error) {
 	if root.kind != kindObject {
@@ -252,11 +267,11 @@ func (p parser) plan(name string, n *node) (*plan, error) {
 			c.maxProcs, err = p.procs(m.val, "max-procs")
 			c.maxProcsPos = p.pos(m.val.pos)
 		case "flags":
-			c.flags, err = p.flags(m.val)
+			c.flags, err = p.flags(m.val, fmt.Sprintf("plan %q", name))
 		case "env":
 			c.env, err = p.env(m.val)
 		case "run":
-			c.run, err = p.run(m.val)
+			c.run, err = p.run(m.val, name)
 			c.hasRun = true
 		case "panel":
 			if m.val.kind != kindBool {
@@ -294,7 +309,8 @@ func (p parser) procs(n *node, what string) (int, error) {
 	return int(value), nil
 }
 
-func (p parser) flags(n *node) (*flagSpec, error) {
+// flags reads the flags of where, which names the plan, or the plan and its run entry, for an error
+func (p parser) flags(n *node, where string) (*flagSpec, error) {
 	spec := &flagSpec{pos: p.pos(n.pos)}
 	switch n.kind {
 	case kindString:
@@ -303,7 +319,8 @@ func (p parser) flags(n *node) (*flagSpec, error) {
 		encoder := json.NewEncoder(list)
 		encoder.SetEscapeHTML(false)
 		encoder.Encode(words)
-		return nil, p.errorf(n.pos, `flags must be a list of strings, one argument each, but found a string; write "flags": %s%s`, strings.ReplaceAll(strings.TrimSpace(list.String()), `","`, `", "`), spacedValueHint(words))
+		*p.flagErrors = append(*p.flagErrors, p.errorf(n.pos, `%s: flags must be a list of strings, one argument each, but found a string; write "flags": %s%s`, where, strings.ReplaceAll(strings.TrimSpace(list.String()), `","`, `", "`), spacedValueHint(words)).Error())
+		return &flagSpec{pos: spec.pos, args: []string{}}, nil
 	case kindArray:
 		spec.args = []string{}
 		for _, elem := range n.elems {
@@ -338,7 +355,7 @@ func (p parser) env(n *node) (map[string]string, error) {
 	return env, nil
 }
 
-func (p parser) run(n *node) ([]entry, error) {
+func (p parser) run(n *node, plan string) ([]entry, error) {
 	if n.kind != kindArray {
 		return nil, p.errorf(n.pos, "run must be an array of entries, found %s", n.kind)
 	}
@@ -346,8 +363,8 @@ func (p parser) run(n *node) ([]entry, error) {
 		return nil, p.errorf(n.pos, "run must hold at least one entry")
 	}
 	entries := []entry{}
-	for _, elem := range n.elems {
-		parsed, err := p.entry(elem)
+	for i, elem := range n.elems {
+		parsed, err := p.entry(elem, fmt.Sprintf("plan %q run entry %d", plan, i+1))
 		if err != nil {
 			return nil, err
 		}
@@ -356,7 +373,7 @@ func (p parser) run(n *node) ([]entry, error) {
 	return entries, nil
 }
 
-func (p parser) entry(n *node) (entry, error) {
+func (p parser) entry(n *node, where string) (entry, error) {
 	if n.kind != kindObject {
 		return entry{}, p.errorf(n.pos, "a run entry must be an object, found %s", n.kind)
 	}
@@ -372,7 +389,7 @@ func (p parser) entry(n *node) (entry, error) {
 			e.procs, err = p.procs(m.val, "procs")
 			e.procsPos = p.pos(m.val.pos)
 		case "flags":
-			e.flags, err = p.flags(m.val)
+			e.flags, err = p.flags(m.val, where)
 		case "env":
 			e.env, err = p.env(m.val)
 		case "alone":
