@@ -98,6 +98,8 @@ type Suite struct {
 	abandonedNodes    map[uint64]*abandonedNode
 	hasAbandonedNodes atomic.Bool
 
+	currentNodeGoroutineID uint64
+
 	lateCleanups       []lateCleanup
 	lateCleanupsClosed bool
 	lateCallsInFlight  int
@@ -347,7 +349,7 @@ func (suite *Suite) pushCleanupNode(node Node) error {
 	}
 
 	err := suite.registerCleanupNode(node, errorLocation)
-	if err != nil && suite.hasAbandonedNodes.Load() {
+	if err != nil && suite.hasAbandonedNodes.Load() && !suite.callerIsCurrentNode() {
 		suite.deferLateCleanup(node, Node{}, errorLocation())
 		return nil
 	}
@@ -393,7 +395,7 @@ func (suite *Suite) pushOnFailureNode(node Node) error {
 	}
 
 	err := suite.registerOnFailureNode(node)
-	if err != nil && suite.hasAbandonedNodes.Load() {
+	if err != nil && suite.hasAbandonedNodes.Load() && !suite.callerIsCurrentNode() {
 		suite.runLateCallNow(node, "DeferOnFailure", Node{}, node.CodeLocation)
 		return nil
 	}
@@ -764,15 +766,24 @@ func (suite *Suite) isRunningInParallel() bool {
 	return suite.config.ParallelTotal > 1
 }
 
+// The caller holds selectiveLock.
+func (suite *Suite) snapshotCurrentSpecReport() types.SpecReport {
+	report := suite.currentSpecReport
+	report.ProgressReports = slices.Clone(report.ProgressReports)
+	report.ReportEntries = slices.Clone(report.ReportEntries)
+	report.SpecEvents = slices.Clone(report.SpecEvents)
+	return report
+}
+
 // willRun announces that the current spec or suite node is about to run.  It must be followed by exactly one processCurrentSpecReport.
 func (suite *Suite) willRun() {
 	suite.selectiveLock.Lock()
 	suite.resetCapturedOutput()
+	report := suite.snapshotCurrentSpecReport()
 	suite.selectiveLock.Unlock()
-	suite.reporter.WillRun(suite.currentSpecReport)
+	suite.reporter.WillRun(report)
 	if suite.isRunningInParallel() {
 		suite.numWillRuns += 1
-		report := suite.currentSpecReport
 		leafLocation := report.LeafNodeLocation
 		leafLocation.FullStackTrace = ""
 		suite.client.PostSpecWillRun(parallel_support.SpecWillRun{
@@ -790,16 +801,17 @@ func (suite *Suite) willRun() {
 func (suite *Suite) processCurrentSpecReport() {
 	suite.selectiveLock.Lock()
 	suite.currentSpecReport = suite.withTimelineInCapturedOutput(suite.currentSpecReport, suite.capturedGinkgoWriterOutput)
+	report := suite.snapshotCurrentSpecReport()
 	suite.selectiveLock.Unlock()
-	suite.reporter.DidRun(suite.currentSpecReport)
+	suite.reporter.DidRun(report)
 	if suite.isRunningInParallel() {
-		suite.client.PostDidRun(suite.currentSpecReport)
+		suite.client.PostDidRun(report)
 	}
-	suite.report.SpecReports = append(suite.report.SpecReports, suite.currentSpecReport)
+	suite.report.SpecReports = append(suite.report.SpecReports, report)
 
-	if suite.currentSpecReport.State.Is(types.SpecStateFailureStates) {
+	if report.State.Is(types.SpecStateFailureStates) {
 		suite.report.SuiteSucceeded = false
-		if suite.config.FailFast || suite.currentSpecReport.State.Is(types.SpecStateAborted) {
+		if suite.config.FailFast || report.State.Is(types.SpecStateAborted) {
 			suite.skipAll = true
 			if suite.isRunningInParallel() {
 				suite.client.PostAbort()
@@ -1296,6 +1308,7 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (typ
 		suite.selectiveLock.Lock()
 		suite.currentNode = Node{}
 		suite.currentNodeStartTime = time.Time{}
+		suite.currentNodeGoroutineID = 0
 		suite.selectiveLock.Unlock()
 	}()
 
@@ -1384,6 +1397,9 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (typ
 		// the goroutine id is how a DeferCleanup or DeferOnFailure that arrives after Ginkgo abandons this node is recognized
 		goroutineID := currentGoroutineID()
 		goroutineIDC <- goroutineID
+		suite.selectiveLock.Lock()
+		suite.currentNodeGoroutineID = goroutineID
+		suite.selectiveLock.Unlock()
 		finished := false
 		defer func() {
 			if e := recover(); e != nil || !finished {
@@ -1583,6 +1599,32 @@ func currentGoroutineID() uint64 {
 	return id
 }
 
+func parentGoroutineID() uint64 {
+	buf := make([]byte, 4096)
+	for {
+		n := runtime.Stack(buf, false)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	i := bytes.LastIndex(buf, []byte("\ncreated by "))
+	if i < 0 {
+		return 0
+	}
+	line := buf[i+1:]
+	if j := bytes.IndexByte(line, '\n'); j >= 0 {
+		line = line[:j]
+	}
+	j := bytes.LastIndex(line, []byte(" in goroutine "))
+	if j < 0 {
+		return 0
+	}
+	id, _ := strconv.ParseUint(string(line[j+len(" in goroutine "):]), 10, 64)
+	return id
+}
+
 func (suite *Suite) abandonNode(node Node, gracePeriod time.Duration, goroutineID uint64, run *nodeGoroutine) {
 	suite.selectiveLock.Lock()
 	defer suite.selectiveLock.Unlock()
@@ -1608,13 +1650,29 @@ func (suite *Suite) abandonedNodeOfCaller() (Node, bool) {
 	if !suite.hasAbandonedNodes.Load() {
 		return Node{}, false
 	}
-	goroutineID := currentGoroutineID()
+	if node, ok := suite.abandonedNodeOfGoroutine(currentGoroutineID()); ok {
+		return node, true
+	}
+	return suite.abandonedNodeOfGoroutine(parentGoroutineID())
+}
+
+func (suite *Suite) abandonedNodeOfGoroutine(goroutineID uint64) (Node, bool) {
 	suite.selectiveLock.Lock()
 	defer suite.selectiveLock.Unlock()
 	if abandoned, ok := suite.abandonedNodes[goroutineID]; ok {
 		return abandoned.node, true
 	}
 	return Node{}, false
+}
+
+func (suite *Suite) callerIsCurrentNode() bool {
+	suite.selectiveLock.Lock()
+	currentNodeGoroutineID := suite.currentNodeGoroutineID
+	suite.selectiveLock.Unlock()
+	if currentNodeGoroutineID == 0 {
+		return false
+	}
+	return currentGoroutineID() == currentNodeGoroutineID || parentGoroutineID() == currentNodeGoroutineID
 }
 
 // The caller holds selectiveLock.
@@ -1661,7 +1719,7 @@ func (suite *Suite) runLateCallNow(node Node, deferredBy string, abandonedNode N
 	timer := time.AfterFunc(timeout, func() { sc.cancel(fmt.Errorf("%s callback timeout occurred", deferredBy)) })
 
 	aroundNodes := types.AroundNodes{}.Append(suite.aroundNodes...).Append(abandonedNode.AroundNodes...).Append(node.AroundNodes...)
-	undivert := suite.failer.divert(currentGoroutineID())
+	undivert := suite.failer.divert(currentGoroutineID(), true)
 	func() {
 		defer func() {
 			if e := recover(); e != nil && !IsFailurePanic(e) {

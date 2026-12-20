@@ -12,12 +12,14 @@ type Failer struct {
 	failure types.Failure
 	state   types.SpecState
 
-	diverted map[uint64]*divertedOutcome
+	diverted             map[uint64]*divertedOutcome
+	divertedWithChildren int
 }
 
 type divertedOutcome struct {
-	state   types.SpecState
-	failure types.Failure
+	state        types.SpecState
+	failure      types.Failure
+	withChildren bool
 }
 
 func NewFailer() *Failer {
@@ -103,18 +105,24 @@ func (f *Failer) Restore(state types.SpecState, failure types.Failure) {
 	f.failure = failure
 }
 
-func (f *Failer) divert(goroutineID uint64) (undivert func() (types.SpecState, types.Failure)) {
+func (f *Failer) divert(goroutineID uint64, withChildren bool) (undivert func() (types.SpecState, types.Failure)) {
 	f.lock.Lock()
 	defer f.lock.Unlock()
 	if f.diverted == nil {
 		f.diverted = map[uint64]*divertedOutcome{}
 	}
 	enclosing, nested := f.diverted[goroutineID]
-	outcome := &divertedOutcome{state: types.SpecStatePassed}
+	outcome := &divertedOutcome{state: types.SpecStatePassed, withChildren: withChildren}
 	f.diverted[goroutineID] = outcome
+	if withChildren {
+		f.divertedWithChildren += 1
+	}
 	return func() (types.SpecState, types.Failure) {
 		f.lock.Lock()
 		defer f.lock.Unlock()
+		if withChildren {
+			f.divertedWithChildren -= 1
+		}
 		if nested {
 			f.diverted[goroutineID] = enclosing
 		} else {
@@ -128,8 +136,14 @@ func (f *Failer) divertedOutcomeOfCaller() (*divertedOutcome, bool) {
 	if len(f.diverted) == 0 {
 		return nil, false
 	}
-	outcome, ok := f.diverted[currentGoroutineID()]
-	return outcome, ok
+	if outcome, ok := f.diverted[currentGoroutineID()]; ok {
+		return outcome, true
+	}
+	if f.divertedWithChildren == 0 {
+		return nil, false
+	}
+	outcome, ok := f.diverted[parentGoroutineID()]
+	return outcome, ok && outcome.withChildren
 }
 
 // IsFailurePanic identifies the value that Skip, Fail, and AbortSuite panic with, by rebuilding it from its own code location
