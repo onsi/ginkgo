@@ -28,13 +28,15 @@ import (
 type virtualScreen struct {
 	lock sync.Mutex
 	// size is the screen's width and height; 80x24 when it is nil
-	size       func() (int, int)
-	width      int
-	scrollback []string
-	rows       [][]rune
-	row, col   int
-	wrapNext   bool
-	pending    string
+	size func() (int, int)
+	// ambiguousWide has the screen draw East Asian Ambiguous runes two columns wide, as a terminal set to do so does
+	ambiguousWide bool
+	width         int
+	scrollback    []string
+	rows          [][]rune
+	row, col      int
+	wrapNext      bool
+	pending       string
 }
 
 var screenEscape = regexp.MustCompile(`^\x1b\[([0-9;?]*)([A-Za-z])`)
@@ -51,6 +53,16 @@ func screenRuneWidth(r rune) int {
 		return 2
 	}
 	return 1
+}
+
+// ambiguousOnScreen are runes of the East Asian Ambiguous class, among them every one the panel draws itself
+const ambiguousOnScreen = "●•…·§±×÷éÆÐßαβγΩДЖ"
+
+func (s *virtualScreen) runeWidth(r rune) int {
+	if s.ambiguousWide && strings.ContainsRune(ambiguousOnScreen, r) {
+		return 2
+	}
+	return screenRuneWidth(r)
 }
 
 func (s *virtualScreen) dimensions() (int, int) {
@@ -126,7 +138,7 @@ func (s *virtualScreen) Write(data []byte) (int, error) {
 			s.col, s.wrapNext = min(s.width-1, (s.col/8+1)*8), false
 		case r < 0x20:
 		default:
-			w := screenRuneWidth(r)
+			w := s.runeWidth(r)
 			if s.wrapNext || s.col+w > s.width {
 				s.lineFeed()
 				s.col, s.wrapNext = 0, false
@@ -185,6 +197,34 @@ func (t *blockingTerminal) Write(data []byte) (int, error) {
 	t.blocked.Store(true)
 	<-t.released
 	return t.screen.Write(data)
+}
+
+// stallingTerminal holds the write that carries a marker until it is released, and keeps every write it gets
+type stallingTerminal struct {
+	screen  *virtualScreen
+	marker  string
+	stalled atomic.Bool
+	release chan struct{}
+
+	lock   sync.Mutex
+	writes []string
+}
+
+func (t *stallingTerminal) Write(data []byte) (int, error) {
+	if strings.Contains(string(data), t.marker) {
+		t.stalled.Store(true)
+		<-t.release
+	}
+	t.lock.Lock()
+	t.writes = append(t.writes, string(data))
+	t.lock.Unlock()
+	return t.screen.Write(data)
+}
+
+func (t *stallingTerminal) written() []string {
+	t.lock.Lock()
+	defer t.lock.Unlock()
+	return slices.Clone(t.writes)
 }
 
 // countingTerminal counts the writes that reach it
@@ -519,9 +559,9 @@ var _ = Describe("The plan panel", func() {
 			})
 
 			It("gives up the dots before the count", func() {
-				width = 65
+				width = 66
 				panel.redraw()
-				Ω(screen.Screen()).Should(HavePrefix("  ● ./a                          1 proc     0:00   ••   (9 of 9)\n"))
+				Ω(screen.Screen()).Should(HavePrefix("  ● ./a                          1 proc     0:00   •   (9 of 9)\n"))
 			})
 
 			It("cuts every line short of the terminal's last column, with an ellipsis", func() {
@@ -535,8 +575,8 @@ var _ = Describe("The plan panel", func() {
 						Ω(utf8.RuneCountInString(line)).Should(BeNumerically("<=", max(0, width-1)), "width %d: %q", width, line)
 					}
 					if width == 40 {
-						Ω(lines[1]).Should(Equal("  ● ./a-suite-with-a-long-name   1 pro…"))
-						Ω(lines[2]).Should(Equal("  plan test   2 running · 1 queued · 0…"))
+						Ω(lines[1]).Should(Equal("  ● ./a-suite-with-a-long-name   1 p…"))
+						Ω(lines[2]).Should(Equal("  plan test   2 running · 1 queued …"))
 					}
 				}
 			})
@@ -571,6 +611,57 @@ var _ = Describe("The plan panel", func() {
 				redrawsCleanly()
 				s.suiteOutput().Stdout.Write([]byte(strings.Repeat("漢字", 40) + "\n"))
 				redrawsCleanly()
+			})
+
+			Describe("on a terminal that draws ambiguous runes two columns wide", func() {
+				BeforeEach(func() {
+					screen.ambiguousWide = true
+				})
+
+				It("allows a long run of passed specs the columns they take", func() {
+					s.suiteOutput().Stdout.Write([]byte("[1] \x1b[1mA Suite\x1b[0m - 900/900 specs " + strings.Repeat(colored("green", "•"), 600)))
+					redrawsCleanly()
+					for _, width = range []int{120, 79, 40, 20} {
+						redrawsCleanly()
+					}
+				})
+
+				It("allows the runes of a suite's text the columns they take", func() {
+					s.suiteOutput().Stdout.Write([]byte(strings.Repeat("§±×÷éÆ●", 30) + "\n"))
+					redrawsCleanly()
+					for _, width = range []int{60, 30} {
+						redrawsCleanly()
+					}
+				})
+
+				It("allows the runes of a suite's label", func() {
+					panel.newSuite(1, "./"+strings.Repeat("é§", 40), 1).begin()
+					panel.redraw()
+					Ω(panelRows()).Should(Equal(3), screen.Screen())
+				})
+
+				It("gives every rune the panel draws two columns", func() {
+					for _, r := range "●•…·" {
+						Ω(cells(r)).Should(Equal(2), string(r))
+					}
+					for _, r := range ambiguousOnScreen {
+						Ω(cells(r)).Should(BeNumerically(">=", screen.runeWidth(r)), string(r))
+					}
+				})
+			})
+
+			It("draws a control character in a label or the plan's name as a space", func() {
+				panel = newPlanPanel("night\tbuild\n\x1b[2J", 8, 3, screen, screen, size, func() time.Time { return now })
+				s = panel.newSuite(0, "./a\tb\n\x1b[2J\u009bX", 1)
+				s.begin()
+				s.suiteOutput().Stdout.Write([]byte("last\x00line\u009b\n"))
+				for range 3 {
+					panel.redraw()
+				}
+				lines := strings.Split(screen.Screen(), "\n")
+				Ω(lines).Should(HaveLen(2), screen.Screen())
+				Ω(lines[0]).Should(HavePrefix("  ● ./a b  [2J X   1 proc     0:00   last"))
+				Ω(lines[1]).Should(HavePrefix("  plan night build  [2J   1 running"))
 			})
 
 			It("redraws after the terminal narrows", func() {
@@ -684,6 +775,80 @@ var _ = Describe("The plan panel", func() {
 			Eventually(screen.Screen).Should(Equal("from the CLI\na one\na two"))
 		})
 
+		It("draws no frame it drew before an interrupt, after the interrupt, when the interrupt arrives while it prints", func() {
+			terminal := &stallingTerminal{screen: screen, marker: "BIG", release: make(chan struct{})}
+			panel.stdout, panel.stderr = terminal, terminal
+			panel.start()
+			DeferCleanup(panel.close)
+			a, b := panel.newSuite(0, "./a", 1), panel.newSuite(1, "./b", 1)
+			a.begin()
+			b.begin()
+			Eventually(screen.Screen).Should(ContainSubstring("plan test"))
+
+			b.suiteOutput().Stdout.Write([]byte("BIG\n" + strings.Repeat("a long finished suite\n", 1000)))
+			b.finish(false)
+			Eventually(terminal.stalled.Load).Should(BeTrue())
+			panel.interrupt()
+			close(terminal.release)
+
+			Eventually(screen.Screen).Should(And(HavePrefix("BIG\n"), HaveSuffix("a long finished suite")))
+			Consistently(screen.Screen, 3*planPanelRedrawInterval).ShouldNot(ContainSubstring("plan test"))
+			writes := terminal.written()
+			after := slices.IndexFunc(writes, func(w string) bool { return strings.Contains(w, "BIG") })
+			Ω(after).Should(BeNumerically(">=", 0))
+			for _, w := range writes[after+1:] {
+				Ω(w).ShouldNot(ContainSubstring("plan test"), "a frame drawn after the interrupt")
+			}
+		})
+
+		Describe("when the terminal never reads again", func() {
+			var terminal *blockingTerminal
+			var abandon chan struct{}
+			var release func()
+
+			BeforeEach(func() {
+				terminal = &blockingTerminal{screen: screen, released: make(chan struct{})}
+				abandon = make(chan struct{})
+				panel.stdout, panel.stderr, panel.abandon = terminal, terminal, abandon
+				var once sync.Once
+				release = func() { once.Do(func() { close(terminal.released) }) }
+				DeferCleanup(func() {
+					release()
+					Eventually(panel.finished).Should(BeClosed())
+				})
+				panel.start()
+				a := panel.newSuite(0, "./a", 1)
+				a.begin()
+				Eventually(terminal.blocked.Load).Should(BeTrue())
+				a.suiteOutput().Stdout.Write([]byte("a one\n"))
+				a.finish(false)
+			})
+
+			It("waits for what it still owes while the CLI has not given up on the terminal, and stops waiting when it has", func() {
+				closed := make(chan struct{})
+				go func() {
+					defer close(closed)
+					panel.close()
+				}()
+				Consistently(closed, 3*planPanelRedrawInterval).ShouldNot(BeClosed())
+				close(abandon)
+				Eventually(closed).Should(BeClosed())
+			})
+
+			It("prints nothing more once it has stopped waiting", func() {
+				closed := make(chan struct{})
+				go func() {
+					defer close(closed)
+					panel.close()
+				}()
+				close(abandon)
+				Eventually(closed).Should(BeClosed())
+				release()
+				Eventually(panel.finished).Should(BeClosed())
+				Ω(screen.Screen()).ShouldNot(ContainSubstring("a one"))
+			})
+		})
+
 		It("clears itself when it closes, and prints what a suite still holds", func() {
 			panel.start()
 			s := panel.newSuite(0, "./a", 1)
@@ -745,7 +910,7 @@ var _ = Describe("The plan panel", func() {
 			Ω(planPanelWanted(plan, lookupEnv, true)).Should(BeFalse())
 		})
 
-		DescribeTable("GINKGO_NO_PANEL turns it off with any value but 0 or false",
+		DescribeTable("GINKGO_NO_PANEL turns it off with any value, trimmed, but empty, 0, or false in any case",
 			func(value string, wanted bool) {
 				env["GINKGO_NO_PANEL"] = value
 				Ω(planPanelWanted(plan, lookupEnv, true)).Should(Equal(wanted))
@@ -757,6 +922,12 @@ var _ = Describe("The plan panel", func() {
 			Entry(nil, "0", true),
 			Entry(nil, "false", true),
 			Entry(nil, "FALSE", true),
+			Entry(nil, "False", true),
+			Entry(nil, " 0 ", true),
+			Entry(nil, " false\t", true),
+			Entry(nil, "  ", true),
+			Entry(nil, "00", false),
+			Entry(nil, "no", false),
 		)
 
 		It("draws none when the plan sets panel to false", func() {

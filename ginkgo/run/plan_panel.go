@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/onsi/ginkgo/v2/formatter"
@@ -63,12 +64,14 @@ type planPanel struct {
 	stdout, stderr io.Writer
 	// sharedStderr is set when stderr writes to the terminal stdout does, so that what it prints moves the same cursor
 	sharedStderr bool
-	size         func() (int, int)
-	now          func() time.Time
-	f            formatter.Formatter
-	name         string
-	maxProcs     int
-	total        int
+	// abandon, once closed, ends close's wait for the renderer.  A nil one never closes.
+	abandon  <-chan struct{}
+	size     func() (int, int)
+	now      func() time.Time
+	f        formatter.Formatter
+	name     string
+	maxProcs int
+	total    int
 
 	lock   sync.Mutex
 	suites []*panelSuite
@@ -78,6 +81,7 @@ type planPanel struct {
 	// outbox is what waits to print above the panel, in order
 	outbox        []panelWrite
 	off, closing  bool
+	abandoned     bool
 	wake          chan struct{}
 	finished      chan struct{}
 	started, shut bool
@@ -158,7 +162,14 @@ func (p *planPanel) close() {
 	p.lock.Unlock()
 	if started {
 		p.wakeRenderer()
-		<-p.finished
+		select {
+		case <-p.finished:
+		case <-p.abandon:
+			// a terminal that has stopped reading holds the renderer for good, and the CLI has to finish without what it still owes
+			p.lock.Lock()
+			p.abandoned = true
+			p.lock.Unlock()
+		}
 		return
 	}
 	for !p.redraw() {
@@ -206,6 +217,10 @@ func (w panelCLIWriter) Write(data []byte) (int, error) {
 // has closed and has nothing left to print.
 func (p *planPanel) redraw() bool {
 	p.lock.Lock()
+	if p.abandoned {
+		p.lock.Unlock()
+		return true
+	}
 	outbox := p.outbox
 	p.outbox = nil
 	var lines []string
@@ -220,9 +235,12 @@ func (p *planPanel) redraw() bool {
 		p.erase()
 	}
 	for _, w := range outbox {
+		if p.isAbandoned() {
+			return true
+		}
 		p.emit(w)
 	}
-	if len(lines) > 0 && frame != p.frame {
+	if len(lines) > 0 && frame != p.frame && p.drawable() {
 		p.draw(lines, frame)
 	}
 	if !closing {
@@ -231,6 +249,20 @@ func (p *planPanel) redraw() bool {
 	p.lock.Lock()
 	defer p.lock.Unlock()
 	return len(p.outbox) == 0
+}
+
+func (p *planPanel) isAbandoned() bool {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+	return p.abandoned
+}
+
+// drawable reports whether the panel may still be drawn.  The renderer asks after it has printed, which can take long enough for an interrupt to
+// arrive.
+func (p *planPanel) drawable() bool {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+	return !p.off && !p.closing && !p.abandoned
 }
 
 func (p *planPanel) emit(w panelWrite) {
@@ -414,8 +446,16 @@ func (s *panelSuite) render(f formatter.Formatter, width, labelWidth int, now ti
 		return line.String()
 	}
 	count := fmt.Sprintf("(%d of %d)", s.progress.ran(), s.progress.total)
-	if room := line.room - 3 - 3 - len(count); room > 0 && len(s.progress.marks) > 0 {
-		marks := s.progress.marks[max(0, len(s.progress.marks)-room):]
+	room := line.room - 3 - 3 - len(count)
+	first := len(s.progress.marks)
+	for first > 0 {
+		_, denoter := specMarkStyle(s.progress.marks[first-1])
+		if room -= displayWidth(denoter); room < 0 {
+			break
+		}
+		first -= 1
+	}
+	if marks := s.progress.marks[first:]; len(marks) > 0 {
 		line.add("", "   ")
 		for start := 0; start < len(marks); {
 			end := start
@@ -510,10 +550,21 @@ func (l *panelLine) add(color, text string) {
 	if l.room <= 0 || text == "" {
 		return
 	}
+	text = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, text)
 	if displayWidth(text) > l.room {
+		ellipsis := cells('…')
+		if l.room < ellipsis {
+			l.room = 0
+			return
+		}
 		cut, width := 0, 0
 		for i, r := range text {
-			if width+cells(r) > l.room-1 {
+			if width+cells(r) > l.room-ellipsis {
 				cut = i
 				break
 			}
@@ -542,13 +593,13 @@ func displayWidth(s string) int {
 	return width
 }
 
-// cells is how many columns the panel allows a rune.  It is never fewer than a terminal draws: a rune whose width varies between terminals is
-// allowed two, so that no line of the panel can wrap.
+// cells is how many columns the panel allows a rune.  It is never fewer than a terminal draws: a rune whose width varies between terminals, as an
+// East Asian Ambiguous one does, is allowed two, so that no line of the panel can wrap.
 func cells(r rune) int {
 	switch {
-	case r < 0x80, r == '●', r == '•', r == '…', r == '·':
+	case r < 0x80:
 		return 1
-	case runeWidth(r) == 2:
+	case runeWidth(r) == 2, inRanges(ambiguousRunes, r):
 		return 2
 	case r < 0x0300, r >= 0x0370 && r < 0x0530:
 		return 1
@@ -569,15 +620,34 @@ var wideRunes = [][2]rune{
 	{0x1F300, 0x1F64F}, {0x1F680, 0x1F6FF}, {0x1F7E0, 0x1F7EB}, {0x1F90C, 0x1F9FF}, {0x1FA70, 0x1FAFF}, {0x20000, 0x3FFFD},
 }
 
+// ambiguousRunes are the East Asian Ambiguous runes that cells would otherwise allow one column: those below U+0530 that are not combining marks
+var ambiguousRunes = [][2]rune{
+	{0xA1, 0xA1}, {0xA4, 0xA4}, {0xA7, 0xA8}, {0xAA, 0xAA}, {0xAD, 0xAE}, {0xB0, 0xB4}, {0xB6, 0xBA}, {0xBC, 0xBF}, {0xC6, 0xC6}, {0xD0, 0xD0},
+	{0xD7, 0xD8}, {0xDE, 0xE1}, {0xE6, 0xE6}, {0xE8, 0xEA}, {0xEC, 0xED}, {0xF0, 0xF0}, {0xF2, 0xF3}, {0xF7, 0xFA}, {0xFC, 0xFC}, {0xFE, 0xFE},
+	{0x101, 0x101}, {0x111, 0x111}, {0x113, 0x113}, {0x11B, 0x11B}, {0x126, 0x127}, {0x12B, 0x12B}, {0x131, 0x133}, {0x138, 0x138},
+	{0x13F, 0x142}, {0x144, 0x144}, {0x148, 0x14B}, {0x14D, 0x14D}, {0x152, 0x153}, {0x166, 0x167}, {0x16B, 0x16B}, {0x1CE, 0x1CE},
+	{0x1D0, 0x1D0}, {0x1D2, 0x1D2}, {0x1D4, 0x1D4}, {0x1D6, 0x1D6}, {0x1D8, 0x1D8}, {0x1DA, 0x1DA}, {0x1DC, 0x1DC}, {0x251, 0x251},
+	{0x261, 0x261}, {0x2C4, 0x2C4}, {0x2C7, 0x2C7}, {0x2C9, 0x2CB}, {0x2CD, 0x2CD}, {0x2D0, 0x2D0}, {0x2D8, 0x2DB}, {0x2DD, 0x2DD},
+	{0x2DF, 0x2DF}, {0x391, 0x3A1}, {0x3A3, 0x3A9}, {0x3B1, 0x3C1}, {0x3C3, 0x3C9}, {0x401, 0x401}, {0x410, 0x44F}, {0x451, 0x451},
+}
+
+// inRanges reports whether r is in one of the sorted, closed ranges
+func inRanges(ranges [][2]rune, r rune) bool {
+	for _, span := range ranges {
+		if r < span[0] {
+			return false
+		}
+		if r <= span[1] {
+			return true
+		}
+	}
+	return false
+}
+
 // runeWidth is how many columns a terminal draws a rune in: two for the wide ranges, and one for everything else
 func runeWidth(r rune) int {
-	for _, wide := range wideRunes {
-		if r < wide[0] {
-			return 1
-		}
-		if r <= wide[1] {
-			return 2
-		}
+	if inRanges(wideRunes, r) {
+		return 2
 	}
 	return 1
 }

@@ -66,6 +66,11 @@ func AnnounceInterrupts(handler *interrupt_handler.InterruptHandler) {
 	}()
 }
 
+// ChildOutputAbandoned closes when the CLI stops waiting for its children's output after a third interrupt
+func ChildOutputAbandoned() <-chan struct{} {
+	return children.abandon
+}
+
 // ForgetInheritedLifeline keeps a lifeline the CLI itself was handed from reaching the processes it starts
 func ForgetInheritedLifeline() {
 	os.Unsetenv(interrupt_handler.LIFELINE_FD_ENV)

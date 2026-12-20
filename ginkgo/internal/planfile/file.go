@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unicode"
 
 	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
 )
@@ -205,6 +206,9 @@ func (p parser) file(root *node) (*File, error) {
 			for _, c := range m.val.members {
 				if c.key == "" {
 					return nil, p.errorf(c.keyPos, "a plan's name cannot be empty")
+				}
+				if strings.IndexFunc(c.key, unicode.IsControl) >= 0 {
+					return nil, p.errorf(c.keyPos, "plan %q cannot have a control character, such as a tab, a newline or an escape, in its name", c.key)
 				}
 				parsed, err := p.plan(c.key, c.val)
 				if err != nil {

@@ -263,6 +263,7 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 	if r.panelWanted {
 		panel = newPlanPanel(r.plan.name, r.plan.maxProcs, len(queue), formatter.ColorableStdOut, formatter.ColorableStdErr, terminalPanelSize, time.Now)
 		_, _, panel.sharedStderr = terminalSize(os.Stderr)
+		panel.abandon = internal.ChildOutputAbandoned()
 		cliStdout = panel.cliStdout()
 		defer panel.close()
 	}
