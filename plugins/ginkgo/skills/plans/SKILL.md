@@ -5,6 +5,8 @@ description: Use when a repo has or should have a checked-in plan, or to add, ed
 
 # Plans: a checked-in `ginkgo -r -p`
 
+Plans are in beta: the file format, flags and output may still change in a minor release.
+
 `ginkgo -r -p` runs suites one after another, each in parallel. A **plan** runs the same packages and flags by name under one proc budget: small suites run side by side, heavy ones get the machine. Docs: <https://onsi.github.io/ginkgo/#running-plans-shared-configuration-and-concurrent-suites>.
 
 ## The file
@@ -74,14 +76,30 @@ A realistic plan (`ci` shows some of `ginkgo:ci`'s flags):
 - **`--dry-run` previews a plan**: each suite runs in one proc, and packages without Ginkgo specs run no tests.
 - **Packages without Ginkgo specs run with `go test`**, ignoring `--focus`, `--label-filter` and `--fail-on-empty`.
 - **To compare a plan's timing with `ginkgo -r -p`**, use the same CLI: multi-suite runs compile in batches.
-- **Output** is never interleaved. Without the panel (output not a terminal, or `CLAUDECODE` or `CI` set, as for agents; or `GINKGO_NO_PANEL=1`), the earliest-listed running suite streams and the others print whole, the streamer's prefix reprinted after them:
+- **Output** is never interleaved. Without the panel (output not a terminal, or `CLAUDECODE` or `CI` set, as for agents; or `GINKGO_NO_PANEL=1`), a suite running alone streams. Suites running side by side hold their output and print what is new every `--plan-output-interval` (10s; run-wide, so in a plan's `flags` or typed), one chunk per suite under a `[plan] ./pkg · Suite Name · 0:20` line; a finishing suite prints the rest at once under `[plan] … · done · 0:14 · passed`, and a suite left alone prints `[plan] … · streaming · 0:21` and streams. **To read one suite's output**, take the chunks under its `[plan]` lines; `(cont.)` means the previous chunk was cut mid-line and ended with an added newline:
 
   ```
-  Running plan "sample" from /src/shop: max-procs 3
-    ./integration 2 · ./alpha 1
-  [1797797421] Integration Suite - 8/8 specs - 2 procs ••
-  [1797797421] Alpha Suite - 6/6 specs •••••• SUCCESS! 208.616958ms PASS
-  [1797797421] Integration Suite - •••••• SUCCESS! 1.613746s
+  Running plan "sample" from /src/shop: max-procs 4
+    ./integration 2 · ./alpha, ./billing 1
+  [1797808916] Integration Suite - 12/12 specs - 2 procs ••
+  [plan] ./integration · Integration Suite · 0:00 (cont.)
+  ••
+  [plan] ./alpha · Alpha Suite · 0:00
+  [1797808916] Alpha Suite - 6/6 specs •
+  [plan] ./billing · Billing Suite · 0:00
+  [1797808916] Billing Suite - 8/8 specs •
+  [plan] ./integration · Integration Suite · done · 0:01 · passed (cont.)
+  •••••••• SUCCESS! 1.513907s 
+  [plan] ./alpha · Alpha Suite · 0:01 (cont.)
+  •••
+  [plan] ./billing · Billing Suite · 0:01 (cont.)
+  •••
+  [plan] ./alpha · Alpha Suite · done · 0:01 · passed (cont.)
+  •• SUCCESS! 1.8133205s PASS
+  [plan] ./billing · Billing Suite · 0:01 (cont.)
+  ••
+  [plan] ./billing · Billing Suite · streaming · 0:01 (cont.)
+  •• SUCCESS! 2.417042333s PASS
   ```
 
   At a terminal a live panel shows each running suite's progress instead (`"panel": false` turns it off). A summary table, headed by the plan's and the typed flags, and one exit code end the run: 1 if any suite failed, else 0 (or the programmatic-focus code).

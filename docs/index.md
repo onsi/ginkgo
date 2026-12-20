@@ -4066,7 +4066,7 @@ and here's how you run it:
 ginkgo -plan=test
 ```
 
-Ginkgo lines the suites up in a queue, in the order the entries list them, and starts each one once it has compiled and its procs fit under `max-procs`.  Here `./db` comes first and is marked `alone` - say its specs use a fixed port, or a database the other suites also touch, or read the source tree while another suite writes into it - so it runs with nothing beside it.  Then `./integration` starts with 16 procs, and every other suite in the module runs at 4 procs a suite, two at a time beside `./integration` and six at a time once it finishes; `./...` doesn't run `./db` or `./integration` a second time.  The output of two suites is never interleaved: one suite streams as it runs while the others hold theirs and print it whole when they finish.  At an interactive terminal a live panel at the bottom shows each running suite's progress instead, and every suite prints whole as it finishes.  The run ends with one summary table listing each suite with its flags, its procs, how long it took and its result.
+Ginkgo lines the suites up in a queue, in the order the entries list them, and starts each one once it has compiled and its procs fit under `max-procs`.  Here `./db` comes first and is marked `alone` - say its specs use a fixed port, or a database the other suites also touch, or read the source tree while another suite writes into it - so it runs with nothing beside it.  Then `./integration` starts with 16 procs, and every other suite in the module runs at 4 procs a suite, two at a time beside `./integration` and six at a time once it finishes; `./...` doesn't run `./db` or `./integration` a second time.  The output of two suites is never interleaved: a suite running alone streams, and suites running side by side print theirs in chunks, each under a `[plan]` line that names the suite.  At an interactive terminal a live panel at the bottom shows each running suite's progress instead, and every suite prints whole as it finishes.  The run ends with one summary table listing each suite with its flags, its procs, how long it took and its result.
 
 A plan is often the first time your suites run at the same time, and suites that passed one after another can collide over a port, a file or a database that nothing marked as shared.  Run a new plan a few times, with `--randomize-suites` to vary the order within each entry, before you trust it, and mark the suites that collide `alone`.
 
@@ -6214,7 +6214,7 @@ What `flags` may not hold:
 
 Flags are layered, in order: the parent plan, the plan, the entry, and then the flags you type.  When more than one layer sets a flag the last one wins, whatever the value (so `--race=false` turns `--race` off), and a flag that takes a list, like `--focus`, is replaced whole rather than added to.  That means you can narrow any plan from the command line, as in `ginkgo -plan=test --focus=billing -v`.
 
-Flags that apply to the whole run - the report flags, `--output-dir`, `--keep-going`, `--timeout`, `--repeat`, `--until-it-fails`, `--randomize-suites`, `--compilers`, and the Go build and profile flags such as `--race`, `--cover` and `--tags` - can be set in a plan's `flags` or typed, but not in an entry's `flags`.
+Flags that apply to the whole run - the report flags, `--output-dir`, `--keep-going`, `--timeout`, `--repeat`, `--until-it-fails`, `--randomize-suites`, `--compilers`, `--plan-output-interval`, and the Go build and profile flags such as `--race`, `--cover` and `--tags` - can be set in a plan's `flags` or typed, but not in an entry's `flags`.
 
 `ginkgo -plan` refuses package arguments, and `-plan` and `-plan-proc-scale` can only be typed.  `ginkgo watch` and `ginkgo build` don't accept `-plan` or `-plan-proc-scale`.
 
@@ -6246,18 +6246,34 @@ Each suite runs as `ginkgo` runs one suite: in series when its `procs` is 1 and 
 
 #### Output and Exit Codes
 
-The earliest-listed suite that is running streams its output as it runs.  The others hold theirs and print it whole when they finish, so the output of two suites is never interleaved.  A suite that finishes while another streams prints on a line of its own, and when that interrupts the streaming suite's line, what the streaming suite prints next starts with the `[seed] Suite Name - ` prefix its own output began with, so it is attributed to it.  Only the default succinct output has that prefix; with `-v`, the line break is all that is added.  A package without Ginkgo specs, which `go test` runs and which prints no prefix, has a `[go test] ./its/package` line printed before its first line, whether it streams or prints whole.  When the streaming suite finishes, the earliest-listed suite still running prints what it has held so far and streams from then on.
+While one suite runs, it streams its output as it would without a plan.  While two or more run, each holds its output, and every `--plan-output-interval` (`10s` by default) Ginkgo prints, in queue order, what each has printed since its last chunk, as one chunk under a line that names the suite and its time so far: `[plan] ./pkg · Suite Name · 0:20`.  A suite that finishes prints the rest at once, under `[plan] ./pkg · Suite Name · done · 0:14 · passed`, and a suite left running alone prints what it held, then `[plan] ./pkg · Suite Name · streaming · 0:21`, and streams.  So the output of two suites is never interleaved, and dropping the `[plan]` lines leaves each suite's output whole: a chunk that stops mid-line is ended with a newline, and the suite's next `[plan]` line ends in `(cont.)`.  The `[plan]` line of a package without Ginkgo specs names just the package.  An interrupt prints what every suite holds at once, and each suite prints the rest when it finishes.  A plan whose suites can never run at once prints no `[plan]` line.
 
-Here is what a plan that runs `./integration` at 2 procs beside `./alpha` at 1, with `"flags": ["--randomize-all"]`, prints when stdout isn't a terminal.  After the start line, `./integration` streams, `./alpha` prints whole when it finishes, and what `./integration` prints next starts with its prefix again; the summary table follows its header:
+Here is what a plan that runs `./integration` at 2 procs beside `./alpha` and `./billing` at 1, with `"flags": ["--randomize-all"]`, prints when stdout isn't a terminal, run with `--no-color --plan-output-interval=1s`.  `./integration` streams until the others start, and `./billing` streams once it runs alone; the summary table follows its header:
 
 ```
-Running plan "sample" from /src/shop: max-procs 3
-  ./integration 2 · ./alpha 1
-[1797797421] Integration Suite - 8/8 specs - 2 procs ••
-[1797797421] Alpha Suite - 6/6 specs •••••• SUCCESS! 208.616958ms PASS
-[1797797421] Integration Suite - •••••• SUCCESS! 1.613746s
+Running plan "sample" from /src/shop: max-procs 4
+  ./integration 2 · ./alpha, ./billing 1
+[1797808916] Integration Suite - 12/12 specs - 2 procs ••
+[plan] ./integration · Integration Suite · 0:00 (cont.)
+••
+[plan] ./alpha · Alpha Suite · 0:00
+[1797808916] Alpha Suite - 6/6 specs •
+[plan] ./billing · Billing Suite · 0:00
+[1797808916] Billing Suite - 8/8 specs •
+[plan] ./integration · Integration Suite · done · 0:01 · passed (cont.)
+•••••••• SUCCESS! 1.513907s 
+[plan] ./alpha · Alpha Suite · 0:01 (cont.)
+•••
+[plan] ./billing · Billing Suite · 0:01 (cont.)
+•••
+[plan] ./alpha · Alpha Suite · done · 0:01 · passed (cont.)
+•• SUCCESS! 1.8133205s PASS
+[plan] ./billing · Billing Suite · 0:01 (cont.)
+••
+[plan] ./billing · Billing Suite · streaming · 0:01 (cont.)
+•• SUCCESS! 2.417042333s PASS
 
-Plan "sample" · plan flags: --randomize-all
+Plan "sample" · plan flags: --randomize-all · typed: --no-color --plan-output-interval=1s
 ```
 
 A plan draws no panel when stdout isn't a terminal, when `CI` or `CLAUDECODE` is set, when color is off, or when you turn it off with `GINKGO_NO_PANEL=1` or `"panel": false` in the plan: its output is then as described above.  Otherwise, on an interactive terminal that the details below don't rule out, a plan whose suites can run beside each other draws a live panel at the bottom of the terminal, and every suite holds its output and prints it whole, above the panel, when it finishes.  The panel has a line for each running suite, in queue order: a dot that turns red once the suite has a failure, the suite, its procs, how long it has been running, a mark for each of its most recent specs (`•` passed, `F` failed, `P` pending, `S` skipped) and how many of the specs it will run have passed or failed so far, as `(12 of 40)`.  A package without Ginkgo specs shows the last line it printed instead.  A closing line counts the suites running, queued, done and failed, and the procs in use.  The panel works at any verbosity, `-v` and `-vv` included.  It clears at the first interrupt, leaving each suite to print whole as it finishes, and it clears before the summary table.  The details:
