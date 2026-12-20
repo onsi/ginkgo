@@ -460,7 +460,7 @@ func spacedValueHint(words []string) string {
 			continue
 		}
 		example := word
-		if i > 0 && strings.HasPrefix(words[i-1], "-") && !strings.Contains(words[i-1], "=") {
+		if i > 0 && !strings.HasPrefix(word, "-") && strings.HasPrefix(words[i-1], "-") && !strings.Contains(words[i-1], "=") {
 			example = words[i-1] + "=" + word
 		}
 		return fmt.Sprintf(" (a value with spaces is one element: %q)", example)

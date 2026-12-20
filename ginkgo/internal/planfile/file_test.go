@@ -44,6 +44,8 @@ var _ = Describe("Parse", func() {
 		Ω(err).Should(MatchError(ContainSubstring(`write "flags": ["--exec=sudo -E", "--race"] (a value with spaces is one element: "--exec=sudo -E")`)))
 		_, err = parse(`{"plans": {"a": {"flags": "--focus=\"a b\""}}}`)
 		Ω(err).Should(MatchError(ContainSubstring(`write "flags": ["--focus=a b"] (a value with spaces is one element: "--focus=a b")`)))
+		_, err = parse(`{"plans": {"a": {"flags": "--randomize-all --label-filter='!slow && !flaky'"}}}`)
+		Ω(err).Should(MatchError(ContainSubstring(`write "flags": ["--randomize-all", "--label-filter=!slow && !flaky"] (a value with spaces is one element: "--label-filter=!slow && !flaky")`)))
 	})
 
 	It("does not mention a value with spaces when the string holds none", func() {
