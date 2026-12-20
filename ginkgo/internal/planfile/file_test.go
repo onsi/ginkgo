@@ -37,6 +37,11 @@ var _ = Describe("Parse", func() {
 		Ω(file.Names()).Should(Equal([]string{"test"}))
 	})
 
+	It("lets env set other GINKGO_LIFELINE_ variables", func() {
+		_, err := parse(`{"plans": {"a": {"env": {"GINKGO_LIFELINE_MODE": "x"}, "run": [{"packages": ["./x"], "procs": 1, "env": {"GINKGO_LIFELINE_FDS": "y"}}]}}}`)
+		Ω(err).ShouldNot(HaveOccurred())
+	})
+
 	DescribeTable("reports errors at the line and column of the offending text",
 		func(src string, at string, message string) {
 			_, err := parse(src)
@@ -70,7 +75,8 @@ var _ = Describe("Parse", func() {
 		Entry("a duplicate plans key", `{"plans": {}, "plans": {}}`, `"plans": {}}`, `duplicate key "plans"`),
 		Entry("a duplicate plan key", `{"plans": {"a": {"max-procs": 1, "max-procs": 2}}}`, `"max-procs": 2`, `duplicate key "max-procs"`),
 		Entry("a duplicate entry key", `{"plans": {"a": {"run": [{"packages": ["./x"], "procs": 1, "procs": 2}]}}}`, `"procs": 2`, `duplicate key "procs"`),
-		Entry("a lifeline variable in env", `{"plans": {"a": {"run": [{"packages": ["./x"], "procs": 1, "env": {"GINKGO_LIFELINE_FD": "3"}}]}}}`, `"GINKGO_LIFELINE_FD"`, `env cannot set "GINKGO_LIFELINE_FD": Ginkgo sets GINKGO_LIFELINE_ variables itself`),
+		Entry("a lifeline variable in env", `{"plans": {"a": {"run": [{"packages": ["./x"], "procs": 1, "env": {"GINKGO_LIFELINE_FD": "3"}}]}}}`, `"GINKGO_LIFELINE_FD"`, `env cannot set "GINKGO_LIFELINE_FD": Ginkgo sets GINKGO_LIFELINE_FD and GINKGO_LIFELINE_ID itself`),
+		Entry("the lifeline's id in env", `{"plans": {"a": {"run": [{"packages": ["./x"], "procs": 1, "env": {"ginkgo_lifeline_id": "1:2"}}]}}}`, `"ginkgo_lifeline_id"`, `env cannot set "ginkgo_lifeline_id": Ginkgo sets GINKGO_LIFELINE_FD and GINKGO_LIFELINE_ID itself`),
 		Entry("a duplicate env key", `{"plans": {"a": {"env": {"X": "1", "X": "2"}}}}`, `"X": "2"`, `duplicate key "X"`),
 		Entry("a lone comma in an object", `{"plans": {,}}`, ",}", "unexpected ','"),
 		Entry("a lone comma in an array", `{"plans": {"a": {"run": [,]}}}`, ",]", "unexpected ','"),

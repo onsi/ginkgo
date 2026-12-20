@@ -491,15 +491,18 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 	mergeProfiles := func(suite *TestSuite, out io.Writer) {
 		profileError(suite, out, "Failed to collect Go coverage data", goCoverDataErr)
 
+		dropStale := func(procProfiles []string) {
+			if suite.inPlan || cliInterruptLevel() > interrupt_handler.InterruptLevelUninterrupted {
+				for _, procProfile := range procProfiles {
+					suite.removeIfStale(procProfile)
+				}
+			}
+		}
 		if len(coverProfiles) > 0 {
 			if suite.HasProgrammaticFocus {
 				fmt.Fprintln(out, "coverage: no coverfile was generated because specs are programmatically focused")
 			} else {
-				if suite.inPlan || cliInterruptLevel() > interrupt_handler.InterruptLevelUninterrupted {
-					for _, procProfile := range coverProfiles {
-						suite.removeIfStale(procProfile)
-					}
-				}
+				dropStale(coverProfiles)
 				coverProfile := AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, *suite, cliConfig, 0)
 				if err := MergeAndCleanupCoverProfiles(coverProfiles, coverProfile); !profileError(suite, out, "Failed to combine cover profiles", err) {
 					if coverage, err := GetCoverageFromCoverProfile(coverProfile); !profileError(suite, out, "Failed to compute coverage", err) {
@@ -516,6 +519,7 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 			if suite.HasProgrammaticFocus {
 				fmt.Fprintln(out, "no block profile was generated because specs are programmatically focused")
 			} else {
+				dropStale(blockProfiles)
 				blockProfile := AbsPathForGeneratedAsset(goFlagsConfig.BlockProfile, *suite, cliConfig, 0)
 				profileError(suite, out, "Failed to combine blockprofiles", MergeProfiles(blockProfiles, blockProfile))
 			}
@@ -524,6 +528,7 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 			if suite.HasProgrammaticFocus {
 				fmt.Fprintln(out, "no cpu profile was generated because specs are programmatically focused")
 			} else {
+				dropStale(cpuProfiles)
 				cpuProfile := AbsPathForGeneratedAsset(goFlagsConfig.CPUProfile, *suite, cliConfig, 0)
 				profileError(suite, out, "Failed to combine cpuprofiles", MergeProfiles(cpuProfiles, cpuProfile))
 			}
@@ -532,6 +537,7 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 			if suite.HasProgrammaticFocus {
 				fmt.Fprintln(out, "no mem profile was generated because specs are programmatically focused")
 			} else {
+				dropStale(memProfiles)
 				memProfile := AbsPathForGeneratedAsset(goFlagsConfig.MemProfile, *suite, cliConfig, 0)
 				profileError(suite, out, "Failed to combine memprofiles", MergeProfiles(memProfiles, memProfile))
 			}
@@ -540,6 +546,7 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 			if suite.HasProgrammaticFocus {
 				fmt.Fprintln(out, "no mutex profile was generated because specs are programmatically focused")
 			} else {
+				dropStale(mutexProfiles)
 				mutexProfile := AbsPathForGeneratedAsset(goFlagsConfig.MutexProfile, *suite, cliConfig, 0)
 				profileError(suite, out, "Failed to combine mutexprofiles", MergeProfiles(mutexProfiles, mutexProfile))
 			}

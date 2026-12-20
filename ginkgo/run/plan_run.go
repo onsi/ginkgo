@@ -31,6 +31,7 @@ type planRunner struct {
 	interruptHandler *interrupt_handler.InterruptHandler
 	additionalArgs   []string
 	terminal         *internal.PlanOutput
+	removeSnapshots  func()
 }
 
 type planEventKind int
@@ -54,7 +55,9 @@ func runPlan(plan *selectedPlan, flags types.GinkgoFlagSet, interruptHandler *in
 		plan:             plan,
 		interruptHandler: interruptHandler,
 		additionalArgs:   additionalArgs,
+		removeSnapshots:  func() {},
 	}
+	defer func() { r.removeSnapshots() }()
 	r.vet()
 	r.run()
 }
@@ -82,6 +85,14 @@ func (r *planRunner) vet() {
 		vet(fmt.Sprintf("plan %q run entry %d: ", r.plan.name, entry.number), &entry.planConfig)
 	}
 	command.AbortIfErrors("Ginkgo detected configuration issues:", errors)
+
+	configs := []*types.SuiteConfig{&r.plan.base.suiteConfig}
+	for _, entry := range r.plan.entries {
+		configs = append(configs, &entry.suiteConfig)
+	}
+	var err error
+	r.removeSnapshots, err = internal.SnapshotFocusFailures(configs...)
+	command.AbortIfError("Could not copy the --focus-failures report:", err)
 }
 
 func (r *planRunner) run() {
@@ -106,6 +117,7 @@ func (r *planRunner) run() {
 	}
 	suites := planSuites(queue)
 	internal.AssignReportPrefixes(suites)
+	internal.PrefixCollidingReports(suites, base.cliConfig, base.reporterConfig)
 	scheduled := make([]internal.PlanScheduleSuite, len(queue))
 	for i := range queue {
 		// suites that run side by side must not share a profile's name, and the report prefix differs from the usual name only where names collide

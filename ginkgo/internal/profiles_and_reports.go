@@ -46,7 +46,47 @@ func AbsPathForGeneratedReport(reportName string, suite TestSuite, cliConfig typ
 		outputDir, _ := filepath.Abs(cliConfig.OutputDir)
 		return filepath.Join(outputDir, prefix+reportName)
 	}
-	return filepath.Join(suite.AbsPath(), reportName)
+	path := filepath.Join(suite.AbsPath(), reportName)
+	if suite.collidingReports.has(reportName) {
+		return filepath.Join(filepath.Dir(path), prefix+filepath.Base(path))
+	}
+	return path
+}
+
+type collidingReports struct {
+	names map[string]bool
+}
+
+func (c *collidingReports) has(name string) bool {
+	return c != nil && c.names[name]
+}
+
+// PrefixCollidingReports has the plan's suites whose reports would land on one path, as relative paths that leave the suites' directories can,
+// name theirs with their report prefix
+func PrefixCollidingReports(suites TestSuites, cliConfig types.CLIConfig, reporterConfig types.ReporterConfig) {
+	for _, name := range []string{reporterConfig.JSONReport, reporterConfig.GoJSONReport, reporterConfig.JUnitReport, reporterConfig.TeamcityReport} {
+		if name == "" {
+			continue
+		}
+		byPath := map[string][]int{}
+		for idx, suite := range suites {
+			if suite.IsGinkgo && !suite.State.Is(TestSuiteStateSkippedByFilter) {
+				path := AbsPathForGeneratedReport(name, suite, cliConfig)
+				byPath[path] = append(byPath[path], idx)
+			}
+		}
+		for _, indices := range byPath {
+			if len(indices) < 2 {
+				continue
+			}
+			for _, idx := range indices {
+				if suites[idx].collidingReports == nil {
+					suites[idx].collidingReports = &collidingReports{names: map[string]bool{}}
+				}
+				suites[idx].collidingReports.names[name] = true
+			}
+		}
+	}
 }
 
 var reportScratch struct {

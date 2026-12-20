@@ -109,8 +109,9 @@ func ResetChildren() {
 	children = &childProcesses{live: map[*exec.Cmd]*child{}, abandon: make(chan struct{})}
 }
 
-func StartChild(cmd *exec.Cmd) error   { return startChild(cmd, false) }
-func WaitForChild(cmd *exec.Cmd) error { return waitForChild(cmd) }
+func StartChild(cmd *exec.Cmd) error             { return startChild(cmd, false) }
+func StartChildWithLifeline(cmd *exec.Cmd) error { return startChild(cmd, true) }
+func WaitForChild(cmd *exec.Cmd) error           { return waitForChild(cmd) }
 
 var ExitSignalFor = exitSignalFor
 

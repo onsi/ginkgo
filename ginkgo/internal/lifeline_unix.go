@@ -33,9 +33,14 @@ func attachLifeline(cmd *exec.Cmd, ch *child) {
 	if env == nil {
 		env = cmd.Environ()
 	}
-	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, LIFELINE_ENV_PREFIX) })
+	env = slices.DeleteFunc(slices.Clone(env), isLifelineVar)
 	cmd.Env = append(env, interrupt_handler.LIFELINE_FD_ENV+"="+strconv.Itoa(fd), interrupt_handler.LIFELINE_ID_ENV+"="+id)
 	ch.lifeline, ch.lifelineChildEnd = w, r
+}
+
+func isLifelineVar(kv string) bool {
+	name, _, _ := strings.Cut(kv, "=")
+	return name == interrupt_handler.LIFELINE_FD_ENV || name == interrupt_handler.LIFELINE_ID_ENV
 }
 
 var ignoredAtStart = map[syscall.Signal]bool{}

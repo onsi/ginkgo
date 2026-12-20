@@ -465,6 +465,43 @@ var _ = Describe("Running a Plan with -plan", func() {
 				Ω(ran).Should(HaveLen(1))
 				Ω(ran[0].LeafNodeText).Should(Equal("fails"))
 			})
+
+			It("focuses a later suite's failures after an earlier suite has replaced the report that recorded them", func() {
+				fm.WriteFile("plan", "root_suite_test.go", "package root_test\n\nimport (\n\t\"testing\"\n\n\t. \"github.com/onsi/ginkgo/v2\"\n\t. \"github.com/onsi/gomega\"\n)\n\nfunc TestRoot(t *testing.T) {\n\tRegisterFailHandler(Fail)\n\tRunSpecs(t, \"Root Suite\")\n}\n\nvar _ = It(\"passes\", func() {})\n")
+				fm.WriteFile("plan", "alpha/fails_test.go", "package alpha_test\n\nimport . \"github.com/onsi/ginkgo/v2\"\n\nvar _ = It(\"fails\", func() { Fail(\"always\") })\n")
+				writePlan(map[string]any{"max-procs": 1, "run": []any{entry(1, ".", "./alpha")}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--keep-going", "--json-report=report.json")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+
+				session = startGinkgo(fm.PathTo("plan"), "-plan=p", "--keep-going", "--focus-failures=report.json", "--json-report=report.json")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				Ω(string(session.Out.Contents())).Should(MatchRegexp(summaryRow("./alpha", 1, "FAILED")))
+				reports := fm.LoadJSONReports("plan", "report.json")
+				Ω(reports).Should(HaveLen(2))
+				Ω(reports[1].SuiteDescription).Should(Equal("Alpha Suite"))
+				ran := reports[1].SpecReports.WithState(types.SpecStateFailed | types.SpecStatePassed)
+				Ω(ran).Should(HaveLen(1))
+				Ω(ran[0].LeafNodeText).Should(Equal("fails"))
+				Ω(ran[0].State).Should(Equal(types.SpecStateFailed))
+			})
+
+			It("gives suites whose relative report paths would land on the same file distinct names, and leaves the others' alone", func() {
+				writePlan(map[string]any{"max-procs": 2, "run": []any{entry(1, "./alpha", "./beta")}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--json-report=../reports/result.json", "--junit-report=junit.xml", "--keep-separate-reports")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(fm.ListDir("plan", "reports")).Should(ConsistOf("alpha_result.json", "beta_result.json"))
+				Ω(fm.LoadJSONReports("plan", "reports/alpha_result.json")[0].SuiteDescription).Should(Equal("Alpha Suite"))
+				Ω(fm.LoadJSONReports("plan", "reports/beta_result.json")[0].SuiteDescription).Should(Equal("Beta Suite"))
+				Ω(fm.PathTo("plan", "alpha", "junit.xml")).Should(BeAnExistingFile())
+				Ω(fm.PathTo("plan", "beta", "junit.xml")).Should(BeAnExistingFile())
+
+				session = startGinkgo(fm.PathTo("plan"), "-plan=p", "--json-report=../reports/merged.json")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				reports := fm.LoadJSONReports("reports", "merged.json")
+				Ω(reports).Should(HaveLen(2))
+				Ω([]string{reports[0].SuiteDescription, reports[1].SuiteDescription}).Should(ConsistOf("Alpha Suite", "Beta Suite"))
+				Ω(fm.ListDir("plan", "reports")).Should(ConsistOf("alpha_result.json", "beta_result.json"), "the merge removes the suites' own reports")
+			})
 		})
 
 		Describe("plain go test packages", func() {

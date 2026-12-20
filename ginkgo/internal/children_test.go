@@ -54,6 +54,39 @@ var _ = Describe("The processes the CLI starts", func() {
 	})
 })
 
+var _ = Describe("The lifeline's environment variables", func() {
+	BeforeEach(func() {
+		ResetChildren()
+		DeferCleanup(ResetChildren)
+	})
+
+	It("forgets only the lifeline's own variables of those the CLI inherited", func() {
+		GinkgoT().Setenv("GINKGO_LIFELINE_FD", "7")
+		GinkgoT().Setenv("GINKGO_LIFELINE_ID", "1:2")
+		GinkgoT().Setenv("GINKGO_LIFELINE_MODE", "kept")
+		ForgetInheritedLifeline()
+		_, found := os.LookupEnv("GINKGO_LIFELINE_FD")
+		Ω(found).Should(BeFalse())
+		_, found = os.LookupEnv("GINKGO_LIFELINE_ID")
+		Ω(found).Should(BeFalse())
+		Ω(os.Getenv("GINKGO_LIFELINE_MODE")).Should(Equal("kept"))
+	})
+
+	It("replaces only the lifeline's own variables in the environment of a suite's process", func() {
+		cmd := exec.Command("env")
+		cmd.Env = append(os.Environ(), "GINKGO_LIFELINE_FD=7", "GINKGO_LIFELINE_ID=1:2", "GINKGO_LIFELINE_MODE=kept")
+		output := &bytes.Buffer{}
+		cmd.Stdout = output
+		Ω(StartChildWithLifeline(cmd)).Should(Succeed())
+		Ω(WaitForChild(cmd)).Should(Succeed())
+		lines := strings.Split(output.String(), "\n")
+		Ω(lines).Should(ContainElement("GINKGO_LIFELINE_FD=3"))
+		Ω(lines).ShouldNot(ContainElement("GINKGO_LIFELINE_FD=7"))
+		Ω(lines).ShouldNot(ContainElement("GINKGO_LIFELINE_ID=1:2"))
+		Ω(lines).Should(ContainElement("GINKGO_LIFELINE_MODE=kept"))
+	})
+})
+
 var _ = Describe("Ending an interrupted run", func() {
 	BeforeEach(func() {
 		ResetExitSignal()

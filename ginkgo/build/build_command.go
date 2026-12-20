@@ -3,12 +3,11 @@ package build
 import (
 	"fmt"
 	"os"
-	"os/signal"
 	"path"
-	"syscall"
 
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
 	"github.com/onsi/ginkgo/v2/ginkgo/internal"
+	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
@@ -43,10 +42,13 @@ func buildSpecs(args []string, cliConfig types.CLIConfig, goFlagsConfig types.Go
 		command.AbortWith("Found no test suites")
 	}
 
+	interruptHandler := interrupt_handler.NewInterruptHandler(nil)
+	defer interruptHandler.Stop()
+	internal.AnnounceInterrupts(interruptHandler)
 	internal.VerifyCLIAndFrameworkVersion(suites)
 
 	opc := internal.NewOrderedParallelCompiler(cliConfig.ComputedNumCompilers())
-	opc.StopOnClose(interrupted())
+	opc.StopOnClose(interrupted(interruptHandler))
 	opc.StartCompiling(suites, goFlagsConfig, true, os.Stdout)
 
 	for {
@@ -82,13 +84,12 @@ func buildSpecs(args []string, cliConfig types.CLIConfig, goFlagsConfig types.Go
 	}
 }
 
-func interrupted() <-chan any {
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-	c := make(chan any)
-	go func() {
-		<-signals
-		close(c)
-	}()
-	return c
+func interrupted(handler *interrupt_handler.InterruptHandler) <-chan any {
+	status := handler.Status()
+	if !status.Interrupted() {
+		return status.Channel
+	}
+	closed := make(chan any)
+	close(closed)
+	return closed
 }

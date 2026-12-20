@@ -193,8 +193,9 @@ func hasRelativeCFlag(words []string) bool {
 // nonPathValueFlags are external linker flags whose next word is not a path.
 var nonPathValueFlags = map[string]bool{"-z": true, "-framework": true, "-arch": true}
 
-// hasRelativeLinkerArg reports whether external linker arguments name a directory, archive, object or library relative
-// to the directory the link runs in.  -Wl, arguments are split at their commas, as the compiler driver splits them.
+// hasRelativeLinkerArg reports whether external linker arguments name a directory, archive, object, library or other
+// file relative to the directory the link runs in.  -Wl, arguments are split at their commas, as the compiler driver
+// splits them.  Any -opt=VALUE whose VALUE may be a relative path counts, the word after -Xlinker included.
 func hasRelativeLinkerArg(words []string) bool {
 	expanded := []string{}
 	for _, word := range words {
@@ -220,7 +221,10 @@ func hasRelativeLinkerArg(words []string) bool {
 			continue
 		}
 		name, value, hasValue := strings.Cut(strings.TrimLeft(word, "-"), "=")
-		if (name == "rpath" || name == "rpath-link") && hasValue && isRelativePath(value) {
+		if !hasValue || !isRelativePath(value) {
+			continue
+		}
+		if name == "rpath" || name == "rpath-link" || strings.ContainsAny(value, `/.\`) {
 			return true
 		}
 	}

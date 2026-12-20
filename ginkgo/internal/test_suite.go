@@ -90,6 +90,7 @@ type TestSuite struct {
 
 	// deferredProfiles merges the profiles of a suite that ran when the CLI was interrupted
 	deferredProfiles *deferredProfiles
+	collidingReports *collidingReports
 
 	started time.Time
 	inPlan  bool

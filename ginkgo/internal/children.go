@@ -5,14 +5,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
 )
-
-const LIFELINE_ENV_PREFIX = "GINKGO_LIFELINE_"
 
 // After its third interrupt the CLI waits this long for the processes running suites to exit, then kills them
 const bailOutKillDelay = 5 * time.Second
@@ -71,11 +68,8 @@ func AnnounceInterrupts(handler *interrupt_handler.InterruptHandler) {
 
 // ForgetInheritedLifeline keeps a lifeline the CLI itself was handed from reaching the processes it starts
 func ForgetInheritedLifeline() {
-	for _, kv := range os.Environ() {
-		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, LIFELINE_ENV_PREFIX) {
-			os.Unsetenv(name)
-		}
-	}
+	os.Unsetenv(interrupt_handler.LIFELINE_FD_ENV)
+	os.Unsetenv(interrupt_handler.LIFELINE_ID_ENV)
 }
 
 // cliInterruptLevel is how many times the CLI has been interrupted, up to three

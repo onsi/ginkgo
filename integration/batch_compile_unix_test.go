@@ -177,6 +177,20 @@ var _ = Describe("Interrupting batched compilation", Label("build"), func() {
 		Entry("in a plan", "-plan=p"),
 	)
 
+	It("fails a build interrupted while it checks the suites' Ginkgo version, once the kill deadline has ended the check", func() {
+		invocations := useGoOnPath("batch_compile")
+		GinkgoT().Setenv("CUSTOM_GO_HANG_COMMAND", "list")
+		pidFile := hangOn("-m github.com/onsi/ginkgo/v2")
+		session := startInGroup(fm.PathTo("batch_compile"), "build", "./alpha", "./beta")
+		pid := hungPid(pidFile)
+		threeSIGTERMs(session)
+		Eventually(session, 20*time.Second).Should(gexec.Exit(1))
+		Ω(syscall.Kill(pid, 0)).Should(MatchError(syscall.ESRCH))
+		Ω(session.Err).Should(gbytes.Say("Failed to compile all tests"))
+		Ω(versionChecks(invocations)).Should(Equal(1), "no check starts once the build is interrupted")
+		Ω(compilations(invocations)).Should(BeEmpty())
+	})
+
 	DescribeTable("compiles nothing once interrupted before compilation starts",
 		func(args ...string) {
 			if len(args) > 0 {

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
 )
 
 // MaxProcsLimit is the largest procs value, in the file or after scaling
@@ -240,8 +242,8 @@ func (p parser) env(n *node) (map[string]string, error) {
 		if m.key == "" || strings.Contains(m.key, "=") {
 			return nil, p.errorf(m.keyPos, "%q is not a valid environment variable name", m.key)
 		}
-		if strings.HasPrefix(strings.ToUpper(m.key), "GINKGO_LIFELINE_") {
-			return nil, p.errorf(m.keyPos, "env cannot set %q: Ginkgo sets GINKGO_LIFELINE_ variables itself", m.key)
+		if name := strings.ToUpper(m.key); name == interrupt_handler.LIFELINE_FD_ENV || name == interrupt_handler.LIFELINE_ID_ENV {
+			return nil, p.errorf(m.keyPos, "env cannot set %q: Ginkgo sets %s and %s itself", m.key, interrupt_handler.LIFELINE_FD_ENV, interrupt_handler.LIFELINE_ID_ENV)
 		}
 		env[m.key] = m.val.str
 	}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
@@ -247,6 +248,27 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		output := string(session.Out.Contents()) + string(session.Err.Contents())
 		Ω(output).Should(ContainSubstring("returned signal: killed after Ginkgo reported a successful suite"))
 		Ω(output).ShouldNot(ContainSubstring("Plain Go tests"))
+	})
+
+	It("doesn't merge the per-process profiles an earlier run left for those of parallel processes the CLI killed before they wrote theirs", func() {
+		for proc := 1; proc <= 2; proc++ {
+			path := fm.PathTo("cancel", "a", fmt.Sprintf("mem.out.%d", proc))
+			f, err := os.Create(path)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(pprof.Lookup("goroutine").WriteTo(f, 0)).Should(Succeed())
+			Ω(f.Close()).Should(Succeed())
+			earlier := time.Now().Add(-time.Hour)
+			Ω(os.Chtimes(path, earlier, earlier)).Should(Succeed())
+		}
+		session := startInGroup([]string{"CANCEL_A_LINGER=1"}, "--procs=2", "--memprofile=mem.out", "./a")
+		Eventually(count("lingering a"), time.Minute).Should(Equal(2))
+		session.Signal(syscall.SIGTERM)
+		time.Sleep(250 * time.Millisecond)
+		third := thirdInterrupt(session)
+
+		exitsSoonAfter(session, third)
+		Ω(string(session.Out.Contents())).Should(ContainSubstring("Failed to combine memprofiles after the interrupt"))
+		Ω(fm.PathTo("cancel", "a", "mem.out")).ShouldNot(BeAnExistingFile())
 	})
 
 	It("stops waiting a while after the third interrupt for the output a suite's leftover child holds open", func() {
