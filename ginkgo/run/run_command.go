@@ -168,6 +168,9 @@ OUTER_LOOP:
 			}
 
 			suites[suiteIdx] = internal.RunCompiledSuite(suites[suiteIdx], r.suiteConfig, r.reporterConfig, r.cliConfig, r.goFlagsConfig, additionalArgs)
+			if suites[suiteIdx].State.Is(internal.TestSuiteStateFailureStates...) && !r.cliConfig.KeepGoing {
+				opc.StopAndDrain()
+			}
 		}
 
 		if suites.CountWithState(internal.TestSuiteStateFailureStates...) > 0 {

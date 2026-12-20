@@ -3,7 +3,9 @@ package build
 import (
 	"fmt"
 	"os"
+	"os/signal"
 	"path"
+	"syscall"
 
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
 	"github.com/onsi/ginkgo/v2/ginkgo/internal"
@@ -45,6 +47,7 @@ func buildSpecs(args []string, cliConfig types.CLIConfig, goFlagsConfig types.Go
 
 	opc := internal.NewOrderedParallelCompiler(cliConfig.ComputedNumCompilers())
 	opc.StartCompiling(suites, goFlagsConfig, true, os.Stdout)
+	opc.StopOnClose(interrupted())
 
 	for {
 		suiteIdx, suite := opc.Next()
@@ -77,4 +80,15 @@ func buildSpecs(args []string, cliConfig types.CLIConfig, goFlagsConfig types.Go
 	if suites.CountWithState(internal.TestSuiteStateFailedToCompile) > 0 {
 		command.AbortWith("Failed to compile all tests")
 	}
+}
+
+func interrupted() <-chan any {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	c := make(chan any)
+	go func() {
+		<-signals
+		close(c)
+	}()
+	return c
 }

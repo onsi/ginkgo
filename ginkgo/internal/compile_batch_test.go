@@ -1,6 +1,7 @@
 package internal_test
 
 import (
+	"os"
 	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -136,7 +137,7 @@ var _ = Describe("Batched compilation", func() {
 		Entry("a relative coverpkg", types.GoFlagsConfig{Cover: true, CoverPkg: "example.com/m/a, ./..."}, "", false),
 		Entry("a parent-relative coverpkg", types.GoFlagsConfig{Cover: true, CoverPkg: "../lib"}, "", false),
 		Entry("a relative -coverpkg in GOFLAGS", types.GoFlagsConfig{}, "-coverpkg=./...", false),
-		Entry("an absolute modfile", types.GoFlagsConfig{ModFile: filepath.Join(string(filepath.Separator), "x", "go.mod")}, "", true),
+		Entry("an absolute modfile", types.GoFlagsConfig{ModFile: absolute("x", "go.mod")}, "", true),
 		Entry("a relative modfile", types.GoFlagsConfig{ModFile: "alt.mod"}, "", false),
 		Entry("a relative pkgdir", types.GoFlagsConfig{PkgDir: "pkg"}, "", false),
 		Entry("-n", types.GoFlagsConfig{N: true}, "", false),
@@ -155,7 +156,117 @@ var _ = Describe("Batched compilation", func() {
 		Entry("unpatterned -gcflags in GOFLAGS", types.GoFlagsConfig{}, "-gcflags=-N", false),
 		Entry("patterned -gcflags in GOFLAGS", types.GoFlagsConfig{}, "--gcflags=all=-N", true),
 		Entry("-ldflags in GOFLAGS", types.GoFlagsConfig{}, "-ldflags=-X=a=b", true),
+		Entry("a quoted unpatterned -gcflags in GOFLAGS", types.GoFlagsConfig{}, `-mod=mod "-gcflags=-N -l"`, false),
+		Entry("a quoted patterned -gcflags in GOFLAGS", types.GoFlagsConfig{}, `'-gcflags=all=-N -l' -x=false`, true),
+		Entry("an unterminated quote in GOFLAGS", types.GoFlagsConfig{}, `"-gcflags=all=-N`, false),
+		Entry("a . pattern in -ldflags", types.GoFlagsConfig{LDFlags: ".=-X main.a=b"}, "", false),
+		Entry("a ./... pattern in -gcflags", types.GoFlagsConfig{GCFlags: "./...=-N -l"}, "", false),
+		Entry("a ../x pattern in -asmflags", types.GoFlagsConfig{ASMFlags: "../x=-trimpath"}, "", false),
+		Entry("a relative pattern in -gccgoflags", types.GoFlagsConfig{GCCGoFlags: "./a=-O2"}, "", false),
+		Entry("a relative pattern in GOFLAGS -ldflags", types.GoFlagsConfig{}, "-ldflags=./=-s", false),
+		Entry("an import path pattern in -ldflags", types.GoFlagsConfig{LDFlags: "example.com/m/...=-X main.a=./b"}, "", true),
+		Entry("a relative path in -ldflags", types.GoFlagsConfig{LDFlags: "-w -s -cpuprofile=link.prof"}, "", false),
+		Entry("a relative path in -ldflags given as the next word", types.GoFlagsConfig{LDFlags: "-cpuprofile link.prof"}, "", false),
+		Entry("an absolute path in -ldflags", types.GoFlagsConfig{LDFlags: "-cpuprofile=" + absolute("link.prof")}, "", true),
+		Entry("a relative -L in -extldflags", types.GoFlagsConfig{LDFlags: `-extldflags "-L./lib -lfoo"`}, "", false),
+		Entry("a ./ word in -gcflags", types.GoFlagsConfig{GCFlags: "all=-trimpath ./src"}, "", false),
+		Entry("a relative -importcfg in -gcflags", types.GoFlagsConfig{GCFlags: "all=-importcfg=cfg"}, "", false),
+		Entry("-X with a ./ value", types.GoFlagsConfig{LDFlags: "-X main.dir=./data"}, "", true),
 	)
+
+	DescribeTable("deciding whether the cgo flags allow a batch",
+		func(name string, value string, expected bool) {
+			getenv := func(key string) string {
+				if key == name {
+					return value
+				}
+				return ""
+			}
+			Ω(internal.BatchableGoEnv(types.GoFlagsConfig{}, getenv)).Should(Equal(expected))
+		},
+		Entry("the default CGO_CFLAGS", "CGO_CFLAGS", "-O2 -g", true),
+		Entry("an absolute -I", "CGO_CFLAGS", "-I"+absolute("include"), true),
+		Entry("a relative -I", "CGO_CPPFLAGS", "-Iinclude", false),
+		Entry("a relative -I as the next word", "CGO_CXXFLAGS", "-I include", false),
+		Entry("a relative -L", "CGO_LDFLAGS", "-L../lib -lfoo", false),
+		Entry("a ./ path", "CGO_LDFLAGS", "./libfoo.a", false),
+		Entry("GOFLAGS", "GOFLAGS", "-x", false),
+	)
+
+	DescribeTable("splitting GOFLAGS as the go command does",
+		func(goFlags string, expected []string) {
+			Ω(internal.SplitQuoted(goFlags)).Should(Equal(expected))
+		},
+		Entry("nothing", "", []string{}),
+		Entry("white space", " -a\t-b\n -c ", []string{"-a", "-b", "-c"}),
+		Entry("double quotes", `-mod=mod "-gcflags=-N -l"`, []string{"-mod=mod", "-gcflags=-N -l"}),
+		Entry("single quotes", `'-ldflags=-X a=b' -x`, []string{"-ldflags=-X a=b", "-x"}),
+		Entry("a quote inside a word", `-gcflags="-N -l"`, []string{`-gcflags="-N`, `-l"`}),
+	)
+
+	It("rejects an unterminated quote in GOFLAGS", func() {
+		_, err := internal.SplitQuoted(`-x "-gcflags=-N`)
+		Ω(err).Should(HaveOccurred())
+	})
+
+	It("splits a batch so that no command line exceeds the limit", func() {
+		packages := []internal.BatchedPackage{
+			{ImportPath: "m/a", PkgArg: "./a"},
+			{ImportPath: "m/b", PkgArg: "./b", LDFlags: "-X s"},
+			{ImportPath: "m/c", PkgArg: "./c"},
+			{ImportPath: "m/d", PkgArg: "./d"},
+		}
+		Ω(internal.SplitForCommandLine(packages, 10, 1000)).Should(Equal([][]string{{"./a", "./b", "./c", "./d"}}))
+		// ./a costs 4, ./b costs 4 plus 19 for -ldflags=m/b=-X s
+		Ω(internal.SplitForCommandLine(packages, 10, 37)).Should(Equal([][]string{{"./a", "./b"}, {"./c", "./d"}}))
+		Ω(internal.SplitForCommandLine(packages, 10, 20)).Should(Equal([][]string{{"./a"}, {"./b"}, {"./c", "./d"}}))
+		Ω(internal.SplitForCommandLine(packages, 10, 1)).Should(Equal([][]string{{"./a"}, {"./b"}, {"./c"}, {"./d"}}))
+	})
+
+	Describe("installing a test binary where go test -c -o would put it", func() {
+		var dir, built string
+		BeforeEach(func() {
+			dir = GinkgoT().TempDir()
+			built = filepath.Join(dir, "built")
+			Ω(os.WriteFile(built, []byte("\x7FELF binary"), 0o755)).Should(Succeed())
+		})
+
+		DescribeTable("replacing only what go would replace",
+			func(setup func(target string), expected bool) {
+				target := filepath.Join(dir, "pkg.test")
+				setup(target)
+				Ω(internal.Replaceable(target)).Should(Equal(expected))
+			},
+			Entry("a missing file", func(string) {}, true),
+			Entry("an empty file", func(target string) { Ω(os.WriteFile(target, nil, 0o644)).Should(Succeed()) }, true),
+			Entry("an ELF binary", func(target string) { Ω(os.WriteFile(target, []byte("\x7FELF old"), 0o755)).Should(Succeed()) }, true),
+			Entry("a Mach-O binary", func(target string) {
+				Ω(os.WriteFile(target, []byte{0xCF, 0xFA, 0xED, 0xFE, 1}, 0o755)).Should(Succeed())
+			}, true),
+			Entry("a PE binary", func(target string) {
+				Ω(os.WriteFile(target, []byte{0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00, 1}, 0o755)).Should(Succeed())
+			}, true),
+			Entry("a Go archive", func(target string) { Ω(os.WriteFile(target, []byte("!<arch>\nx"), 0o644)).Should(Succeed()) }, true),
+			Entry("a text file", func(target string) { Ω(os.WriteFile(target, []byte("notes"), 0o644)).Should(Succeed()) }, false),
+			Entry("a directory", func(target string) { Ω(os.Mkdir(target, 0o755)).Should(Succeed()) }, false),
+			Entry("a symlink to a binary", func(target string) { Ω(os.Symlink(built, target)).Should(Succeed()) }, false),
+		)
+
+		It("leaves a file go would not replace untouched", func() {
+			target := filepath.Join(dir, "pkg.test")
+			Ω(os.WriteFile(target, []byte("notes"), 0o644)).Should(Succeed())
+			Ω(internal.InstallBinary(built, target)).ShouldNot(Succeed())
+			Ω(os.ReadFile(target)).Should(Equal([]byte("notes")))
+			Ω(built).Should(BeAnExistingFile())
+		})
+
+		It("moves the binary into place", func() {
+			target := filepath.Join(dir, "pkg.test")
+			Ω(os.WriteFile(target, []byte("\x7FELF old"), 0o755)).Should(Succeed())
+			Ω(internal.InstallBinary(built, target)).Should(Succeed())
+			Ω(os.ReadFile(target)).Should(Equal([]byte("\x7FELF binary")))
+		})
+	})
 
 	It("picks out the packages go test reports as having no test files", func() {
 		packages, rest := internal.NoTestFilesPackages("?   \tm/a\t[no test files]\n# m/b\nwarning\n?   \tm/c\t[no test files]\n")
@@ -163,3 +274,8 @@ var _ = Describe("Batched compilation", func() {
 		Ω(rest).Should(Equal("# m/b\nwarning\n"))
 	})
 })
+
+func absolute(elem ...string) string {
+	path, _ := filepath.Abs(filepath.Join(elem...))
+	return path
+}

@@ -204,6 +204,41 @@ var _ = Describe("Compiling suites in batches", Label("build"), func() {
 		Entry("with a relative pattern", func() string { return "./..." }),
 	)
 
+	It("leaves a file that is not a test binary where the binary would go, as go test -c does", func() {
+		fm.WriteFile("batch_compile", "beta/beta.test", "keep me\n")
+		batched := run(fm.PathTo("batch_compile"), "-r", "--keep-going", "--no-color", "--compilers=2")
+		Ω(batched).Should(gexec.Exit(1))
+		Ω(fm.ContentOf("batch_compile", "beta/beta.test")).Should(Equal("keep me\n"))
+		alone := runWithBatching("0", fm.PathTo("batch_compile"), "-r", "--keep-going", "--no-color", "--compilers=2")
+		Ω(alone).Should(gexec.Exit(1))
+		Ω(fm.ContentOf("batch_compile", "beta/beta.test")).Should(Equal("keep me\n"))
+
+		message := failedToCompile(string(batched.Out.Contents()), "beta")
+		Ω(message).Should(ContainSubstring("already exists and is not an object file"))
+		Ω(message).Should(Equal(failedToCompile(string(alone.Out.Contents()), "beta")))
+		Ω(strings.Count(string(batched.Out.Contents()), "Failed to compile")).Should(Equal(1))
+	})
+
+	It("applies a relative -ldflags pattern to the suite it names in its own directory", func() {
+		GinkgoT().Setenv("BATCH_FIXTURE_VALUE", "set")
+		ldflags := "--ldflags=.=-X " + fm.PackageNameFor("batch_compile/beta") + ".Value=set"
+		Ω(run(fm.PathTo("batch_compile"), "-r", "--no-color", "--compilers=2", ldflags)).Should(gexec.Exit(0))
+		Ω(runWithBatching("0", fm.PathTo("batch_compile"), "-r", "--no-color", "--compilers=2", ldflags)).Should(gexec.Exit(0))
+	})
+
+	It("compiles a suite alone when it sees a different go.work than its module root", func() {
+		fm.MountFixture("batch_nested_work")
+		GinkgoT().Setenv("GOWORK", "")
+		invocations := useGoOnPath("batch_nested_work")
+		session := run(fm.PathTo("batch_nested_work"), "-r", "--no-color", "--compilers=2")
+		Ω(session).Should(gexec.Exit(0))
+		Ω(session.Out).Should(gbytes.Say("Ginkgo ran 5 suites"))
+		lines := compilations(invocations)
+		Ω(lines).Should(HaveLen(4))
+		Ω(lines).Should(ContainElement(HaveSuffix(" ./b ./c")))
+		Ω(lines).Should(HaveEach(Or(HavePrefix("test -c ./ "), HaveSuffix(" ./b ./c"))))
+	})
+
 	It("compiles the suites of a go.work workspace in each module's root", func() {
 		fm.MountFixture("batch_workspace")
 		invocations := useGoOnPath("batch_workspace")

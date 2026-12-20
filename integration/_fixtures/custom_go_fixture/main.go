@@ -26,14 +26,8 @@ func main() {
 		log.Fatal(err)
 	}
 
-	packages := 0
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "./") {
-			packages++
-		}
-	}
-	if pidFile := os.Getenv("CUSTOM_GO_HANG_ON_BATCH"); pidFile != "" && args[0] == "test" && packages > 1 {
-		if err := os.WriteFile(pidFile, []byte(fmt.Sprint(os.Getpid())), 0666); err != nil {
+	if hangOn := os.Getenv("CUSTOM_GO_HANG_ON"); hangOn != "" && args[0] == "test" && strings.Contains(strings.Join(args, " "), hangOn) {
+		if err := os.WriteFile(os.Getenv("CUSTOM_GO_PID_FILE"), []byte(fmt.Sprint(os.Getpid())), 0666); err != nil {
 			log.Fatal(err)
 		}
 		time.Sleep(time.Minute)

@@ -128,8 +128,10 @@ type OrderedParallelCompiler struct {
 	numSuites          int
 	completionChannels []chan TestSuite
 
-	cancel context.CancelFunc
-	done   chan struct{}
+	cancel      context.CancelFunc
+	cancelAll   context.CancelFunc
+	done        chan struct{}
+	interrupted bool
 }
 
 func NewOrderedParallelCompiler(numCompilers int) *OrderedParallelCompiler {
@@ -185,7 +187,9 @@ func (opc *OrderedParallelCompiler) Next() (int, TestSuite) {
 
 	idx := opc.idx
 	suite := <-opc.completionChannels[idx]
+	opc.mutex.Lock()
 	opc.idx = opc.idx + 1
+	opc.mutex.Unlock()
 
 	return idx, suite
 }
@@ -221,7 +225,7 @@ func (opc *OrderedParallelCompiler) stop() {
 	}
 }
 
-// StopOnClose stops batched compilation when c closes before compilation is over.
+// StopOnClose stops batched compilation when c closes before compilation is over, failing the suites it did not compile.
 func (opc *OrderedParallelCompiler) StopOnClose(c <-chan any) {
 	done := opc.done
 	if done == nil {
@@ -230,7 +234,12 @@ func (opc *OrderedParallelCompiler) StopOnClose(c <-chan any) {
 	go func() {
 		select {
 		case <-c:
+			opc.mutex.Lock()
+			opc.interrupted = true
+			cancelAll := opc.cancelAll
+			opc.mutex.Unlock()
 			opc.stop()
+			cancelAll()
 		case <-done:
 		}
 	}()

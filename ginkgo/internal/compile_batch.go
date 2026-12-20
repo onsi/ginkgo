@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,88 +11,20 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
 	"github.com/onsi/ginkgo/v2/types"
 )
 
-const compileBatchEnvVar = "GINKGO_COMPILE_BATCH"
-
 const noSuchPackage = "ginkgo.invalid/no-such-package"
 
-func compilesInBatches(goFlagsConfig types.GoFlagsConfig) bool {
-	if os.Getenv(compileBatchEnvVar) == "0" || goFlagsConfig.O != "" || os.Getenv("GINKGO_GOBINARY") != "" || os.Getenv("GO111MODULE") == "off" {
-		return false
+func maxCommandLine() int {
+	if runtime.GOOS == "windows" {
+		return 24 * 1024
 	}
-	return batchableGoFlags(goFlagsConfig, os.Getenv("GOFLAGS"))
-}
-
-// batchableGoFlags reports whether one go test -c over several packages builds each of them as go test -c builds it alone,
-// and prints what it would print.
-func batchableGoFlags(goFlagsConfig types.GoFlagsConfig, goFlags string) bool {
-	if goFlagsConfig.N || goFlagsConfig.X || goFlagsConfig.Work || goFlagsConfig.ToolExec != "" {
-		return false
-	}
-	if isRelativePath(goFlagsConfig.ModFile) || isRelativePath(goFlagsConfig.PkgDir) {
-		return false
-	}
-	if hasRelativeCoverPkg(goFlagsConfig.CoverPkg) {
-		return false
-	}
-	if appliesToCommandLinePackages(goFlagsConfig.GCFlags) || appliesToCommandLinePackages(goFlagsConfig.ASMFlags) || appliesToCommandLinePackages(goFlagsConfig.GCCGoFlags) {
-		return false
-	}
-	for _, field := range strings.Fields(goFlags) {
-		name, value, hasValue := strings.Cut(strings.TrimLeft(field, "-"), "=")
-		switch name {
-		case "n", "x", "work":
-			if !hasValue || value != "false" {
-				return false
-			}
-		case "toolexec", "o":
-			return false
-		case "modfile", "pkgdir", "overlay":
-			if isRelativePath(value) {
-				return false
-			}
-		case "pgo":
-			if value != "auto" && value != "off" && isRelativePath(value) {
-				return false
-			}
-		case "gcflags", "asmflags", "gccgoflags":
-			if appliesToCommandLinePackages(value) {
-				return false
-			}
-		case "coverpkg":
-			if hasRelativeCoverPkg(value) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// hasRelativeCoverPkg reports whether -coverpkg names a package relative to the directory go test runs in.  Each test
-// binary prints the -coverpkg it was built with, so a relative one has to be built from the suite's own directory.
-func hasRelativeCoverPkg(coverPkg string) bool {
-	for _, pkg := range strings.Split(coverPkg, ",") {
-		if strings.HasPrefix(strings.TrimSpace(pkg), ".") {
-			return true
-		}
-	}
-	return false
-}
-
-func isRelativePath(p string) bool {
-	return p != "" && !filepath.IsAbs(p)
-}
-
-// appliesToCommandLinePackages reports whether a per-package flag has no pattern.  Such a flag applies to every package
-// named on the command line, so in a batch it would also reach suite packages that other suites' tests import.
-func appliesToCommandLinePackages(flag string) bool {
-	flag = strings.TrimSpace(flag)
-	return flag != "" && flag[0] == '-'
+	return 512 * 1024
 }
 
 func findModuleRoot(dir string) (string, bool) {
@@ -147,6 +80,13 @@ type batchSuite struct {
 	ldflags    string
 }
 
+func (s *batchSuite) ldflagsArg() string {
+	if s.ldflags == "" {
+		return ""
+	}
+	return "-ldflags=" + s.importPath + "=" + s.ldflags
+}
+
 // collisionFreeBatches places each suite in the first batch that holds no other suite with its test binary's name.
 // Test-binary names collide case-insensitively on macOS and Windows.
 func collisionFreeBatches(suites []*batchSuite) [][]*batchSuite {
@@ -169,6 +109,37 @@ func collisionFreeBatches(suites []*batchSuite) [][]*batchSuite {
 		}
 	}
 	return batches
+}
+
+// splitForCommandLine splits a batch so that no go command line is longer than limit, given the length of the arguments
+// every command shares.
+func splitForCommandLine(batch []*batchSuite, shared int, limit int) [][]*batchSuite {
+	out := [][]*batchSuite{}
+	current, length := []*batchSuite{}, shared
+	for _, s := range batch {
+		cost := len(s.pkgArg) + 1
+		if arg := s.ldflagsArg(); arg != "" {
+			cost += len(arg) + 1
+		}
+		if len(current) > 0 && length+cost > limit {
+			out = append(out, current)
+			current, length = []*batchSuite{}, shared
+		}
+		current = append(current, s)
+		length += cost
+	}
+	if len(current) > 0 {
+		out = append(out, current)
+	}
+	return out
+}
+
+func argsLength(args []string) int {
+	n := 0
+	for _, arg := range args {
+		n += len(arg) + 1
+	}
+	return n
 }
 
 type goListPackage struct {
@@ -196,44 +167,48 @@ func usableAsPattern(importPath string) bool {
 	return importPath != "" && !strings.ContainsAny(importPath, "= \t\n'\"`") && !strings.Contains(importPath, "...")
 }
 
-// describeSuites runs one go list over a module's suites to learn each one's import path and entrypoint.  It returns the
+// describeSuites runs go list over a module's suites to learn each one's import path and entrypoint.  It returns the
 // suites it could not describe.
-func describeSuites(root string, suites []*batchSuite, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, goFlagsSetLDFlags bool) (described []*batchSuite, undescribed []*batchSuite) {
+func describeSuites(ctx context.Context, root string, suites []*batchSuite, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, goFlagsSetLDFlags bool) (described []*batchSuite, undescribed []*batchSuite) {
 	selectionFlags, err := fileSelectionFlags(goFlagsConfig)
 	if err != nil {
 		return nil, suites
 	}
-	args := append([]string{"list"}, selectionFlags...)
-	args = append(args, "-find", "-e", "-json=ImportPath,Dir,TestGoFiles,XTestGoFiles,Module,Error")
+	listArgs := append([]string{"list"}, selectionFlags...)
+	listArgs = append(listArgs, "-find", "-e", "-json=ImportPath,Dir,TestGoFiles,XTestGoFiles,Module,Error")
 	listed := []*batchSuite{}
 	for _, s := range suites {
 		if arg, ok := relPackageArg(root, s.suite.Path); ok {
-			args = append(args, arg)
+			s.pkgArg = arg
 			listed = append(listed, s)
 		} else {
 			undescribed = append(undescribed, s)
 		}
 	}
-	if len(listed) == 0 {
-		return nil, undescribed
-	}
-	cmd := exec.Command("go", args...)
-	cmd.Dir = root
-	output, err := cmd.Output()
-	if err != nil {
-		return nil, suites
-	}
+
 	byDir := map[string]goListPackage{}
-	dec := json.NewDecoder(strings.NewReader(string(output)))
-	for {
-		var p goListPackage
-		if err := dec.Decode(&p); err != nil {
-			if !errors.Is(err, io.EOF) {
-				return nil, suites
-			}
-			break
+	for _, chunk := range splitForCommandLine(listed, argsLength(listArgs)+len("go "), maxCommandLine()) {
+		args := append([]string{}, listArgs...)
+		for _, s := range chunk {
+			args = append(args, s.pkgArg)
 		}
-		byDir[realPath(p.Dir)] = p
+		cmd := exec.CommandContext(ctx, "go", args...)
+		cmd.Dir = root
+		output, err := cmd.Output()
+		if err != nil {
+			return nil, suites
+		}
+		dec := json.NewDecoder(bytes.NewReader(output))
+		for {
+			var p goListPackage
+			if err := dec.Decode(&p); err != nil {
+				if !errors.Is(err, io.EOF) {
+					return nil, suites
+				}
+				break
+			}
+			byDir[realPath(p.Dir)] = p
+		}
 	}
 
 	realRoot := realPath(root)
@@ -244,7 +219,6 @@ func describeSuites(root string, suites []*batchSuite, goFlagsConfig types.GoFla
 			continue
 		}
 		s.importPath = p.ImportPath
-		s.pkgArg, _ = relPackageArg(root, s.suite.Path)
 		s.binName = testBinaryName(p.ImportPath)
 		if s.suite.IsGinkgo {
 			s.suite.GoTestEntrypoint = entrypointFromTestFiles(p.Dir, append(append([]string{}, p.TestGoFiles...), p.XTestGoFiles...))
@@ -260,33 +234,39 @@ func describeSuites(root string, suites []*batchSuite, goFlagsConfig types.GoFla
 	return described, undescribed
 }
 
-func batchCompileArgs(batch []*batchSuite, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, pathToInvocationPath string, outDir string) ([]string, error) {
+func batchSharedArgs(goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, pathToInvocationPath string, outDir string) ([]string, string, error) {
 	goFlagsConfig.O = outDir + string(filepath.Separator)
 	generated, err := types.GenerateGoTestCompileArgs(goFlagsConfig, "./", pathToInvocationPath, preserveSymbols)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	args := append([]string{}, generated[:2]...)
-	args = append(args, generated[3:]...)
+	// GenerateGoTestCompileArgs returns test -c <package> <flags...>; the batch names its packages after the flags
+	shared := append([]string{}, generated[:2]...)
+	shared = append(shared, generated[3:]...)
+	ldflags := goFlagsConfig.LDFlags
+	if ldflags == "" && !goFlagsConfig.NeedsSymbols() && !preserveSymbols {
+		ldflags = "-w -s"
+	}
+	// go records only the last -ldflags in every binary's build info, so one naming a single suite would put that suite's stamp in every binary
+	return shared, "-ldflags=" + noSuchPackage + "=" + ldflags, nil
+}
+
+func batchCompileArgs(batch []*batchSuite, shared []string, trailingLDFlags string) []string {
+	args := append([]string{}, shared...)
 	stamped := false
 	for _, s := range batch {
-		if s.ldflags != "" {
-			args = append(args, "-ldflags="+s.importPath+"="+s.ldflags)
+		if arg := s.ldflagsArg(); arg != "" {
+			args = append(args, arg)
 			stamped = true
 		}
 	}
 	if stamped {
-		// go records only the last -ldflags in every binary's build info, so one naming a single suite would put that suite's stamp in every binary
-		ldflags := goFlagsConfig.LDFlags
-		if ldflags == "" && !goFlagsConfig.NeedsSymbols() && !preserveSymbols {
-			ldflags = "-w -s"
-		}
-		args = append(args, "-ldflags="+noSuchPackage+"="+ldflags)
+		args = append(args, trailingLDFlags)
 	}
 	for _, s := range batch {
 		args = append(args, s.pkgArg)
 	}
-	return args, nil
+	return args
 }
 
 func noTestFilesPackages(output string) (map[string]bool, string) {
@@ -306,24 +286,7 @@ func noTestFilesPackages(output string) (map[string]bool, string) {
 
 // compileBatch runs one go test -c over the batch.  Suites it neither builds nor finds without test files are returned in
 // retry, to be compiled alone: that reproduces the go command's report for them exactly.
-func compileBatch(ctx context.Context, root string, batch []*batchSuite, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, compilerOutput io.Writer) (done []*batchSuite, retry []*batchSuite) {
-	outDir, err := os.MkdirTemp("", "ginkgo-compile-")
-	if err != nil {
-		return nil, batch
-	}
-	defer os.RemoveAll(outDir)
-
-	ginkgoInvocationPath, _ := os.Getwd()
-	ginkgoInvocationPath, _ = filepath.Abs(ginkgoInvocationPath)
-	pathToInvocationPath, err := filepath.Rel(root, ginkgoInvocationPath)
-	if err != nil {
-		return nil, batch
-	}
-	args, err := batchCompileArgs(batch, goFlagsConfig, preserveSymbols, pathToInvocationPath, outDir)
-	if err != nil {
-		return nil, batch
-	}
-
+func compileBatch(ctx context.Context, root string, batch []*batchSuite, args []string, outDir string, compilerOutput io.Writer) (done []*batchSuite, retry []*batchSuite) {
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = root
 	output, runErr := cmd.CombinedOutput()
@@ -343,7 +306,7 @@ func compileBatch(ctx context.Context, root string, batch []*batchSuite, goFlags
 			built += ".exe"
 		}
 		target, err := filepath.Abs(filepath.Join(s.suite.Path, s.suite.PackageName+".test"))
-		if err != nil || !FileExists(built) || moveFile(built, target) != nil {
+		if err != nil || !FileExists(built) || installBinary(built, target) != nil {
 			retry = append(retry, s)
 			continue
 		}
@@ -357,29 +320,111 @@ func compileBatch(ctx context.Context, root string, batch []*batchSuite, goFlags
 	return done, retry
 }
 
-func moveFile(from, to string) error {
-	if err := os.Rename(from, to); err == nil {
+var errLeaveToGo = errors.New("the go command decides whether to replace this file")
+
+var objectMagic = [][]byte{
+	[]byte("!<arch>\n"), []byte("<bigaf>\n"), []byte("\x7FELF"),
+	{0xFE, 0xED, 0xFA, 0xCE}, {0xFE, 0xED, 0xFA, 0xCF}, {0xCE, 0xFA, 0xED, 0xFE}, {0xCF, 0xFA, 0xED, 0xFE},
+	{0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00}, {0x4d, 0x5a, 0x78, 0x00, 0x01, 0x00},
+	{0x00, 0x00, 0x01, 0xEB}, {0x00, 0x00, 0x8a, 0x97}, {0x00, 0x00, 0x06, 0x47},
+	{0x00, 0x61, 0x73, 0x6D}, {0x01, 0xDF}, {0x01, 0xF7},
+}
+
+// replaceable reports whether go test -c -o would replace the file at target.  It only replaces a missing or empty file
+// or an object file; anything else is left to go, which reports it.
+func replaceable(target string) bool {
+	fi, err := os.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	if fi.Size() == 0 {
+		return true
+	}
+	f, err := os.Open(target)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 64)
+	n, _ := io.ReadFull(f, head)
+	for _, magic := range objectMagic {
+		if bytes.HasPrefix(head[:n], magic) {
+			return true
+		}
+	}
+	return false
+}
+
+func installBinary(built, target string) error {
+	if !replaceable(target) {
+		return errLeaveToGo
+	}
+	if err := os.Rename(built, target); err == nil {
 		return nil
 	}
-	in, err := os.Open(from)
+	fi, err := os.Stat(built)
+	if err != nil {
+		return err
+	}
+	in, err := os.Open(built)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	out, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+"-*")
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
+	_, err = io.Copy(out, in)
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
 	}
-	return out.Close()
+	if err == nil {
+		err = os.Chmod(out.Name(), fi.Mode().Perm())
+	}
+	if err == nil {
+		err = os.Rename(out.Name(), target)
+	}
+	if err != nil {
+		os.Remove(out.Name())
+	}
+	return err
 }
 
-func goEnvGOFLAGS() (string, bool) {
-	output, err := exec.Command("go", "env", "GOFLAGS").Output()
-	return strings.TrimSpace(string(output)), err == nil
+type goEnv struct {
+	GOFLAGS      string
+	CGO_CFLAGS   string
+	CGO_CPPFLAGS string
+	CGO_CXXFLAGS string
+	CGO_LDFLAGS  string
+}
+
+func readGoEnv(ctx context.Context) (goEnv, bool) {
+	env := goEnv{}
+	output, err := exec.CommandContext(ctx, "go", "env", "-json", "GOFLAGS", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS").Output()
+	if err != nil || json.Unmarshal(output, &env) != nil {
+		return env, false
+	}
+	return env, true
+}
+
+func (e goEnv) get(name string) string {
+	switch name {
+	case "GOFLAGS":
+		return e.GOFLAGS
+	case "CGO_CFLAGS":
+		return e.CGO_CFLAGS
+	case "CGO_CPPFLAGS":
+		return e.CGO_CPPFLAGS
+	case "CGO_CXXFLAGS":
+		return e.CGO_CXXFLAGS
+	case "CGO_LDFLAGS":
+		return e.CGO_LDFLAGS
+	}
+	return ""
 }
 
 func (opc *OrderedParallelCompiler) isStopped() bool {
@@ -388,12 +433,42 @@ func (opc *OrderedParallelCompiler) isStopped() bool {
 	return opc.stopped
 }
 
+// mayCompile reports whether a suite may still be compiled alone.  Once a failure stops compilation, the suite the run
+// takes next still is, so that its compile error is reported as when each suite compiles alone.
+func (opc *OrderedParallelCompiler) mayCompile(s *batchSuite) bool {
+	opc.mutex.Lock()
+	defer opc.mutex.Unlock()
+	return !opc.stopped || !opc.interrupted && s.idx == opc.idx
+}
+
+// uncompiled delivers a suite that was not compiled because compilation stopped.  An interrupted compile fails, as it
+// does when the interrupt kills go test -c.
+func (opc *OrderedParallelCompiler) uncompiled(s *batchSuite) {
+	opc.mutex.Lock()
+	interrupted := opc.interrupted
+	opc.mutex.Unlock()
+	if interrupted {
+		s.suite.State = TestSuiteStateFailedToCompile
+		s.suite.CompilationError = fmt.Errorf("Failed to compile %s\ninterrupted", s.suite.PackageName)
+	}
+	opc.completionChannels[s.idx] <- s.suite
+}
+
+type compileJob struct {
+	root   string
+	suites []*batchSuite
+}
+
 // startBatchCompiling compiles the first suite alone, so the run starts early, and the others in one go test -c per
 // collision-free batch of each module, with at most numCompilers go test -c running at once.
 func (opc *OrderedParallelCompiler) startBatchCompiling(suites TestSuites, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, compilerOutput io.Writer) {
+	// stopping kills batches; an interrupt also kills the suites compiled alone, which run to the end otherwise, as they do
+	// when every suite is compiled alone
 	ctx, cancel := context.WithCancel(context.Background())
+	batchCtx, cancelBatches := context.WithCancel(ctx)
 	opc.mutex.Lock()
-	opc.cancel = cancel
+	opc.cancel = cancelBatches
+	opc.cancelAll = cancel
 	opc.mutex.Unlock()
 	opc.done = make(chan struct{})
 	slots := make(chan struct{}, max(opc.numCompilers, 1))
@@ -401,14 +476,22 @@ func (opc *OrderedParallelCompiler) startBatchCompiling(suites TestSuites, goFla
 
 	deliver := func(s *batchSuite) { opc.completionChannels[s.idx] <- s.suite }
 	// alone must be called holding a slot, which it releases
-	alone := func(s *batchSuite) {
+	alone := func(s *batchSuite, after func()) {
 		wg.Go(func() {
 			defer func() { <-slots }()
-			if !opc.isStopped() {
-				if compiled := compileSuite(ctx, s.suite, goFlagsConfig, preserveSymbols, compilerOutput); ctx.Err() == nil {
-					s.suite = compiled
-				}
+			if after != nil {
+				defer after()
 			}
+			if !opc.mayCompile(s) {
+				opc.uncompiled(s)
+				return
+			}
+			compiled := compileSuite(ctx, s.suite, goFlagsConfig, preserveSymbols, compilerOutput)
+			if ctx.Err() != nil && !compiled.State.Is(TestSuiteStateCompiled) {
+				opc.uncompiled(s)
+				return
+			}
+			s.suite = compiled
 			deliver(s)
 		})
 	}
@@ -425,14 +508,7 @@ func (opc *OrderedParallelCompiler) startBatchCompiling(suites TestSuites, goFla
 		case !startedFirst:
 			startedFirst = true
 			slots <- struct{}{}
-			wg.Go(func() {
-				defer close(firstCompiled)
-				defer func() { <-slots }()
-				if compiled := compileSuite(ctx, s.suite, goFlagsConfig, preserveSymbols, compilerOutput); ctx.Err() == nil {
-					s.suite = compiled
-				}
-				deliver(s)
-			})
+			alone(s, func() { close(firstCompiled) })
 		default:
 			s.suite.CompilationError = nil
 			rest = append(rest, s)
@@ -451,68 +527,104 @@ func (opc *OrderedParallelCompiler) startBatchCompiling(suites TestSuites, goFla
 		if len(rest) == 0 {
 			return
 		}
-		goFlags, ok := goEnvGOFLAGS()
-		goFlagsSetLDFlags := !ok || strings.Contains(goFlags, "ldflags")
-		batchable := ok && batchableGoFlags(goFlagsConfig, goFlags)
-
-		type job struct {
-			root   string
-			suites []*batchSuite
-		}
-		jobs := []job{}
-		modules := map[string][]*batchSuite{}
-		roots := []string{}
-		for _, s := range rest {
-			root, found := findModuleRoot(s.suite.Path)
-			if !batchable || !found {
-				jobs = append(jobs, job{suites: []*batchSuite{s}})
-				continue
-			}
-			if modules[root] == nil {
-				roots = append(roots, root)
-			}
-			modules[root] = append(modules[root], s)
-		}
-		for _, root := range roots {
-			suites := modules[root]
-			if len(suites) > 1 {
-				var undescribed []*batchSuite
-				suites, undescribed = describeSuites(root, suites, goFlagsConfig, preserveSymbols, goFlagsSetLDFlags)
-				for _, s := range undescribed {
-					jobs = append(jobs, job{suites: []*batchSuite{s}})
-				}
-			}
-			for _, batch := range collisionFreeBatches(suites) {
-				jobs = append(jobs, job{root: root, suites: batch})
-			}
-		}
+		jobs := opc.planJobs(batchCtx, rest, goFlagsConfig, preserveSymbols)
 
 		// the others compile while the first suite runs
 		<-firstCompiled
-		for _, j := range jobs {
+		for _, job := range jobs {
 			slots <- struct{}{}
-			if len(j.suites) == 1 {
-				alone(j.suites[0])
+			if len(job.suites) == 1 {
+				alone(job.suites[0], nil)
 				continue
 			}
 			wg.Go(func() {
-				if opc.isStopped() {
-					<-slots
-					for _, s := range j.suites {
+				release := func() { <-slots }
+				retry := job.suites
+				if !opc.isStopped() {
+					var done []*batchSuite
+					done, retry = opc.runBatch(batchCtx, job, goFlagsConfig, preserveSymbols, compilerOutput)
+					for _, s := range done {
 						deliver(s)
 					}
-					return
 				}
-				done, retry := compileBatch(ctx, j.root, j.suites, goFlagsConfig, preserveSymbols, compilerOutput)
-				<-slots
-				for _, s := range done {
-					deliver(s)
-				}
+				release()
+				// once compilation has stopped, alone delivers these uncompiled, but for the suite the run takes next
 				for _, s := range retry {
 					slots <- struct{}{}
-					alone(s)
+					alone(s, nil)
 				}
 			})
 		}
 	}()
+}
+
+func (opc *OrderedParallelCompiler) runBatch(ctx context.Context, job compileJob, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, compilerOutput io.Writer) ([]*batchSuite, []*batchSuite) {
+	outDir, err := os.MkdirTemp("", "ginkgo-compile-")
+	if err != nil {
+		return nil, job.suites
+	}
+	defer os.RemoveAll(outDir)
+	ginkgoInvocationPath, _ := os.Getwd()
+	ginkgoInvocationPath, _ = filepath.Abs(ginkgoInvocationPath)
+	pathToInvocationPath, err := filepath.Rel(job.root, ginkgoInvocationPath)
+	if err != nil {
+		return nil, job.suites
+	}
+	shared, trailing, err := batchSharedArgs(goFlagsConfig, preserveSymbols, pathToInvocationPath, outDir)
+	if err != nil {
+		return nil, job.suites
+	}
+	return compileBatch(ctx, job.root, job.suites, batchCompileArgs(job.suites, shared, trailing), outDir, compilerOutput)
+}
+
+// planJobs groups the suites into batches, and into suites that must be compiled alone.
+func (opc *OrderedParallelCompiler) planJobs(ctx context.Context, rest []*batchSuite, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool) []compileJob {
+	jobs := []compileJob{}
+	aloneJobs := func(suites ...*batchSuite) {
+		for _, s := range suites {
+			jobs = append(jobs, compileJob{suites: []*batchSuite{s}})
+		}
+	}
+	env, ok := readGoEnv(ctx)
+	if !ok || !batchableGoEnv(goFlagsConfig, env.get) {
+		aloneJobs(rest...)
+		return jobs
+	}
+	goFlagsSetLDFlags := strings.Contains(env.GOFLAGS, "ldflags")
+	goWorkFromEnv := os.Getenv("GOWORK") != ""
+
+	modules := map[string][]*batchSuite{}
+	roots := []string{}
+	for _, s := range rest {
+		root, found := findModuleRoot(s.suite.Path)
+		if !found || !goWorkFromEnv && findGoWork(s.suite.Path) != findGoWork(root) {
+			aloneJobs(s)
+			continue
+		}
+		if modules[root] == nil {
+			roots = append(roots, root)
+		}
+		modules[root] = append(modules[root], s)
+	}
+	for _, root := range roots {
+		suites := modules[root]
+		if len(suites) == 1 || ctx.Err() != nil {
+			aloneJobs(suites...)
+			continue
+		}
+		suites, undescribed := describeSuites(ctx, root, suites, goFlagsConfig, preserveSymbols, goFlagsSetLDFlags)
+		aloneJobs(undescribed...)
+		shared, trailing, err := batchSharedArgs(goFlagsConfig, preserveSymbols, "", filepath.Join(os.TempDir(), "ginkgo-compile-0000000000"))
+		if err != nil {
+			aloneJobs(suites...)
+			continue
+		}
+		sharedLength := argsLength(shared) + len(trailing) + 1 + len("go ")
+		for _, batch := range collisionFreeBatches(suites) {
+			for _, part := range splitForCommandLine(batch, sharedLength, maxCommandLine()) {
+				jobs = append(jobs, compileJob{root: root, suites: part})
+			}
+		}
+	}
+	return jobs
 }

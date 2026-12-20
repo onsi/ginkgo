@@ -1,6 +1,8 @@
 package internal
 
 import (
+	"context"
+
 	"github.com/onsi/ginkgo/v2/internal/parallel_support"
 	"github.com/onsi/ginkgo/v2/types"
 )
@@ -43,12 +45,37 @@ func CollisionFreeBatches(importPaths ...string) [][]string {
 }
 
 func BatchCompileArgs(packages []BatchedPackage, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, pathToInvocationPath string, outDir string) ([]string, error) {
+	shared, trailing, err := batchSharedArgs(goFlagsConfig, preserveSymbols, pathToInvocationPath, outDir)
+	if err != nil {
+		return nil, err
+	}
+	return batchCompileArgs(batchedSuites(packages), shared, trailing), nil
+}
+
+func batchedSuites(packages []BatchedPackage) []*batchSuite {
 	suites := []*batchSuite{}
 	for _, p := range packages {
 		suites = append(suites, &batchSuite{importPath: p.ImportPath, pkgArg: p.PkgArg, ldflags: p.LDFlags})
 	}
-	return batchCompileArgs(suites, goFlagsConfig, preserveSymbols, pathToInvocationPath, outDir)
+	return suites
 }
+
+func SplitForCommandLine(packages []BatchedPackage, shared int, limit int) [][]string {
+	out := [][]string{}
+	for _, part := range splitForCommandLine(batchedSuites(packages), shared, limit) {
+		args := []string{}
+		for _, s := range part {
+			args = append(args, s.pkgArg)
+		}
+		out = append(out, args)
+	}
+	return out
+}
+
+var SplitQuoted = splitQuoted
+var BatchableGoEnv = batchableGoEnv
+var Replaceable = replaceable
+var InstallBinary = installBinary
 
 type DescribedSuite struct {
 	ImportPath string
@@ -63,7 +90,7 @@ func DescribeSuites(root string, dirs []string, goFlagsConfig types.GoFlagsConfi
 	for _, dir := range dirs {
 		suites = append(suites, &batchSuite{suite: TestSuite{Path: dir, IsGinkgo: true}})
 	}
-	described, undescribed := describeSuites(root, suites, goFlagsConfig, preserveSymbols, goFlagsSetLDFlags)
+	described, undescribed := describeSuites(context.Background(), root, suites, goFlagsConfig, preserveSymbols, goFlagsSetLDFlags)
 	out := []DescribedSuite{}
 	for _, s := range described {
 		out = append(out, DescribedSuite{s.importPath, s.pkgArg, s.binName, s.ldflags, s.suite.GoTestEntrypoint})

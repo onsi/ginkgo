@@ -23,17 +23,56 @@ var _ = Describe("Interrupting batched compilation", Label("build"), func() {
 
 	It("kills a batched go test -c when interrupted", func() {
 		useGoOnPath("batch_compile")
-		pidFile := fm.AbsPathTo("batch_compile", "batch.pid")
-		GinkgoT().Setenv("CUSTOM_GO_HANG_ON_BATCH", pidFile)
+		pidFile := hangOn("TestBeta]")
 
 		session := startGinkgo(fm.PathTo("batch_compile"), "-r", "--dry-run", "--compilers=2")
-		Eventually(pidFile).Should(BeAnExistingFile())
-		Eventually(func() string { return fm.ContentOf("batch_compile", "batch.pid") }).ShouldNot(BeEmpty())
-		pid, err := strconv.Atoi(fm.ContentOf("batch_compile", "batch.pid"))
-		Ω(err).ShouldNot(HaveOccurred())
+		pid := hungPid(pidFile)
 
 		session.Interrupt()
 		Eventually(session, 10*time.Second).Should(gexec.Exit())
+		Eventually(func() error { return syscall.Kill(pid, 0) }).Should(MatchError(syscall.ESRCH))
+	})
+
+	DescribeTable("failing a compile that ^C interrupts, as when each suite is compiled alone",
+		func(hang string, build bool, modes ...string) {
+			useGoOnPath("batch_compile")
+			args := []string{"-r", "--compilers=2"}
+			if build {
+				args = append([]string{"build"}, args...)
+			}
+			for _, batch := range modes {
+				pidFile := hangOn(hang)
+				cmd := ginkgoCommand(fm.PathTo("batch_compile"), args...)
+				cmd.Env = append(cmd.Env, "GINKGO_COMPILE_BATCH="+batch)
+				cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
+				Ω(err).ShouldNot(HaveOccurred())
+				hungPid(pidFile)
+				Ω(syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)).Should(Succeed())
+				Eventually(session).Should(gexec.Exit(1), "GINKGO_COMPILE_BATCH="+batch)
+				if build {
+					Ω(session.Err).Should(gbytes.Say("Failed to compile all tests"))
+				} else {
+					Ω(session.Out).Should(gbytes.Say("Test Suite Failed"))
+				}
+				Ω(os.Remove(pidFile)).Should(Succeed())
+			}
+		},
+		Entry("run, while the first suite compiles", "TestAlpha]", false, "", "0"),
+		// compiled alone, the interrupted suite is not the one the run waits for, which then passes
+		Entry("run, while the others compile", onlyInBatches, false, ""),
+		Entry("build, while the first suite compiles", "TestAlpha]", true, "", "0"),
+		Entry("build, while the others compile", "TestBeta]", true, "", "0"),
+	)
+
+	It("stops compiling as soon as a suite fails without --keep-going", func() {
+		useGoOnPath("batch_compile")
+		pidFile := hangOn(onlyInBatches)
+		GinkgoT().Setenv("BATCH_FIXTURE_FAIL_ONCE_EXISTS", pidFile)
+		session := startGinkgo(fm.PathTo("batch_compile"), "-r", "--compilers=2")
+		pid := hungPid(pidFile)
+		Eventually(session, 20*time.Second).Should(gexec.Exit(1))
+		Ω(session.Out).Should(gbytes.Say("Alpha Suite"))
 		Eventually(func() error { return syscall.Kill(pid, 0) }).Should(MatchError(syscall.ESRCH))
 	})
 
@@ -60,3 +99,24 @@ var _ = Describe("Interrupting batched compilation", Label("build"), func() {
 		Ω(leftovers).Should(BeEmpty())
 	})
 })
+
+const onlyInBatches = "ginkgo.invalid/no-such-package"
+
+func hangOn(text string) string {
+	pidFile := fm.AbsPathTo("batch_compile", "hung.pid")
+	GinkgoT().Setenv("CUSTOM_GO_HANG_ON", text)
+	GinkgoT().Setenv("CUSTOM_GO_PID_FILE", pidFile)
+	return pidFile
+}
+
+func hungPid(pidFile string) int {
+	Eventually(func() string {
+		content, _ := os.ReadFile(pidFile)
+		return string(content)
+	}).ShouldNot(BeEmpty())
+	content, err := os.ReadFile(pidFile)
+	Ω(err).ShouldNot(HaveOccurred())
+	pid, err := strconv.Atoi(string(content))
+	Ω(err).ShouldNot(HaveOccurred())
+	return pid
+}
