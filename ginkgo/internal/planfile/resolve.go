@@ -23,6 +23,8 @@ type Resolved struct {
 	// Layers are the flags set at plan level, the root of the extends chain first
 	Layers  []planlayers.Layer
 	Entries []Entry
+	// NoPanel is set when the plan, or the nearest plan it extends that says, sets panel to false
+	NoPanel bool
 }
 
 type Entry struct {
@@ -69,6 +71,9 @@ func (f *File) Resolve(name string) (*Resolved, error) {
 		}
 		if c.hasRun {
 			run = c.run
+		}
+		if c.panel != nil {
+			resolved.NoPanel = !*c.panel
 		}
 		env = overlay(envKeysAreCaseInsensitive, env, c.env)
 		if c.flags != nil {

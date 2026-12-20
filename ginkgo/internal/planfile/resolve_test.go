@@ -44,6 +44,22 @@ var _ = Describe("Resolve", func() {
 		Ω(entry.Env).Should(Equal([]string{"A=override", "B=2", "C=3"}))
 	})
 
+	Describe("panel", func() {
+		const src = `{"plans": {
+			"base": {"max-procs": 1, "run": [{"packages": ["./one"], "procs": 1}]},
+			"quiet": {"extends": "base", "panel": false},
+			"inherits": {"extends": "quiet"},
+			"loud": {"extends": "quiet", "panel": true}
+		}}`
+
+		It("is drawn unless the plan, or the nearest plan it extends that says, sets panel to false", func() {
+			Ω(mustResolve("base", src).NoPanel).Should(BeFalse())
+			Ω(mustResolve("quiet", src).NoPanel).Should(BeTrue())
+			Ω(mustResolve("inherits", src).NoPanel).Should(BeTrue())
+			Ω(mustResolve("loud", src).NoPanel).Should(BeFalse())
+		})
+	})
+
 	Describe("extends", func() {
 		const src = `{"plans": {
 			"base": {"max-procs": 8, "flags": "--randomize-all --focus=a", "env": {"X": "base", "Y": "base"},

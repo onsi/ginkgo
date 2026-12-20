@@ -83,6 +83,8 @@ var _ = Describe("Parse", func() {
 		Entry("a doubled comma", `{"plans": {"a": {"run": [1,,]}}}`, ",]", "unexpected ','"),
 		Entry("procs beyond the limit", `{"plans": {"a": {"max-procs": 1048577}}}`, "1048577", "from 1 to 1048576"),
 		Entry("a bad alone", `{"plans": {"a": {"run": [{"packages": ["./x"], "procs": 1, "alone": 1}]}}}`, "1}", "alone must be true or false"),
+		Entry("a bad panel", `{"plans": {"a": {"panel": "off"}}}`, `"off"`, "panel must be true or false, found a string"),
+		Entry("panel on an entry", `{"plans": {"a": {"run": [{"packages": ["./x"], "procs": 1, "panel": false}]}}}`, `"panel"`, `unknown key "panel" in a run entry`),
 	)
 
 	It("skips a leading byte order mark, without counting it in columns", func() {

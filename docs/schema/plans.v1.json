@@ -37,6 +37,11 @@
         },
         "flags": {"$ref": "#/$defs/flags"},
         "env": {"$ref": "#/$defs/env"},
+        "panel": {
+          "type": "boolean",
+          "default": true,
+          "description": "false turns off the live panel that a plan whose suites can run side by side draws at the bottom of an interactive terminal, so that the earliest running suite streams its output again.  true draws the panel where Ginkgo would draw one anyway, and never where it would not: when stdout is not a terminal, CI or CLAUDECODE is set, TERM is unset or dumb, or color is off.  Inherited through extends unless the child sets its own.  The GINKGO_NO_PANEL environment variable also turns the panel off."
+        },
         "run": {
           "type": "array",
           "minItems": 1,

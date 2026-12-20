@@ -12,14 +12,17 @@ import (
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
 	"github.com/onsi/ginkgo/v2/ginkgo/internal"
 	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
+	"github.com/onsi/ginkgo/v2/reporters"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
 // planSuite is one suite in a plan's queue
 type planSuite struct {
-	suite    internal.TestSuite
-	entry    *planEntry
-	output   *internal.PlanSuiteOutput
+	suite  internal.TestSuite
+	entry  *planEntry
+	output *internal.PlanSuiteOutput
+	// panel is set in place of output when the plan draws a panel
+	panel    *panelSuite
 	started  time.Time
 	duration time.Duration
 	// ended is set once the suite has run, or settled without running, in the current pass over the queue
@@ -32,6 +35,7 @@ type planRunner struct {
 	additionalArgs   []string
 	terminal         *internal.PlanOutput
 	removeSnapshots  func()
+	panelWanted      bool
 }
 
 type planEventKind int
@@ -127,6 +131,8 @@ func (r *planRunner) run() {
 	}
 	if internal.PlanSuitesCanOverlap(r.plan.maxProcs, scheduled) {
 		r.terminal = internal.NewPlanOutput(formatter.ColorableStdOut, formatter.ColorableStdErr)
+		_, _, isTerminal := terminalSize(os.Stdout)
+		r.panelWanted = planPanelWanted(r.plan, os.LookupEnv, isTerminal)
 	} else {
 		r.terminal = internal.NewDirectPlanOutput()
 	}
@@ -252,10 +258,26 @@ func (r *planRunner) run() {
 func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 	base := &r.plan.base
 	suites := planSuites(queue)
+	var panel *planPanel
+	cliStdout := r.terminal.Stdout()
+	if r.panelWanted {
+		panel = newPlanPanel(r.plan.name, r.plan.maxProcs, len(queue), formatter.ColorableStdOut, formatter.ColorableStdErr, terminalPanelSize, time.Now)
+		cliStdout = panel.cliStdout()
+		defer panel.close()
+	}
+	interruptPanel := func() {
+		if panel != nil {
+			panel.interrupt()
+		}
+	}
 	scheduled := make([]internal.PlanScheduleSuite, len(queue))
 	for i, ps := range queue {
 		scheduled[i] = internal.PlanScheduleSuite{Procs: ps.entry.procs, Alone: ps.entry.alone}
-		ps.output = r.terminal.NewSuiteOutput()
+		if panel != nil {
+			ps.output, ps.panel = nil, panel.newSuite(i, ps.suite.Path, ps.entry.procs)
+		} else {
+			ps.output, ps.panel = r.terminal.NewSuiteOutput(), nil
+		}
 		ps.duration = 0
 		ps.ended = false
 	}
@@ -286,7 +308,7 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 	// compiled before the stop are recorded and cleaned up.
 	opc.StopOnClose(interrupted(r.interruptHandler))
 	go func() {
-		opc.StartCompiling(suites, base.goFlagsConfig, false, r.terminal.Stdout())
+		opc.StartCompiling(suites, base.goFlagsConfig, false, cliStdout)
 		close(compiling)
 		if stopRequested.Load() {
 			opc.Stop()
@@ -305,6 +327,9 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 	if r.interruptHandler.Status().Interrupted() {
 		schedule.Interrupt()
 		interrupted = nil
+		interruptPanel()
+	} else if panel != nil {
+		panel.start()
 	}
 	live := -1
 	compilesDone := false
@@ -314,6 +339,7 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 		case event := <-events:
 			if r.interruptHandler.Status().Interrupted() {
 				schedule.Interrupt()
+				interruptPanel()
 			}
 			switch event.kind {
 			case planEventCompilesDone:
@@ -332,7 +358,9 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 					ps.suite.ContributesNoProfiles = true
 				}
 				actions = schedule.Exited(event.idx, event.suite.State.Is(internal.TestSuiteStateFailureStates...))
-				if event.idx == live {
+				if panel != nil {
+					ps.printOutput()
+				} else if event.idx == live {
 					live = -1
 				} else {
 					ps.output.Stream()
@@ -341,6 +369,7 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 		case <-interrupted:
 			interrupted = nil
 			schedule.Interrupt()
+			interruptPanel()
 		}
 
 		for _, action := range actions {
@@ -353,7 +382,7 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 		if schedule.Stopped() {
 			stopCompiling()
 		}
-		if live == -1 {
+		if live == -1 && panel == nil {
 			for idx := range queue {
 				if schedule.IsRunning(idx) {
 					live = idx
@@ -371,12 +400,17 @@ func (r *planRunner) start(idx int, ps *planSuite, endTime time.Time, events cha
 	if !endTime.IsZero() {
 		suiteConfig.Timeout = max(time.Until(endTime), time.Nanosecond)
 	}
-	suite, out := ps.suite, ps.output.SuiteOutput()
+	suite, out := ps.suite, ps.suiteOutput()
+	var progress reporters.Reporter
+	if ps.panel != nil {
+		ps.panel.begin()
+		progress = ps.panel.reporter()
+	}
 	reporterConfig, cliConfig, goFlagsConfig := entry.reporterConfig, entry.cliConfig, r.plan.base.goFlagsConfig
 	ps.started = time.Now()
 	go func() {
 		failing := func() { events <- planEvent{kind: planEventFailing, idx: idx} }
-		suite = internal.RunCompiledSuiteInPlan(suite, suiteConfig, reporterConfig, cliConfig, goFlagsConfig, r.additionalArgs, entry.env, out, failing)
+		suite = internal.RunCompiledSuiteInPlan(suite, suiteConfig, reporterConfig, cliConfig, goFlagsConfig, r.additionalArgs, entry.env, out, failing, progress)
 		events <- planEvent{kind: planEventExited, idx: idx, suite: suite}
 	}()
 }
@@ -385,12 +419,28 @@ func (r *planRunner) start(idx int, ps *planSuite, endTime time.Time, events cha
 func (r *planRunner) settle(ps *planSuite, state internal.TestSuiteState) {
 	ps.suite.State = state
 	ps.ended = true
-	out := ps.output.SuiteOutput()
+	out := ps.suiteOutput()
 	switch state {
 	case internal.TestSuiteStateSkippedDueToEmptyCompilation:
 		fmt.Fprintf(out.Stdout, "Skipping %s (no test files)\n", ps.suite.Path)
 	case internal.TestSuiteStateFailedToCompile:
 		fmt.Fprintln(out.Stdout, ps.suite.CompilationError.Error())
+	}
+	ps.printOutput()
+}
+
+func (ps *planSuite) suiteOutput() internal.SuiteOutput {
+	if ps.panel != nil {
+		return ps.panel.suiteOutput()
+	}
+	return ps.output.SuiteOutput()
+}
+
+// printOutput prints what an ended suite held, whole
+func (ps *planSuite) printOutput() {
+	if ps.panel != nil {
+		ps.panel.finish(ps.suite.State.Is(internal.TestSuiteStateFailureStates...))
+		return
 	}
 	ps.output.Stream()
 }

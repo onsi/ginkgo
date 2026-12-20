@@ -16,6 +16,8 @@ import (
 type selectedPlan struct {
 	name     string
 	maxProcs int
+	// noPanel is set when the plan file turns the panel off
+	noPanel bool
 	// base is the run's configuration: the plan's flags under the typed ones.  The flags that apply to the whole run come from it.
 	base    planConfig
 	entries []*planEntry
@@ -92,7 +94,7 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 		return planConfig{suiteConfig: *suiteConfig, reporterConfig: *reporterConfig, cliConfig: *cliConfig, goFlagsConfig: *goFlagsConfig, seedWasSet: flags.WasSet("seed"), succinctWasSet: flags.WasSet("succinct")}
 	}
 
-	selected := &selectedPlan{name: name, maxProcs: plan.MaxProcs, base: layered(plan.Layers)}
+	selected := &selectedPlan{name: name, maxProcs: plan.MaxProcs, noPanel: plan.NoPanel, base: layered(plan.Layers)}
 	for i, entry := range plan.Entries {
 		layers := plan.Layers
 		flagsText := ""

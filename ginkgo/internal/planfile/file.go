@@ -47,6 +47,8 @@ type plan struct {
 	env         map[string]string
 	run         []entry
 	hasRun      bool
+	// panel is nil unless the plan says whether to draw the panel
+	panel *bool
 }
 
 type entry struct {
@@ -242,8 +244,13 @@ func (p parser) plan(name string, n *node) (*plan, error) {
 		case "run":
 			c.run, err = p.run(m.val)
 			c.hasRun = true
+		case "panel":
+			if m.val.kind != kindBool {
+				return nil, p.errorf(m.val.pos, "panel must be true or false, found %s", m.val.kind)
+			}
+			c.panel = &m.val.boolean
 		default:
-			err = p.errorf(m.keyPos, "unknown key %q in plan %q: expected extends, max-procs, flags, env or run", m.key, name)
+			err = p.errorf(m.keyPos, "unknown key %q in plan %q: expected extends, max-procs, flags, env, run or panel", m.key, name)
 		}
 		if err != nil {
 			return nil, err

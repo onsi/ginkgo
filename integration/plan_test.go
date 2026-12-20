@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -328,6 +331,103 @@ var _ = Describe("Running a Plan with -plan", func() {
 				Ω(out).Should(MatchRegexp(`(?m)^  \./alpha +--focus=pass +2 +[\d.]+(µs|ms|s) +passed$`))
 				Ω(out).Should(MatchRegexp(summaryRow("./beta", 1, "passed")))
 				Ω(out).Should(MatchRegexp(`\n\nGinkgo ran 2 suites in .*\nTest Suite Passed\n$`))
+			})
+
+			Describe("the panel", func() {
+				var script string
+				BeforeEach(func() {
+					var err error
+					script, err = exec.LookPath("script")
+					if err != nil || (runtime.GOOS != "darwin" && runtime.GOOS != "linux") {
+						Skip("running ginkgo under a pty needs script(1) on darwin or linux")
+					}
+				})
+
+				// run starts the plan with stdout a pty when it is asked for one, and with the environment of a person at a terminal
+				run := func(pty bool, args []string, env ...string) *gexec.Session {
+					GinkgoHelper()
+					cmd := ginkgoCommand(fm.PathTo("plan"), append([]string{"-plan=p"}, args...)...)
+					environment := cmd.Env
+					if pty {
+						args := cmd.Args
+						if runtime.GOOS == "darwin" {
+							cmd = exec.Command(script, append([]string{"-q", "/dev/null"}, args...)...)
+						} else {
+							cmd = exec.Command(script, "-qec", strings.Join(args, " "), "/dev/null")
+						}
+						cmd.Dir = fm.PathTo("plan")
+					}
+					cmd.Env = slices.DeleteFunc(environment, func(kv string) bool {
+						return slices.ContainsFunc([]string{"CI=", "CLAUDECODE=", "GINKGO_NO_COLOR=", "GINKGO_NO_PANEL=", "TERM="}, func(prefix string) bool { return strings.HasPrefix(kv, prefix) })
+					})
+					cmd.Env = append(cmd.Env, append([]string{"TERM=xterm-256color"}, env...)...)
+					session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
+					Ω(err).ShouldNot(HaveOccurred())
+					return session
+				}
+				withoutColor := func(session *gexec.Session) func() string {
+					return func() string {
+						return regexp.MustCompile(`\x1b\[[\d;]*m`).ReplaceAllString(string(session.Out.Contents()), "")
+					}
+				}
+				// drawsNoPanel runs a plan of two suites, which would draw a panel at a terminal, and checks that it draws none
+				drawsNoPanel := func(plan map[string]any, pty bool, args []string, env ...string) {
+					GinkgoHelper()
+					plan["max-procs"], plan["flags"], plan["run"] = 2, "--keep-going", []any{entry(1, probe("one"), probe("two"))}
+					writePlan(plan)
+					session := run(pty, args, env...)
+					Eventually(session, time.Minute).Should(gexec.Exit(0))
+					Ω(string(session.Out.Contents())).Should(ContainSubstring("Two Suite"))
+					Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("●"))
+					Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("\x1b[J"))
+				}
+
+				It("is drawn on an interactive terminal, with each running suite's progress, and is cleared before the summary", func() {
+					writePlan(map[string]any{"max-procs": 2, "flags": "--keep-going", "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one")},
+						"run": []any{entry(1, probe("one"), probe("two"))}})
+					panelLine := regexp.MustCompile(`● \./probes/one +1 proc +\d:\d\d +\(0 of 1\)`)
+					session := run(true, nil)
+					out := withoutColor(session)
+
+					Eventually(out, time.Minute).Should(ContainSubstring("Two Suite"), "two finishes while one holds")
+					Eventually(out).Should(MatchRegexp(panelLine.String()))
+					Eventually(out).Should(MatchRegexp(`plan p   1 running · 0 queued · 1 done · 0 failed · 1/2 procs`))
+					release("one")
+					Eventually(session, time.Minute).Should(gexec.Exit(0))
+					summary := strings.Index(out(), `Plan "p":`)
+					Ω(summary).Should(BeNumerically(">", 0))
+					Ω(out()[:summary]).Should(MatchRegexp(`\x1b\[\d+A\x1b\[J\s*$`), "the panel is cleared just before the summary")
+					Ω(panelLine.MatchString(out()[summary:])).Should(BeFalse())
+				})
+
+				It("is drawn with -v, following serial and parallel suites", func() {
+					writePlan(map[string]any{"max-procs": 3, "flags": "--keep-going", "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one"), "PROBE_TWO_HOLD": sentinel("two")},
+						"run": []any{entry(1, probe("one")), entry(2, probe("two"))}})
+					session := run(true, []string{"-v"})
+					out := withoutColor(session)
+					Eventually(out, time.Minute).Should(MatchRegexp(`● \./probes/one +1 proc +\d:\d\d +\(0 of 1\)`))
+					Eventually(out, time.Minute).Should(MatchRegexp(`● \./probes/two +2 procs +\d:\d\d +\(0 of 1\)`))
+					release("one")
+					release("two")
+					Eventually(session, time.Minute).Should(gexec.Exit(0))
+					Ω(out()).Should(ContainSubstring("Running Suite: One Suite"))
+				})
+
+				It("is not drawn when stdout is not a terminal", func() {
+					drawsNoPanel(map[string]any{}, false, nil)
+				})
+
+				It("is not drawn in CI", func() {
+					drawsNoPanel(map[string]any{}, true, nil, "CI=true")
+				})
+
+				It("is not drawn with GINKGO_NO_PANEL", func() {
+					drawsNoPanel(map[string]any{}, true, nil, "GINKGO_NO_PANEL=1")
+				})
+
+				It(`is not drawn when the plan sets "panel": false`, func() {
+					drawsNoPanel(map[string]any{"panel": false}, true, nil)
+				})
 			})
 
 			It("merges every suite's report into one", func() {

@@ -32,7 +32,8 @@ func RunCompiledSuite(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterC
 // RunCompiledSuiteInPlan runs one suite of a plan, beside the plan's other suites.  env is added to the environment of its processes, and out is where it prints.
 // An error that would abort a run without a plan fails just this suite, with the error as its RunError.
 // launchFailed, which may be nil, is called as soon as a parallel suite fails to start all of its processes, before the ones it started have exited.
-func RunCompiledSuiteInPlan(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string, env []string, out SuiteOutput, launchFailed func()) (result TestSuite) {
+// progress, which may be nil, hears of a parallel suite's start and of each of its specs, before the suite's reporter prints them.
+func RunCompiledSuiteInPlan(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string, env []string, out SuiteOutput, launchFailed func(), progress reporters.Reporter) (result TestSuite) {
 	defer func() {
 		r := recover()
 		if r == nil {
@@ -50,7 +51,7 @@ func RunCompiledSuiteInPlan(suite TestSuite, ginkgoConfig types.SuiteConfig, rep
 		fmt.Fprintln(out.ColorStderr, formatter.F("{{red}}{{bold}}Ginkgo could not run %s:{{/}}", suite.Path))
 		fmt.Fprintln(out.ColorStderr, formatter.Fi(1, "%s", details.Error.Error()))
 	}()
-	return runCompiledSuite(suite, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs, suiteRun{env: env, out: out, inPlan: true, launchFailed: launchFailed})
+	return runCompiledSuite(suite, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs, suiteRun{env: env, out: out, inPlan: true, launchFailed: launchFailed, progress: progress})
 }
 
 // SuiteOutput is where running a suite prints
@@ -73,6 +74,7 @@ type suiteRun struct {
 	// inPlan marks a suite that runs beside the other suites of a plan
 	inPlan       bool
 	launchFailed func()
+	progress     reporters.Reporter
 }
 
 func runCompiledSuite(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string, run suiteRun) TestSuite {
@@ -270,6 +272,21 @@ type parallelSuiteReporter struct {
 	reporters.Reporter
 	suiteSucceeded bool
 	finalReport    types.Report
+	progress       reporters.Reporter
+}
+
+func (reporter *parallelSuiteReporter) SuiteWillBegin(report types.Report) {
+	if reporter.progress != nil {
+		reporter.progress.SuiteWillBegin(report)
+	}
+	reporter.Reporter.SuiteWillBegin(report)
+}
+
+func (reporter *parallelSuiteReporter) DidRun(report types.SpecReport) {
+	if reporter.progress != nil {
+		reporter.progress.DidRun(report)
+	}
+	reporter.Reporter.DidRun(report)
 }
 
 func (reporter *parallelSuiteReporter) SuiteDidEnd(report types.Report) {
@@ -295,7 +312,7 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 	}
 	goTestFilterArgs := GoTestFilterArgs(entrypoint, additionalArgs)
 
-	reporter := &parallelSuiteReporter{Reporter: reporters.NewDefaultReporter(reporterConfig, run.out.ColorStdout)}
+	reporter := &parallelSuiteReporter{Reporter: reporters.NewDefaultReporter(reporterConfig, run.out.ColorStdout), progress: run.progress}
 	server, err := parallel_support.NewServer(numProcs, reporter)
 	command.AbortIfError("Failed to start parallel spec server", err)
 	server.SetOutputDestination(run.out.Stdout)
