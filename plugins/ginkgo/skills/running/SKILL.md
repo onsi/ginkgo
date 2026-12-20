@@ -48,9 +48,9 @@ Randomization is only sound because **Ginkgo assumes specs are independent** (�
 
 ## Running multiple suites
 
-With `-r` or multiple package args, Ginkgo **compiles suites in parallel but always runs them sequentially**.
+With `-r` or multiple package args, Ginkgo **compiles suites while it runs them but always runs them sequentially**. It compiles the first suite alone, then each module's other suites together in one `go test -c` (a separate one for suites whose test binaries share a name, like `a/internal` and `b/internal`). A suite that fails to compile in a batch is recompiled alone, so its error reads as usual.
 
-- `--compilers=N` — number of parallel compile workers (default: one per core).
+- `--compilers=N` — most `go test -c` processes at once (default: one per core).
 - `--skip-package=a,b,c` — comma-separated; skips any suite whose **path** contains a listed substring (not compiled, not run).
 - `-r`/`./...` **skip packages whose Go files are all excluded by build tags** (e.g. `//go:build e2e` without `--tags=e2e`; tags may also come from `GOFLAGS`), as `go test ./...` does; a package you name explicitly still fails to compile, and `ginkgo labels` doesn't skip them.
 - `--keep-going` — run *all* suites even after one fails (default stops after the first failed suite), to collect every failure. (`--fail-fast` controls stopping *within* a suite.)

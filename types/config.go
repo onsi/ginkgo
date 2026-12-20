@@ -588,7 +588,7 @@ var GinkgoCLISharedFlags = GinkgoFlags{
 	{KeyPath: "C.RequireSuite", planScope: scopeEntry, Name: "require-suite", SectionKey: "failure", DeprecatedName: "requireSuite", DeprecatedDocLink: "changed-command-line-flags",
 		Usage: "If set, Ginkgo fails if there are ginkgo tests in a directory but no invocation of RunSpecs."},
 	{KeyPath: "C.NumCompilers", planScope: scopeRun, Name: "compilers", SectionKey: "multiple-suites", UsageDefaultValue: "0 (will autodetect)",
-		Usage: "When running multiple packages, the number of concurrent compilations to perform."},
+		Usage: "When running multiple packages, the number of go test -c processes to run at once.  Ginkgo compiles the first suite alone and the other suites of each module together, in as few go test -c processes as their test binaries' names allow."},
 }
 
 // GinkgoCLIRunAndWatchFlags provides flags shared by the Ginkgo CLI's build and watch commands (but not run)

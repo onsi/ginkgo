@@ -124,6 +124,7 @@ OUTER_LOOP:
 
 		opc := internal.NewOrderedParallelCompiler(r.cliConfig.ComputedNumCompilers())
 		opc.StartCompiling(suites, r.goFlagsConfig, false, os.Stdout)
+		opc.StopOnClose(r.interruptHandler.Status().Channel)
 
 	SUITE_LOOP:
 		for {

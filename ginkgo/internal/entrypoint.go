@@ -38,7 +38,10 @@ func FindGoTestEntrypoint(dir string, goFlagsConfig types.GoFlagsConfig) string 
 	if !ok {
 		return ""
 	}
+	return entrypointFromTestFiles(dir, files)
+}
 
+func entrypointFromTestFiles(dir string, files []string) string {
 	fset := token.NewFileSet()
 	allTests := []string{}
 	testsCallingRunSpecs := []string{}
@@ -80,11 +83,7 @@ func FindGoTestEntrypoint(dir string, goFlagsConfig types.GoFlagsConfig) string 
 // goTestFiles asks the go command which _test.go files of the package in dir it compiles into the test binary,
 // given the build flags that decide which files are selected.
 func goTestFiles(dir string, goFlagsConfig types.GoFlagsConfig) ([]string, bool) {
-	selection := types.GoFlagsConfig{
-		Tags: goFlagsConfig.Tags, Race: goFlagsConfig.Race, MSan: goFlagsConfig.MSan, ASan: goFlagsConfig.ASan,
-		Mod: goFlagsConfig.Mod, ModFile: goFlagsConfig.ModFile, Compiler: goFlagsConfig.Compiler,
-	}
-	buildFlags, err := types.GenerateFlagArgs(types.GoBuildFlags, map[string]any{"Go": &selection})
+	buildFlags, err := fileSelectionFlags(goFlagsConfig)
 	if err != nil {
 		return nil, false
 	}
@@ -97,6 +96,14 @@ func goTestFiles(dir string, goFlagsConfig types.GoFlagsConfig) ([]string, bool)
 		return nil, false
 	}
 	return strings.Fields(string(output)), true
+}
+
+func fileSelectionFlags(goFlagsConfig types.GoFlagsConfig) ([]string, error) {
+	selection := types.GoFlagsConfig{
+		Tags: goFlagsConfig.Tags, Race: goFlagsConfig.Race, MSan: goFlagsConfig.MSan, ASan: goFlagsConfig.ASan,
+		Mod: goFlagsConfig.Mod, ModFile: goFlagsConfig.ModFile, Compiler: goFlagsConfig.Compiler,
+	}
+	return types.GenerateFlagArgs(types.GoBuildFlags, map[string]any{"Go": &selection})
 }
 
 func isTestFuncName(name string) bool {

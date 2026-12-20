@@ -247,7 +247,7 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 		stopRequested.Store(true)
 		select {
 		case <-compiling:
-			opc.StopAndDrain()
+			opc.Stop()
 		default:
 		}
 	}
@@ -257,9 +257,10 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 	// compiled before the stop are recorded and cleaned up.
 	go func() {
 		opc.StartCompiling(suites, base.goFlagsConfig, false, r.terminal.Stdout())
+		opc.StopOnClose(r.interruptHandler.Status().Channel)
 		close(compiling)
 		if stopRequested.Load() {
-			opc.StopAndDrain()
+			opc.Stop()
 		}
 		for {
 			idx, suite := opc.Next()

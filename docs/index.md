@@ -3974,7 +3974,7 @@ So far we've covered writing and running specs in individual suites.  Of course,
 
 When you run `ginkgo` the Ginkgo CLI first looks for a spec suite in the current directory.  If it finds one, it runs `go test -c` to compile the suite and generate a `.test` binary.  It then invokes the binary directly, passing along any necessary flags to correctly configure it.  In the case of parallel specs, the CLI will configure and spin up multiple copies of the binary and act as a server to coordinate running specs in parallel.
 
-To compile suites with a different Go executable, set `GINKGO_GOBINARY` to its name or absolute path (for example, `GINKGO_GOBINARY=xgo ginkgo`).  Ginkgo passes the same `test -c` arguments to that executable.  Other Go commands still use `go` from your `PATH`.
+To compile suites with a different Go executable, set `GINKGO_GOBINARY` to its name or absolute path (for example, `GINKGO_GOBINARY=xgo ginkgo`).  Ginkgo passes the same `test -c` arguments to that executable, one suite at a time: it does not compile suites in batches when `GINKGO_GOBINARY` is set.  Other Go commands still use `go` from your `PATH`.
 
 You can have `ginkgo` run multiple spec suites by pointing it at multiple package locations (i.e. directories) like so:
 
@@ -3998,7 +3998,9 @@ Now Ginkgo will walk the file tree and search for spec suites.  It will compile 
 
 As with `go test ./...`, a recursive walk (`ginkgo -r` or `ginkgo ./...`, and likewise `ginkgo build` and `ginkgo watch`) skips a package whose files are all excluded by build constraints, such as a package guarded by `//go:build e2e` when you don't pass `--tags=e2e`.  Ginkgo takes the tags from `--tags`, or from `-tags` in `GOFLAGS` when you omit it.  A package you name explicitly is not skipped, so `ginkgo ./e2e` fails to compile without the tag, as `go test ./e2e` does.
 
-When there are multiple suites to run, Ginkgo attempts to compile the suites in parallel but **always** runs them sequentially.  You can control the number of parallel compilation workers using the `ginkgo --compilers=N` flag, by default Ginkgo runs as many compilers as you have cores.
+When there are multiple suites to run, Ginkgo compiles them while it runs them but **always** runs them sequentially.  It compiles the first suite on its own, so that it can start running right away, and compiles the other suites of each Go module together, with one `go test -c` for all of them: that loads the package graph once rather than once per suite.  Suites whose test binaries would have the same name, such as `a/internal` and `b/internal` (both `internal.test`), go to separate `go test -c` invocations.  When a suite in such a batch fails to compile, Ginkgo compiles it again on its own, so its error reads exactly as it would if it had been compiled alone.  You can control how many `go test -c` processes run at once using the `ginkgo --compilers=N` flag, by default Ginkgo runs as many as you have cores.
+
+Ginkgo compiles each suite with its own `go test -c` for `ginkgo build -o` and `ginkgo watch`, when `GINKGO_GOBINARY` is set, and when you pass a go flag whose meaning or output depends on the directory `go test -c` runs in or on the packages it names: `-x`, `-n`, `-work`, `-toolexec`, a relative `-modfile`, `-pkgdir` or `-coverpkg`, and `-gcflags`, `-asmflags` or `-gccgoflags` without a package pattern.  The same goes for these flags in `GOFLAGS`.
 
 Ginkgo provides a few additional configuration flags when running multiple suites.
 

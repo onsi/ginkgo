@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,10 @@ import (
 )
 
 func CompileSuite(suite TestSuite, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, compilerOutput io.Writer) TestSuite {
+	return compileSuite(context.Background(), suite, goFlagsConfig, preserveSymbols, compilerOutput)
+}
+
+func compileSuite(ctx context.Context, suite TestSuite, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, compilerOutput io.Writer) TestSuite {
 	if suite.PathToCompiledTest != "" {
 		return suite
 	}
@@ -64,7 +69,7 @@ func CompileSuite(suite TestSuite, goFlagsConfig types.GoFlagsConfig, preserveSy
 	if goBinary == "" {
 		goBinary = "go"
 	}
-	cmd := exec.Command(goBinary, args...)
+	cmd := exec.CommandContext(ctx, goBinary, args...)
 	cmd.Dir = suite.Path
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -122,6 +127,9 @@ type OrderedParallelCompiler struct {
 	idx                int
 	numSuites          int
 	completionChannels []chan TestSuite
+
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 func NewOrderedParallelCompiler(numCompilers int) *OrderedParallelCompiler {
@@ -136,6 +144,11 @@ func (opc *OrderedParallelCompiler) StartCompiling(suites TestSuites, goFlagsCon
 	opc.idx = 0
 	opc.numSuites = len(suites)
 	opc.completionChannels = make([]chan TestSuite, opc.numSuites)
+
+	if compilesInBatches(goFlagsConfig) {
+		opc.startBatchCompiling(suites, goFlagsConfig, preserveSymbols, compilerOutput)
+		return
+	}
 
 	toCompile := make(chan parallelSuiteBundle, opc.numCompilers)
 	for compiler := 0; compiler < opc.numCompilers; compiler++ {
@@ -178,7 +191,47 @@ func (opc *OrderedParallelCompiler) Next() (int, TestSuite) {
 }
 
 func (opc *OrderedParallelCompiler) StopAndDrain() {
+	opc.stop()
+	if opc.done == nil {
+		return
+	}
+	<-opc.done
+	for idx := opc.idx; idx < opc.numSuites; idx++ {
+		suite := <-opc.completionChannels[idx]
+		if suite.State.Is(TestSuiteStateCompiled) && !suite.Precompiled {
+			os.Remove(suite.PathToCompiledTest)
+		}
+		opc.completionChannels[idx] <- suite
+	}
+}
+
+// Stop stops compilation without waiting for it.  Next still delivers every suite, compiled or not, so it may be called
+// while Next waits.
+func (opc *OrderedParallelCompiler) Stop() {
+	opc.stop()
+}
+
+func (opc *OrderedParallelCompiler) stop() {
 	opc.mutex.Lock()
 	opc.stopped = true
+	cancel := opc.cancel
 	opc.mutex.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// StopOnClose stops batched compilation when c closes before compilation is over.
+func (opc *OrderedParallelCompiler) StopOnClose(c <-chan any) {
+	done := opc.done
+	if done == nil {
+		return
+	}
+	go func() {
+		select {
+		case <-c:
+			opc.stop()
+		case <-done:
+		}
+	}()
 }
