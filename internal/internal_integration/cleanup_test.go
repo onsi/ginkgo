@@ -251,6 +251,18 @@ var _ = Describe("Cleanup", func() {
 					})
 				})
 
+				Context("as process #1, once the server can no longer be reached", func() {
+					It("runs the cleanup without waiting for the other processes, and fails it", func() {
+						client = unreachableServerClient{client}
+						success, _ := RunFixture("DeferCleanup on SBS in parallel on process 1 without a server", fixture)
+						Ω(success).Should(BeFalse())
+						Ω(rt).Should(HaveTracked("BS1", "BS2", "A", "C-A", "B", "C-B", "C-BS2", "C-BS1"))
+						cleanups := reporter.Did.WithLeafNodeType(types.NodeTypeCleanupAfterSuite)
+						Ω(cleanups).Should(HaveLen(2))
+						Ω(cleanups).Should(HaveEach(HaveFailed("connection refused")))
+					})
+				})
+
 				Context("as process #2", func() {
 					BeforeEach(func() {
 						conf.ParallelProcess = 2

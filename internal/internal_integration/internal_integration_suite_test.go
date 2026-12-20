@@ -2,6 +2,7 @@ package internal_integration_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
@@ -116,6 +117,14 @@ func (c *otherProcsBeginClient) PostSuiteWillBegin(report types.Report, specIden
 		}
 	}
 	return c.Client.PostSuiteWillBegin(report, specIdentities)
+}
+
+type unreachableServerClient struct {
+	parallel_support.Client
+}
+
+func (c unreachableServerClient) BlockUntilNonprimaryProcsHaveFinished() error {
+	return errors.New("connection refused")
 }
 
 func RunFixture(description string, callback func(), aroundNodes ...types.AroundNodeDecorator) (bool, bool) {

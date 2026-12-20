@@ -3,6 +3,7 @@ package interrupt_handler
 import (
 	"errors"
 	"os"
+	"os/signal"
 	"sync"
 	"syscall"
 )
@@ -56,7 +57,12 @@ func TakeLifeline() *Lifeline {
 	if fd < 0 {
 		return nil
 	}
-	return followDescriptor(fd, id)
+	lifeline := followDescriptor(fd, id)
+	if lifeline != nil {
+		// the CLI's pipes on stdout and stderr break when it dies: a write to them then fails rather than kill the process before its cleanup
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	}
+	return lifeline
 }
 
 func follow(file *os.File) *Lifeline {

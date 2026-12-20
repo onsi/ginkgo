@@ -246,6 +246,27 @@ var _ = Describe("Synchronized Suite Nodes", func() {
 					Eventually(done).Should(BeClosed())
 				})
 			})
+
+			Describe("once the server can no longer be reached", func() {
+				BeforeEach(func() {
+					client = unreachableServerClient{client}
+					success, _ := RunFixture("unreachable server", fixture)
+					Ω(success).Should(BeFalse())
+				})
+
+				It("runs the proc-1 AfterSuite function without waiting for the other procs", func() {
+					Ω(rt).Should(HaveTracked(
+						"before-suite-proc-1", "before-suite-all-procs",
+						"test",
+						"after-suite-all-procs", "after-suite-proc-1",
+					))
+				})
+
+				It("captures the output of the proc-1 AfterSuite function rather than forward it, and fails the SynchronizedAfterSuite", func() {
+					Ω(string(serverOutputBuffer.Contents())).Should(Equal("before-suite-proc-1"))
+					Ω(reporter.Did.FindByLeafNodeType(types.NodeTypeSynchronizedAfterSuite)).Should(HaveFailed("connection refused", CapturedStdOutput("after-suite-all-procsafter-suite-proc-1")))
+				})
+			})
 		})
 
 		Describe("when running as another proc", func() {
