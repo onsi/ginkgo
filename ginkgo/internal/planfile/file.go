@@ -7,19 +7,15 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/onsi/ginkgo/v2/internal/planname"
 )
 
-const (
-	noun   = planname.Noun
-	plural = planname.Plural
-)
+// MaxProcsLimit is the largest procs value, in the file or after scaling
+const MaxProcsLimit = 1 << 20
 
 // RelativePath is where a plan file lives, relative to the directory that holds it
-var RelativePath = filepath.Join(planname.Dir, planname.FileName)
+var RelativePath = filepath.Join(".ginkgo", "plans.jsonc")
 
-// File is a parsed .ginkgo/plan.jsonc
+// File is a parsed .ginkgo/plans.jsonc
 type File struct {
 	// Path is the plan file
 	Path string
@@ -70,7 +66,7 @@ func Find(dir string) (string, error) {
 	}
 }
 
-// Load reads and checks the plan file at path.  Every error names a line and column of the file.
+// Load reads and checks the plans file at path.  An error in its contents names a line and column.
 func Load(path string) (*File, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {
@@ -129,17 +125,14 @@ func (p parser) file(root *node) (*File, error) {
 			if m.val.kind != kindString {
 				return nil, p.errorf(m.val.pos, "$schema must be a string, found %s", m.val.kind)
 			}
-		case planname.Plural:
+		case "plans":
 			sawPlans = true
 			if m.val.kind != kindObject {
-				return nil, p.errorf(m.val.pos, plural+" must be an object of named "+plural+", found %s", m.val.kind)
+				return nil, p.errorf(m.val.pos, "plans must be an object of named plans, found %s", m.val.kind)
 			}
 			for _, c := range m.val.members {
-				if _, duplicate := file.plans[c.key]; duplicate {
-					return nil, p.errorf(c.keyPos, noun+" %q is defined twice", c.key)
-				}
 				if c.key == "" {
-					return nil, p.errorf(c.keyPos, "a "+noun+"'s name cannot be empty")
+					return nil, p.errorf(c.keyPos, "a plan's name cannot be empty")
 				}
 				parsed, err := p.plan(c.key, c.val)
 				if err != nil {
@@ -149,26 +142,21 @@ func (p parser) file(root *node) (*File, error) {
 				file.order = append(file.order, c.key)
 			}
 		default:
-			return nil, p.errorf(m.keyPos, "unknown key %q: expected $schema or "+plural, m.key)
+			return nil, p.errorf(m.keyPos, "unknown key %q: expected $schema or plans", m.key)
 		}
 	}
 	if !sawPlans {
-		return nil, p.errorf(root.pos, `the file has no "`+plural+`" key`)
+		return nil, p.errorf(root.pos, `the file has no "plans" key`)
 	}
 	return file, nil
 }
 
 func (p parser) plan(name string, n *node) (*plan, error) {
 	if n.kind != kindObject {
-		return nil, p.errorf(n.pos, noun+" %q must be an object, found %s", name, n.kind)
+		return nil, p.errorf(n.pos, "plan %q must be an object, found %s", name, n.kind)
 	}
 	c := &plan{}
-	seen := map[string]bool{}
 	for _, m := range n.members {
-		if seen[m.key] {
-			return nil, p.errorf(m.keyPos, noun+" %q sets %q twice", name, m.key)
-		}
-		seen[m.key] = true
 		var err error
 		switch m.key {
 		case "extends":
@@ -185,7 +173,7 @@ func (p parser) plan(name string, n *node) (*plan, error) {
 			c.run, err = p.run(m.val)
 			c.hasRun = true
 		default:
-			err = p.errorf(m.keyPos, "unknown key %q in "+noun+" %q: expected extends, max-procs, flags, env or run", m.key, name)
+			err = p.errorf(m.keyPos, "unknown key %q in plan %q: expected extends, max-procs, flags, env or run", m.key, name)
 		}
 		if err != nil {
 			return nil, err
@@ -206,11 +194,11 @@ func (p parser) nonEmptyString(m member, what string) (string, error) {
 
 func (p parser) procs(n *node, what string) (int, error) {
 	if n.kind != kindNumber {
-		return 0, p.errorf(n.pos, "%s must be an integer of at least 1, found %s", what, n.kind)
+		return 0, p.errorf(n.pos, "%s must be an integer from 1 to %d, found %s", what, MaxProcsLimit, n.kind)
 	}
 	value, err := n.num.Int64()
-	if err != nil || value < 1 || value > 1<<20 {
-		return 0, p.errorf(n.pos, "%s must be an integer of at least 1, found %s", what, n.num)
+	if err != nil || value < 1 || value > MaxProcsLimit {
+		return 0, p.errorf(n.pos, "%s must be an integer from 1 to %d, found %s", what, MaxProcsLimit, n.num)
 	}
 	return int(value), nil
 }
@@ -276,9 +264,6 @@ func (p parser) entry(n *node) (entry, error) {
 	e := entry{pos: p.pos(n.pos)}
 	seen := map[string]bool{}
 	for _, m := range n.members {
-		if seen[m.key] {
-			return entry{}, p.errorf(m.keyPos, "run entry sets %q twice", m.key)
-		}
 		seen[m.key] = true
 		var err error
 		switch m.key {
@@ -322,7 +307,7 @@ func (p parser) packages(n *node) ([]string, error) {
 			return nil, p.errorf(elem.pos, "packages must be a non-empty array of package paths")
 		}
 		if strings.HasSuffix(elem.str, ".test") {
-			return nil, p.errorf(elem.pos, "%q is a precompiled test binary: "+plural+" run packages, not .test files", elem.str)
+			return nil, p.errorf(elem.pos, "%q is a precompiled test binary: plans run packages, not .test files", elem.str)
 		}
 		packages = append(packages, elem.str)
 	}

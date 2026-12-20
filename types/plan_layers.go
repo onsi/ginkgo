@@ -5,19 +5,17 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/onsi/ginkgo/v2/internal/planname"
+	"github.com/onsi/ginkgo/v2/internal/planlayers"
 )
 
-// PlanFlagLayer is one layer of flags that -plan merges into the run command's flags: a plan's flags, or a run entry's.
-type PlanFlagLayer struct {
-	// Name identifies the layer in error messages
-	Name string
-	// Flags is split into words by the rules --exec uses, unless Args is set
-	Flags string
-	// Args are the layer's words, taken verbatim
-	Args []string
-	// Entry marks a run entry's flags, which may not hold flags that apply to the whole run
-	Entry bool
+func init() {
+	planlayers.Apply = func(flagSet any, layers []planlayers.Layer) error {
+		f, ok := flagSet.(GinkgoFlagSet)
+		if !ok {
+			return fmt.Errorf("cannot apply plan layers to a %T", flagSet)
+		}
+		return f.applyPlanLayers(layers)
+	}
 }
 
 // planSelection holds the flags that choose a plan.  They can only be typed.
@@ -26,10 +24,10 @@ type planSelection struct {
 	ProcScale string
 }
 
-// ApplyPlanLayers merges the layers, in order, and then the flags already parsed into f, which are the typed ones.
+// applyPlanLayers merges the layers, in order, and then the flags already parsed into f, which are the typed ones.
 // A flag a layer sets (as WasSet reports it) replaces the earlier layers' value: a list flag is replaced whole, and --x=false counts as setting x.
 // The merged values are written to f's bindings, and WasSet reports every flag that any layer set.
-func (f GinkgoFlagSet) ApplyPlanLayers(layers []PlanFlagLayer) error {
+func (f GinkgoFlagSet) applyPlanLayers(layers []planlayers.Layer) error {
 	merged := newPlanLayerBindings()
 	touched := map[string]GinkgoFlag{}
 	names := map[string]bool{}
@@ -43,26 +41,34 @@ func (f GinkgoFlagSet) ApplyPlanLayers(layers []PlanFlagLayer) error {
 				return fmt.Errorf("%s: flags: %w", layer.Name, err)
 			}
 		}
+		hint := ""
+		if layer.Args == nil && wordsHaveStrayQuote(words) {
+			hint = " (plan flags split on spaces like a shell; write --exec 'sudo -E' or use the array form)"
+		}
 		layerFlags, err := bindFlagSet(GinkgoFlagSet{flags: f.flags, bindings: newPlanLayerBindings(), sections: f.sections}, nil)
 		if err != nil {
 			return err
 		}
 		if err := layerFlags.flagSet.Parse(words); err != nil {
-			return fmt.Errorf("%s: %w", layer.Name, err)
+			return fmt.Errorf("%s: %w%s", layer.Name, err, hint)
 		}
 		if rest := layerFlags.flagSet.Args(); len(rest) > 0 {
-			return fmt.Errorf("%s: flags may only hold flags, but found %q", layer.Name, rest[0])
+			return fmt.Errorf("%s: flags may only hold flags, but found %q%s", layer.Name, rest[0], hint)
 		}
 		err = layerFlags.mergeSetFlags(merged, touched, names, func(flag GinkgoFlag, spelled string) error {
 			switch {
-			case flag.configScope == scopeTypedOnly:
+			case spelled == flag.DeprecatedName && spelled != flag.Name && flag.Name != "":
+				return fmt.Errorf("%s: %s is a deprecated spelling; use %s in plans", layer.Name, dashed(spelled), dashed(flag.Name))
+			case spelled == flag.DeprecatedName && spelled != flag.Name:
+				return fmt.Errorf("%s: %s is a deprecated or removed flag, and plans do not accept it", layer.Name, dashed(spelled))
+			case flag.planScope == scopeTypedOnly:
 				return fmt.Errorf("%s: %s can only be typed on the command line", layer.Name, dashed(spelled))
-			case flag.configScope == scopeEntry, flag.configScope == scopeRun && !layer.Entry:
+			case flag.planScope == scopeEntry, flag.planScope == scopeRun && !layer.Entry:
 				return nil
-			case flag.configScope == scopeRun:
+			case flag.planScope == scopeRun:
 				return fmt.Errorf("%s: %s applies to the whole run, so it cannot be set in an entry's flags", layer.Name, dashed(spelled))
 			default:
-				return fmt.Errorf("%s: %s cannot be used with "+planname.Flag, layer.Name, dashed(spelled))
+				return fmt.Errorf("%s: %s cannot be used with -plan", layer.Name, dashed(spelled))
 			}
 		})
 		if err != nil {
@@ -71,8 +77,8 @@ func (f GinkgoFlagSet) ApplyPlanLayers(layers []PlanFlagLayer) error {
 	}
 
 	err := f.mergeSetFlags(merged, touched, names, func(flag GinkgoFlag, spelled string) error {
-		if flag.configScope == scopeRefused || flag.configScope == scopeUnclassified {
-			return fmt.Errorf("%s cannot be used with "+planname.Flag, dashed(spelled))
+		if flag.planScope == scopeRefused || flag.planScope == scopeUnclassified {
+			return fmt.Errorf("%s cannot be used with -plan", dashed(spelled))
 		}
 		return nil
 	})
@@ -132,6 +138,19 @@ func newPlanLayerBindings() map[string]any {
 		"D":  &deprecatedConfig{},
 		"X":  &planSelection{},
 	}
+}
+
+// wordsHaveStrayQuote reports whether a word starts or ends with a quote, or sets a flag to a value that starts with one
+func wordsHaveStrayQuote(words []string) bool {
+	for _, word := range words {
+		if word == "" {
+			continue
+		}
+		if strings.ContainsAny(word[:1], `'"`) || strings.ContainsAny(word[len(word)-1:], `'"`) || strings.Contains(word, "='") || strings.Contains(word, `="`) {
+			return true
+		}
+	}
+	return false
 }
 
 func dashed(name string) string {

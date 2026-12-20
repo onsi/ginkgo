@@ -4,7 +4,7 @@
   "plans": {
     // Two suites, one after the other.
     "one": {
-      "max-procs": 2,
+      "max-procs": 1,
       "flags": "--no-color -v",
       "env": {"PLAN_FIXTURE_COLOR": "green"},
       "run": [
@@ -24,12 +24,42 @@
       "flags": ["--focus=environment"],
       "env": {"PLAN_FIXTURE_SHAPE": "square"}
     },
+    "narrow": {
+      "max-procs": 4,
+      "flags": "--no-color",
+      "run": [{"packages": ["./alpha"], "procs": 2}]
+    },
     "two-entries": {
       "max-procs": 2,
       "run": [
         {"packages": ["./alpha"], "procs": 1},
         {"packages": ["./beta"], "procs": 1}
       ]
+    },
+    "side-by-side": {
+      "max-procs": 2,
+      "run": [{"packages": ["./alpha", "./beta"], "procs": 1}]
+    },
+    "overlap": {
+      "max-procs": 1,
+      "run": [{"packages": ["./...", "./alpha"], "procs": 1}]
+    },
+    "explicit-first": {
+      "max-procs": 1,
+      "flags": "--no-color --skip-package=everyproc,tagged",
+      "run": [{"packages": ["./alpha", "./..."], "procs": 1}]
+    },
+    "everyproc": {
+      "max-procs": 3,
+      "flags": "--no-color",
+      "env": {"PLAN_FIXTURE_COLOR": "blue"},
+      "run": [{"packages": ["./everyproc"], "procs": 3}]
+    },
+    "tagged": {
+      "max-procs": 1,
+      "flags": "--no-color -v",
+      "env": {"GOFLAGS": "-tags=envtag"},
+      "run": [{"packages": ["./tagged"], "procs": 1}]
     }
   }
 }

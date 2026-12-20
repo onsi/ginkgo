@@ -2,7 +2,7 @@ package types
 
 // RunCommandFlagScopes names the plan scope of every spelling of every flag in the run command's flag set
 func RunCommandFlagScopes() map[string]string {
-	scopeNames := map[configScope]string{
+	scopeNames := map[planScope]string{
 		scopeUnclassified: "unclassified",
 		scopeEntry:        "entry",
 		scopeRun:          "run",
@@ -18,7 +18,7 @@ func RunCommandFlagScopes() map[string]string {
 	for _, flag := range flagSet.flags {
 		for _, name := range []string{flag.Name, flag.DeprecatedName} {
 			if name != "" {
-				scopes[name] = scopeNames[flag.configScope]
+				scopes[name] = scopeNames[flag.planScope]
 			}
 		}
 	}

@@ -1,6 +1,8 @@
 package integration_test
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,7 +13,7 @@ import (
 	"github.com/onsi/gomega/gexec"
 )
 
-var _ = Describe("Running a plan with -plan", func() {
+var _ = Describe("Running a Plan with -plan", func() {
 	BeforeEach(func() {
 		fm.MountFixture("plan")
 	})
@@ -25,7 +27,7 @@ var _ = Describe("Running a plan with -plan", func() {
 		return out
 	}
 
-	// startWith runs ginkgo with extra environment, which the later entry of a duplicated name wins
+	// startWith runs ginkgo with extra environment, which wins over what the harness already set
 	startWith := func(dir string, env []string, args ...string) *gexec.Session {
 		GinkgoHelper()
 		cmd := ginkgoCommand(dir, args...)
@@ -56,7 +58,7 @@ var _ = Describe("Running a plan with -plan", func() {
 		It("announces the plan, where it was found and its max-procs", func() {
 			session := startGinkgo(fm.PathTo("plan"), "-plan=one")
 			Eventually(session).Should(gexec.Exit(0))
-			Ω(string(session.Out.Contents())).Should(ContainSubstring(`Running plan "one" from ` + fm.AbsPathTo("plan") + ": max-procs 2\n"))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring(`Running plan "one" from ` + fm.AbsPathTo("plan") + ": max-procs 1\n"))
 		})
 
 		It("finds the file from a subdirectory and runs as if typed where the file lives", func() {
@@ -95,6 +97,122 @@ var _ = Describe("Running a plan with -plan", func() {
 		})
 	})
 
+	Describe("running one suite at a time", func() {
+		It("refuses an entry that would run several suites side by side", func() {
+			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=side-by-side"))
+			Ω(output).Should(ContainSubstring(`plan "side-by-side": entry 1 selects 2 suites at procs 1 under max-procs 2; running suites side by side is not supported yet`))
+		})
+
+		It("allows several suites when the entry's procs use all of max-procs", func() {
+			session := startGinkgo(fm.PathTo("plan"), "-plan=one", "-plan-proc-scale=2")
+			Eventually(session).Should(gexec.Exit(0))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring("Ginkgo ran 2 suites"))
+		})
+
+		It("allows one suite at fewer procs than max-procs", func() {
+			session := startGinkgo(fm.PathTo("plan"), "-plan=narrow")
+			Eventually(session).Should(gexec.Exit(0))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring("Running in parallel across 2 processes"))
+		})
+
+		It("is satisfied by procs and max-procs scaled together", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 4, "run": [{"packages": ["./alpha", "./beta"], "procs": 4}]}}}`)
+			session := startGinkgo(fm.PathTo("plan"), "-plan=a", "-plan-proc-scale=0.5")
+			Eventually(session).Should(gexec.Exit(0))
+
+			session = startGinkgo(fm.PathTo("plan"), "-plan=a", "-plan-proc-scale=0.1")
+			Eventually(session).Should(gexec.Exit(0))
+		})
+	})
+
+	Describe("a package runs once per plan", func() {
+		It("refuses a package named after a /... selector that reaches it", func() {
+			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=overlap"))
+			Ω(output).Should(ContainSubstring(`plan "overlap": entry 1 selects "./alpha", but entry 1 through "./..." already selected it: a package runs once per plan`))
+		})
+
+		It("runs a package named first once, skipping it where a later /... selector reaches it", func() {
+			session := startGinkgo(fm.PathTo("plan"), "-plan=explicit-first", "-v")
+			Eventually(session).Should(gexec.Exit(0))
+			out := string(session.Out.Contents())
+			Ω(out).Should(ContainSubstring("Ginkgo ran 2 suites"))
+			Ω(strings.Count(out, "Running Suite: Alpha Suite")).Should(Equal(1))
+			Ω(strings.Count(out, "Running Suite: Beta Suite")).Should(Equal(1))
+		})
+	})
+
+	Describe("env", func() {
+		It("never reaches compilation", func() {
+			session := startGinkgo(fm.PathTo("plan"), "-plan=tagged")
+			Eventually(session).Should(gexec.Exit(0))
+			out := string(session.Out.Contents())
+			Ω(out).Should(ContainSubstring(`GOFLAGS="-tags=envtag"`), "the spec process has the plan's env")
+			Ω(out).Should(ContainSubstring("Ran 1 of 1 Specs"), "but the tagged file was not compiled")
+			Ω(out).ShouldNot(ContainSubstring("only exists when compiled"))
+		})
+
+		It("reaches every process of a parallel suite", func() {
+			session := startGinkgo(fm.PathTo("plan"), "-plan=everyproc")
+			Eventually(session).Should(gexec.Exit(0))
+			for proc := 1; proc <= 3; proc++ {
+				Ω(fm.ContentOf("plan", filepath.Join("everyproc", fmt.Sprintf("proc-%d.txt", proc)))).Should(Equal("blue"), "process %d", proc)
+			}
+		})
+
+		It("reaches the --exec wrapper of every process", func() {
+			wrapperLog := fm.AbsPathTo("plan", "wrapper.log")
+			wrapper := "sh -c 'echo wrapper=$PLAN_FIXTURE_COLOR >> " + wrapperLog + `; exec "$@"' sh`
+			plans, err := json.Marshal(map[string]any{"plans": map[string]any{"a": map[string]any{
+				"max-procs": 2,
+				"env":       map[string]string{"PLAN_FIXTURE_COLOR": "teal"},
+				"run":       []any{map[string]any{"packages": []string{"./alpha"}, "procs": 2, "flags": []string{"--exec=" + wrapper}}},
+			}}})
+			Ω(err).ShouldNot(HaveOccurred())
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", string(plans))
+
+			session := startGinkgo(fm.PathTo("plan"), "-plan=a", "-v", "--no-color")
+			Eventually(session).Should(gexec.Exit(0))
+			Ω(strings.Split(strings.TrimSpace(fm.ContentOf("plan", "wrapper.log")), "\n")).Should(Equal([]string{"wrapper=teal", "wrapper=teal"}))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring(`color="teal"`))
+		})
+	})
+
+	Describe("typed relative paths", func() {
+		It("resolve relative to the directory that holds .ginkgo, whichever directory ginkgo ran in", func() {
+			session := startGinkgo(fm.PathTo("plan", "alpha"), "-plan=one", "--json-report=out.json", "--output-dir=reports")
+			Eventually(session).Should(gexec.Exit(0))
+			Ω(fm.PathTo("plan", "reports", "out.json")).Should(BeAnExistingFile())
+			Ω(fm.PathTo("plan", "alpha", "reports")).ShouldNot(BeADirectory())
+			Ω(fm.PathTo("plan", "alpha", "out.json")).ShouldNot(BeAnExistingFile())
+		})
+
+		It("puts a typed relative report there when there is no --output-dir", func() {
+			session := startGinkgo(fm.PathTo("plan", "alpha"), "-plan=one", "--json-report=out.json")
+			Eventually(session).Should(gexec.Exit(0))
+			Ω(fm.PathTo("plan", "out.json")).Should(BeAnExistingFile())
+			Ω(fm.PathTo("plan", "alpha", "out.json")).ShouldNot(BeAnExistingFile())
+		})
+	})
+
+	Describe("colour", func() {
+		It("honours a typed --no-color in the errors it prints before it reads the file", func() {
+			colored := startGinkgoWithColor(fm.PathTo("plan"), "-plan=nope")
+			Eventually(colored).Should(gexec.Exit(1))
+			Ω(string(colored.Err.Contents())).Should(ContainSubstring("\x1b["))
+
+			plain := startGinkgoWithColor(fm.PathTo("plan"), "--no-color", "-plan=nope")
+			Eventually(plain).Should(gexec.Exit(1))
+			Ω(string(plain.Err.Contents()) + string(plain.Out.Contents())).ShouldNot(ContainSubstring("\x1b["))
+		})
+
+		It("honours a --no-color that the plan sets", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "flags": "--no-color", "run": [{"packages": ["./alpha"], "procs": 1, "flags": "--focus=pass"}]}}}`)
+			session := startGinkgoWithColor(fm.PathTo("plan"), "-plan=a")
+			Eventually(session).Should(gexec.Exit(0))
+			Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("\x1b["))
+		})
+	})
+
 	Describe("extends", func() {
 		It("inherits the parent's run, layers flags and merges env with the child winning", func() {
 			session := startGinkgo(fm.PathTo("plan"), "-plan=derived")
@@ -116,7 +234,7 @@ var _ = Describe("Running a plan with -plan", func() {
 	})
 
 	Describe("scaling", func() {
-		It("scales procs and the ceiling with -plan-proc-scale", func() {
+		It("scales procs and max-procs with -plan-proc-scale", func() {
 			session := startGinkgo(fm.PathTo("plan"), "-plan=wide", "-plan-proc-scale=0.5")
 			Eventually(session).Should(gexec.Exit(0))
 			out := string(session.Out.Contents())
@@ -187,10 +305,29 @@ var _ = Describe("Running a plan with -plan", func() {
 		})
 
 		It("refuses run-wide flags in an entry's flags, naming the flag", func() {
-			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\n  \"a\": {\"max-procs\": 2, \"run\": [{\"packages\": [\"./alpha\"], \"procs\": 1, \"flags\": \"--keepGoing\"}]}\n}}")
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\n  \"a\": {\"max-procs\": 2, \"run\": [{\"packages\": [\"./alpha\"], \"procs\": 1, \"flags\": \"--keep-going\"}]}\n}}")
 			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
-			Ω(output).Should(ContainSubstring("--keepGoing applies to the whole run"))
+			Ω(output).Should(ContainSubstring("--keep-going applies to the whole run"))
 			Ω(output).Should(ContainSubstring(`plan "a" run entry 1`))
+		})
+
+		It("refuses deprecated spellings in a plan's flags, naming the replacement", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "flags": "--failFast", "run": [{"packages": ["./alpha"], "procs": 1}]}}}`)
+			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
+			Ω(output).Should(ContainSubstring("--failFast is a deprecated spelling; use --fail-fast in plans"))
+			Ω(output).Should(ContainSubstring("plans.jsonc:1:"))
+		})
+
+		It("refuses removed flags in a plan's flags", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "run": [{"packages": ["./alpha"], "procs": 1, "flags": "--progress"}]}}}`)
+			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
+			Ω(output).Should(ContainSubstring("--progress is a deprecated or removed flag"))
+		})
+
+		It("explains a quote that a string of flags split apart", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "flags": "--exec='sudo -E'", "run": [{"packages": ["./alpha"], "procs": 1}]}}}`)
+			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
+			Ω(output).Should(ContainSubstring("(plan flags split on spaces like a shell; write --exec 'sudo -E' or use the array form)"))
 		})
 
 		It("refuses -plan inside a plan's flags", func() {
@@ -212,7 +349,7 @@ var _ = Describe("Running a plan with -plan", func() {
 		It("lists the available plans when the name is unknown", func() {
 			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=nope"))
 			Ω(output).Should(ContainSubstring(`no plan named "nope"`))
-			Ω(output).Should(ContainSubstring("Available plans: derived, one, two-entries, wide"))
+			Ω(output).Should(ContainSubstring("Available plans: derived, everyproc, explicit-first, narrow, one, overlap, side-by-side, tagged, two-entries, wide"))
 		})
 
 		It("says so when there is no file", func() {
@@ -247,14 +384,14 @@ var _ = Describe("Running a plan with -plan", func() {
 
 	Describe("without -plan", func() {
 		It("ignores a .ginkgo/plans.jsonc, running exactly as it would without one", func() {
-			withFile := startGinkgo(fm.PathTo("plan"), "--no-color", "-r")
+			withFile := startGinkgo(fm.PathTo("plan"), "--no-color", "-r", "--skip-package=everyproc,tagged")
 			Eventually(withFile).Should(gexec.Exit(0))
 			Ω(string(withFile.Out.Contents())).Should(ContainSubstring("Ginkgo ran 2 suites"))
 			Ω(string(withFile.Out.Contents())).ShouldNot(ContainSubstring("Running plan"))
 			Ω(string(withFile.Out.Contents())).ShouldNot(ContainSubstring("environment: color=\"green\""))
 
 			Ω(os.RemoveAll(fm.PathTo("plan", ".ginkgo"))).Should(Succeed())
-			withoutFile := startGinkgo(fm.PathTo("plan"), "--no-color", "-r")
+			withoutFile := startGinkgo(fm.PathTo("plan"), "--no-color", "-r", "--skip-package=everyproc,tagged")
 			Eventually(withoutFile).Should(gexec.Exit(0))
 
 			Ω(normalized(withFile)).Should(Equal(normalized(withoutFile)))

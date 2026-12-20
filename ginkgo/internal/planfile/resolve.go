@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/onsi/ginkgo/v2/internal/planname"
+	"github.com/onsi/ginkgo/v2/internal/planlayers"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
@@ -19,7 +19,7 @@ type Resolved struct {
 	// MaxProcs is the plan's max-procs: the most procs the run may use at once
 	MaxProcs int
 	// Layers are the flags set at plan level, the root of the extends chain first
-	Layers  []types.PlanFlagLayer
+	Layers  []planlayers.Layer
 	Entries []Entry
 }
 
@@ -28,7 +28,7 @@ type Entry struct {
 	Procs    int
 	Alone    bool
 	// Layer holds the entry's own flags, and is nil when it has none
-	Layer *types.PlanFlagLayer
+	Layer *planlayers.Layer
 	// Env is the plan's environment overlaid with the entry's, as KEY=VALUE pairs in key order
 	Env []string
 }
@@ -37,21 +37,21 @@ type Entry struct {
 func (f *File) Resolve(name string) (*Resolved, error) {
 	if _, ok := f.plans[name]; !ok {
 		if len(f.plans) == 0 {
-			return nil, fmt.Errorf("%s defines no "+plural, f.Path)
+			return nil, fmt.Errorf("%s defines no plans", f.Path)
 		}
-		return nil, fmt.Errorf("%s has no "+noun+" named %q.  Available "+plural+": %s", f.Path, name, strings.Join(f.Names(), ", "))
+		return nil, fmt.Errorf("%s has no plan named %q.  Available plans: %s", f.Path, name, strings.Join(f.Names(), ", "))
 	}
 
 	chain := []string{}
 	for current := name; current != ""; current = f.plans[current].extends {
 		if slices.Contains(chain, current) {
-			return nil, fmt.Errorf("%s: "+plural+" cannot extend each other in a cycle: %s", f.plans[chain[len(chain)-1]].extendsPos, strings.Join(append(chain, current), " -> "))
+			return nil, fmt.Errorf("%s: plans cannot extend each other in a cycle: %s", f.plans[chain[len(chain)-1]].extendsPos, strings.Join(append(chain, current), " -> "))
 		}
 		chain = append(chain, current)
 		parent := f.plans[current].extends
 		if parent != "" {
 			if _, ok := f.plans[parent]; !ok {
-				return nil, fmt.Errorf("%s: "+noun+" %q extends %q, which the file does not define.  Available "+plural+": %s", f.plans[current].extendsPos, current, parent, strings.Join(f.Names(), ", "))
+				return nil, fmt.Errorf("%s: plan %q extends %q, which the file does not define.  Available plans: %s", f.plans[current].extendsPos, current, parent, strings.Join(f.Names(), ", "))
 			}
 		}
 	}
@@ -72,7 +72,7 @@ func (f *File) Resolve(name string) (*Resolved, error) {
 			env[k] = v
 		}
 		if c.flags != nil {
-			layer := types.PlanFlagLayer{Name: fmt.Sprintf(noun+" %q", link), Flags: c.flags.text, Args: c.flags.args}
+			layer := planlayers.Layer{Name: fmt.Sprintf("plan %q", link), Flags: c.flags.text, Args: c.flags.args}
 			if err := checkFlags(c.flags.pos, layer); err != nil {
 				return nil, err
 			}
@@ -80,20 +80,20 @@ func (f *File) Resolve(name string) (*Resolved, error) {
 		}
 	}
 	if resolved.MaxProcs == 0 {
-		return nil, fmt.Errorf("%s: "+noun+" %q has no max-procs, and nothing it extends sets it", f.Path, name)
+		return nil, fmt.Errorf("%s: plan %q has no max-procs, and nothing it extends sets it", f.Path, name)
 	}
 	if len(run) == 0 {
-		return nil, fmt.Errorf("%s: "+noun+" %q has no run entries, and nothing it extends has any", f.Path, name)
+		return nil, fmt.Errorf("%s: plan %q has no run entries, and nothing it extends has any", f.Path, name)
 	}
 
 	for i, e := range run {
 		if e.procs > resolved.MaxProcs {
-			return nil, fmt.Errorf("%s: run entry %d asks for %d procs, but procs must be at most "+noun+" %q's max-procs of %d", e.procsPos, i+1, e.procs, name, resolved.MaxProcs)
+			return nil, fmt.Errorf("%s: run entry %d asks for %d procs, but procs must be at most plan %q's max-procs of %d", e.procsPos, i+1, e.procs, name, resolved.MaxProcs)
 		}
 		resolved.Entries = append(resolved.Entries, Entry{Packages: e.packages, Procs: e.procs, Alone: e.alone})
 		out := &resolved.Entries[i]
 		if e.flags != nil {
-			out.Layer = &types.PlanFlagLayer{Name: fmt.Sprintf(noun+" %q run entry %d", name, i+1), Flags: e.flags.text, Args: e.flags.args, Entry: true}
+			out.Layer = &planlayers.Layer{Name: fmt.Sprintf("plan %q run entry %d", name, i+1), Flags: e.flags.text, Args: e.flags.args, Entry: true}
 			if err := checkFlags(e.flags.pos, *out.Layer); err != nil {
 				return nil, err
 			}
@@ -126,13 +126,13 @@ func sortedKeys(m map[string]string) []string {
 }
 
 // checkFlags applies the layer to a throwaway run command flag set, which rejects unknown flags, leftover words, and flags the layer may not hold
-func checkFlags(pos string, layer types.PlanFlagLayer) error {
+func checkFlags(pos string, layer planlayers.Layer) error {
 	suiteConfig, reporterConfig, cliConfig, goFlagsConfig := types.NewDefaultSuiteConfig(), types.NewDefaultReporterConfig(), types.NewDefaultCLIConfig(), types.NewDefaultGoFlagsConfig()
 	flags, err := types.BuildRunCommandFlagSet(&suiteConfig, &reporterConfig, &cliConfig, &goFlagsConfig)
 	if err != nil {
 		return err
 	}
-	if err := flags.ApplyPlanLayers([]types.PlanFlagLayer{layer}); err != nil {
+	if err := planlayers.Apply(flags, []planlayers.Layer{layer}); err != nil {
 		return fmt.Errorf("%s: %w", pos, err)
 	}
 	return nil
@@ -142,7 +142,7 @@ func checkFlags(pos string, layer types.PlanFlagLayer) error {
 type Scale struct {
 	// Given is false when -plan-proc-scale was not typed
 	Given bool
-	// Fit means the factor is derived from the machine's cores
+	// Fit means the factor is min(1, GOMAXPROCS / max-procs)
 	Fit    bool
 	Factor float64
 }
@@ -156,19 +156,19 @@ func ParseScale(text string) (Scale, error) {
 	}
 	factor, err := strconv.ParseFloat(text, 64)
 	if err != nil || !(factor > 0) || math.IsInf(factor, 0) {
-		return Scale{}, fmt.Errorf(planname.ScaleFlag+` must be a number greater than 0, or "fit", but was %q`, text)
+		return Scale{}, fmt.Errorf(`-plan-proc-scale must be a number greater than 0, or "fit", but was %q`, text)
 	}
 	return Scale{Given: true, Factor: factor}, nil
 }
 
-// Apply scales the plan's ceiling and every entry's procs.  Fit scales by cores/ceiling, and never scales up.
-func (r *Resolved) Apply(scale Scale, cores int) float64 {
+// Apply scales max-procs and every entry's procs, and returns the factor it used.  Fit never scales up.
+func (r *Resolved) Apply(scale Scale, gomaxprocs int) float64 {
 	if !scale.Given {
 		return 1
 	}
 	factor := scale.Factor
 	if scale.Fit {
-		factor = math.Min(1, float64(cores)/float64(r.MaxProcs))
+		factor = math.Min(1, float64(gomaxprocs)/float64(r.MaxProcs))
 	}
 	r.MaxProcs = scaleProcs(r.MaxProcs, factor)
 	for i := range r.Entries {
@@ -178,5 +178,5 @@ func (r *Resolved) Apply(scale Scale, cores int) float64 {
 }
 
 func scaleProcs(procs int, factor float64) int {
-	return max(1, int(math.Round(float64(procs)*factor)))
+	return int(min(max(1, math.Round(float64(procs)*factor)), MaxProcsLimit))
 }

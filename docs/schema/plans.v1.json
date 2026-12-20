@@ -14,7 +14,6 @@
     "plans": {
       "type": "object",
       "description": "The plans the file defines, by name.  ginkgo -plan=NAME runs one.",
-      "minProperties": 0,
       "propertyNames": {"minLength": 1},
       "additionalProperties": {"$ref": "#/$defs/plan"}
     }
@@ -40,7 +39,7 @@
         "run": {
           "type": "array",
           "minItems": 1,
-          "description": "The entries to run.  Required unless inherited through extends.  Plans with more than one entry are not supported yet.",
+          "description": "The entries to run.  Required unless inherited through extends.  Plans with more than one entry are not supported yet, and an entry must select exactly one suite or use procs equal to max-procs.",
           "items": {"$ref": "#/$defs/entry"}
         }
       }
@@ -54,13 +53,13 @@
         "packages": {
           "type": "array",
           "minItems": 1,
-          "description": "Package paths, written as on the command line (./... works), relative to the directory that holds .ginkgo.  A precompiled .test file is an error.",
+          "description": "Package paths, written as on the command line (./... works), relative to the directory that holds .ginkgo.  A package runs once per plan, at its first selection: a package that ./... reaches and that is already selected is skipped, while a package or a ./... root that is named outright and was already selected is an error.  A precompiled .test file is an error.",
           "items": {"type": "string", "minLength": 1, "not": {"pattern": "\\.test$"}}
         },
         "procs": {
           "type": "integer",
           "minimum": 1,
-          "description": "The number of parallel procs each suite of this entry runs with, as ginkgo --procs does: 1 runs a suite serially.  This is per suite: an entry that selects several suites starts as many of them together as fit under max-procs.  Must be at most the plan's max-procs, after extends is applied."
+          "description": "The number of parallel procs each suite of this entry runs with, as ginkgo --procs does: 1 runs a suite serially.  This is per suite: once plans run suites side by side, an entry that selects several suites will start as many of them together as fit under max-procs.  For now suites run one after another, so an entry must select exactly one suite, or have procs equal to the plan's max-procs.  Must be at most the plan's max-procs, after extends is applied."
         },
         "flags": {
           "$ref": "#/$defs/flags",
@@ -75,7 +74,7 @@
       }
     },
     "flags": {
-      "description": "Ginkgo flags.  A string is split into words by the rules of --exec: on whitespace, where a word that starts with a single or double quote runs to the matching quote, so a value with spaces is its own quoted word (--label-filter '!a && !b').  An array is taken verbatim, one word per element.  -r, -p, --procs, --nodes and --fd, and positional words, are errors, and -plan and -plan-proc-scale can only be typed.",
+      "description": "Ginkgo flags.  A string is split into words by the rules of --exec: on whitespace, where a word that starts with a single or double quote runs to the matching quote, so a value with spaces is its own quoted word (--label-filter '!a && !b').  An array is taken verbatim, one word per element.  -r, -p, --procs, --nodes and --fd, and positional words, are errors, and -plan and -plan-proc-scale can only be typed.  Deprecated spellings (--failFast) and removed flags (--progress) are errors too: write the current name (--fail-fast).",
       "oneOf": [
         {"type": "string"},
         {"type": "array", "items": {"type": "string"}}

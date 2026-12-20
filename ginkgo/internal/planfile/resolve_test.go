@@ -4,7 +4,7 @@ import (
 	"strconv"
 
 	"github.com/onsi/ginkgo/v2/ginkgo/internal/planfile"
-	"github.com/onsi/ginkgo/v2/types"
+	"github.com/onsi/ginkgo/v2/internal/planlayers"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -34,13 +34,13 @@ var _ = Describe("Resolve", func() {
 		}}}`)
 		Ω(resolved.Name).Should(Equal("a"))
 		Ω(resolved.MaxProcs).Should(Equal(4))
-		Ω(resolved.Layers).Should(Equal([]types.PlanFlagLayer{{Name: `plan "a"`, Flags: "--randomize-all"}}))
+		Ω(resolved.Layers).Should(Equal([]planlayers.Layer{{Name: `plan "a"`, Flags: "--randomize-all"}}))
 		Ω(resolved.Entries).Should(HaveLen(1))
 		entry := resolved.Entries[0]
 		Ω(entry.Packages).Should(Equal([]string{"./x", "./y/..."}))
 		Ω(entry.Procs).Should(Equal(3))
 		Ω(entry.Alone).Should(BeTrue())
-		Ω(entry.Layer).Should(Equal(&types.PlanFlagLayer{Name: `plan "a" run entry 1`, Args: []string{"--focus=f"}, Entry: true}))
+		Ω(entry.Layer).Should(Equal(&planlayers.Layer{Name: `plan "a" run entry 1`, Args: []string{"--focus=f"}, Entry: true}))
 		Ω(entry.Env).Should(Equal([]string{"A=override", "B=2", "C=3"}))
 	})
 
@@ -56,7 +56,7 @@ var _ = Describe("Resolve", func() {
 			resolved := mustResolve("child", src)
 			Ω(resolved.MaxProcs).Should(Equal(8))
 			Ω(resolved.Entries[0].Packages).Should(Equal([]string{"./one"}))
-			Ω(resolved.Layers).Should(Equal([]types.PlanFlagLayer{
+			Ω(resolved.Layers).Should(Equal([]planlayers.Layer{
 				{Name: `plan "base"`, Flags: "--randomize-all --focus=a"},
 				{Name: `plan "child"`, Flags: "--focus=b"},
 			}))
@@ -151,9 +151,9 @@ var _ = Describe("Resolve", func() {
 })
 
 var _ = Describe("Scale", func() {
-	build := func(ceiling int, procs ...int) *planfile.Resolved {
+	build := func(maxProcs int, procs ...int) *planfile.Resolved {
 		GinkgoHelper()
-		src := `{"plans": {"a": {"max-procs": ` + strconv.Itoa(ceiling) + `, "run": [`
+		src := `{"plans": {"a": {"max-procs": ` + strconv.Itoa(maxProcs) + `, "run": [`
 		for i, p := range procs {
 			if i > 0 {
 				src += ","
@@ -210,7 +210,7 @@ var _ = Describe("Scale", func() {
 		Ω(procsOf(resolved)).Should(Equal([]int{4, 10}))
 	})
 
-	It("scales the ceiling and every entry, rounding halves up and never going below 1", func() {
+	It("scales max-procs and every entry, rounding halves up and never going below 1", func() {
 		resolved := build(10, 1, 3, 5, 10)
 		Ω(resolved.Apply(parse("0.5"), 99)).Should(Equal(0.5))
 		Ω(resolved.MaxProcs).Should(Equal(5))
@@ -224,7 +224,7 @@ var _ = Describe("Scale", func() {
 		Ω(procsOf(resolved)).Should(Equal([]int{3, 10}))
 	})
 
-	It("never lets a scaled entry exceed the scaled ceiling", func() {
+	It("never lets a scaled entry exceed the scaled max-procs", func() {
 		for _, factor := range []string{"0.1", "0.33", "0.5", "0.7", "1.5", "3"} {
 			resolved := build(7, 1, 2, 3, 5, 6, 7)
 			resolved.Apply(parse(factor), 1)
@@ -235,8 +235,15 @@ var _ = Describe("Scale", func() {
 		}
 	})
 
+	It("caps scaled values at the limit the file allows, without overflowing", func() {
+		resolved := build(4, 1, 4)
+		resolved.Apply(parse("1e19"), 1)
+		Ω(resolved.MaxProcs).Should(Equal(planfile.MaxProcsLimit))
+		Ω(procsOf(resolved)).Should(Equal([]int{planfile.MaxProcsLimit, planfile.MaxProcsLimit}))
+	})
+
 	Describe("fit", func() {
-		It("scales by cores over the ceiling", func() {
+		It("scales by GOMAXPROCS over max-procs", func() {
 			resolved := build(40, 36, 4)
 			Ω(resolved.Apply(parse("fit"), 10)).Should(Equal(0.25))
 			Ω(resolved.MaxProcs).Should(Equal(10))

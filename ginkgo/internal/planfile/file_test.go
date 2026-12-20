@@ -25,7 +25,7 @@ var _ = Describe("Parse", func() {
   "$schema": "https://example.com/schema.json",
   "plans": {
     "test": {
-      "max-procs": 4, /* ceiling */
+      "max-procs": 4, /* the most procs at once */
       "flags": "--randomize-all",
       "env": {"GOMAXPROCS": "2",},
       "run": [{"packages": ["./..."], "procs": 4, "alone": true,},],
@@ -50,9 +50,9 @@ var _ = Describe("Parse", func() {
 		Entry("content after the document", "{\"plans\": {}}\n{\"extra\": 1}", `{"extra"`, "after the top-level value"),
 		Entry("a missing plans key", "{}", "{}", `no "plans" key`),
 		Entry("an unterminated comment", "{\n/* oops\n\"plans\": {}}", "/*", "unterminated"),
-		Entry("a wrong type", `{"plans": {"a": {"max-procs": "4"}}}`, `"4"`, "max-procs must be an integer of at least 1"),
-		Entry("zero procs", `{"plans": {"a": {"max-procs": 0}}}`, "0", "at least 1"),
-		Entry("fractional procs", `{"plans": {"a": {"max-procs": 1.5}}}`, "1.5", "at least 1"),
+		Entry("a wrong type", `{"plans": {"a": {"max-procs": "4"}}}`, `"4"`, "max-procs must be an integer from 1 to 1048576"),
+		Entry("zero procs", `{"plans": {"a": {"max-procs": 0}}}`, "0", "from 1 to 1048576"),
+		Entry("fractional procs", `{"plans": {"a": {"max-procs": 1.5}}}`, "1.5", "from 1 to 1048576"),
 		Entry("flags of the wrong type", `{"plans": {"a": {"flags": 4}}}`, "4", "flags must be a string or an array of strings"),
 		Entry("env of the wrong type", `{"plans": {"a": {"env": {"X": 4}}}}`, "4", `env "X" must be a string`),
 		Entry("an empty run", `{"plans": {"a": {"run": []}}}`, "[]", "at least one entry"),
@@ -60,9 +60,32 @@ var _ = Describe("Parse", func() {
 		Entry("an entry without procs", `{"plans": {"a": {"run": [{"packages": ["./x"]}]}}}`, `{"packages"`, "needs procs"),
 		Entry("empty packages", `{"plans": {"a": {"run": [{"packages": [], "procs": 1}]}}}`, "[]", "non-empty array"),
 		Entry("a .test package", `{"plans": {"a": {"run": [{"packages": ["./x.test"], "procs": 1}]}}}`, `"./x.test"`, "precompiled"),
-		Entry("a duplicate plan", `{"plans": {"a": {}, "a": {}}}`, `"a": {}}`, "defined twice"),
+		Entry("a duplicate plan", `{"plans": {"a": {}, "a": {}}}`, `"a": {}}`, `duplicate key "a"`),
+		Entry("a duplicate plans key", `{"plans": {}, "plans": {}}`, `"plans": {}}`, `duplicate key "plans"`),
+		Entry("a duplicate plan key", `{"plans": {"a": {"max-procs": 1, "max-procs": 2}}}`, `"max-procs": 2`, `duplicate key "max-procs"`),
+		Entry("a duplicate entry key", `{"plans": {"a": {"run": [{"packages": ["./x"], "procs": 1, "procs": 2}]}}}`, `"procs": 2`, `duplicate key "procs"`),
+		Entry("a duplicate env key", `{"plans": {"a": {"env": {"X": "1", "X": "2"}}}}`, `"X": "2"`, `duplicate key "X"`),
+		Entry("a lone comma in an object", `{"plans": {,}}`, ",}", "unexpected ','"),
+		Entry("a lone comma in an array", `{"plans": {"a": {"run": [,]}}}`, ",]", "unexpected ','"),
+		Entry("a doubled comma", `{"plans": {"a": {"run": [1,,]}}}`, ",]", "unexpected ','"),
+		Entry("procs beyond the limit", `{"plans": {"a": {"max-procs": 1048577}}}`, "1048577", "from 1 to 1048576"),
 		Entry("a bad alone", `{"plans": {"a": {"run": [{"packages": ["./x"], "procs": 1, "alone": 1}]}}}`, "1}", "alone must be true or false"),
 	)
+
+	It("skips a leading byte order mark, without counting it in columns", func() {
+		src := "\xEF\xBB\xBF{\"plans\": {\"a\": {\"nope\": 1}}}"
+		_, err := parse(src)
+		Ω(err).Should(MatchError(ContainSubstring(path + ":1:18: unknown key")))
+
+		file, err := parse("\xEF\xBB\xBF{\"plans\": {}}")
+		Ω(err).ShouldNot(HaveOccurred())
+		Ω(file.Names()).Should(BeEmpty())
+	})
+
+	It("reports a syntax error after multi-byte text at its column in characters", func() {
+		_, err := parse("{\"plans\": {\"é€\": }}")
+		Ω(err).Should(MatchError(ContainSubstring(path + ":1:18: ")))
+	})
 
 	It("reports the end of an unfinished file", func() {
 		_, err := parse("{\"plans\": {")

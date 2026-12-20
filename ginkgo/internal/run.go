@@ -288,7 +288,7 @@ func runParallel(suite TestSuite, execPrefix []string, env []string, ginkgoConfi
 		}
 		args = append(args, additionalArgs...)
 
-		procs[proc-1] = startParallelProcWithEnv(suite, execPrefix, env, proc, args, server, outputCaptureLimit)
+		procs[proc-1] = startParallelProc(suite, execPrefix, env, proc, args, server, outputCaptureLimit)
 	}
 
 	passed := true

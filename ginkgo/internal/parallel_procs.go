@@ -30,11 +30,7 @@ type parallelProc struct {
 	hasProgrammaticFocus bool
 }
 
-func startParallelProc(suite TestSuite, execPrefix []string, number int, args []string, server parallel_support.Server, outputCaptureLimit int) *parallelProc {
-	return startParallelProcWithEnv(suite, execPrefix, nil, number, args, server, outputCaptureLimit)
-}
-
-func startParallelProcWithEnv(suite TestSuite, execPrefix []string, env []string, number int, args []string, server parallel_support.Server, outputCaptureLimit int) *parallelProc {
+func startParallelProc(suite TestSuite, execPrefix []string, env []string, number int, args []string, server parallel_support.Server, outputCaptureLimit int) *parallelProc {
 	cmd, output := buildCommand(suite, execPrefix, env, args, false, outputCaptureLimit)
 	cmd.WaitDelay = parallelProcWaitDelay
 	proc := &parallelProc{

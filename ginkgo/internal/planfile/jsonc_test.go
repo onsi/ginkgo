@@ -47,6 +47,17 @@ var _ = Describe("Strip", func() {
 		Ω(strip("{\"a\": \"é\"} // é")).Should(Equal("{\"a\": \"é\"}      "))
 	})
 
+	It("blanks a leading byte order mark", func() {
+		Ω(strip("\xEF\xBB\xBF{}")).Should(Equal("   {}"))
+	})
+
+	It("rejects a comma that follows an opening bracket or another comma", func() {
+		for _, src := range []string{"{,}", "[,]", "[1,,]", `{"a": [ /* x */ , 1]}`} {
+			_, err := planfile.Strip([]byte(src))
+			Ω(err).Should(HaveOccurred(), src)
+		}
+	})
+
 	It("rejects an unterminated block comment, at its start", func() {
 		_, err := planfile.Strip([]byte("{\n  /* never ends\n}"))
 		Ω(err).Should(HaveOccurred())
@@ -62,6 +73,11 @@ var _ = Describe("LineCol", func() {
 			line, col := planfile.LineCol(src, offset)
 			Ω([2]int{line, col}).Should(Equal(want), "offset %d", offset)
 		}
+	})
+
+	It("does not count a byte order mark", func() {
+		line, col := planfile.LineCol([]byte("\xEF\xBB\xBFab"), 4)
+		Ω([]int{line, col}).Should(Equal([]int{1, 2}))
 	})
 
 	It("counts columns in characters", func() {

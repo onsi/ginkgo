@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"unicode/utf8"
 )
 
 type nodeKind int
@@ -69,7 +70,11 @@ func tokenError(dec *json.Decoder, data []byte, err error) error {
 	case errors.As(err, &syntaxErr) && syntaxErr.Error() == "unexpected end of JSON input":
 		return &SyntaxError{Offset: len(data), Message: "unexpected end of file"}
 	case errors.As(err, &syntaxErr):
-		return &SyntaxError{Offset: max(int(syntaxErr.Offset)-1, 0), Message: syntaxErr.Error()}
+		offset := min(max(int(syntaxErr.Offset)-1, 0), len(data))
+		for offset > 0 && offset < len(data) && !utf8.RuneStart(data[offset]) {
+			offset--
+		}
+		return &SyntaxError{Offset: offset, Message: syntaxErr.Error()}
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return &SyntaxError{Offset: len(data), Message: "unexpected end of file"}
 	}
@@ -87,6 +92,7 @@ func parseValue(dec *json.Decoder, data []byte) (*node, error) {
 		switch token {
 		case '{':
 			obj := &node{kind: kindObject, pos: start}
+			keys := map[string]bool{}
 			for dec.More() {
 				keyStart := tokenStart(dec, data)
 				keyToken, err := dec.Token()
@@ -97,6 +103,10 @@ func parseValue(dec *json.Decoder, data []byte) (*node, error) {
 				if !ok {
 					return nil, &SyntaxError{Offset: keyStart, Message: "expected a string key"}
 				}
+				if keys[key] {
+					return nil, &SyntaxError{Offset: keyStart, Message: fmt.Sprintf("duplicate key %q", key)}
+				}
+				keys[key] = true
 				val, err := parseValue(dec, data)
 				if err != nil {
 					return nil, err

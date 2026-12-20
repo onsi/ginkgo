@@ -32,14 +32,14 @@ type GinkgoFlag struct {
 	hidden bool
 
 	// The zero value is scopeUnclassified, so a flag added without a decision fails the spec that checks the run command's flags.
-	configScope configScope
+	planScope planScope
 }
 
-// configScope says where a flag may appear when the run command is driven by -plan.
-type configScope int
+// planScope says where a flag may appear when the run command is driven by -plan.
+type planScope int
 
 const (
-	scopeUnclassified configScope = iota
+	scopeUnclassified planScope = iota
 	// scopeEntry flags may be set in any layer, including a run entry's flags
 	scopeEntry
 	// scopeRun flags apply to the whole run: they may be set at plan level or typed, not in an entry
@@ -50,10 +50,10 @@ const (
 	scopeTypedOnly
 )
 
-func scopeAll(scope configScope, flags GinkgoFlags) GinkgoFlags {
+func scopeAll(scope planScope, flags GinkgoFlags) GinkgoFlags {
 	out := make(GinkgoFlags, len(flags))
 	for i, flag := range flags {
-		flag.configScope = scope
+		flag.planScope = scope
 		out[i] = flag
 	}
 	return out
