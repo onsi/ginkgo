@@ -5,6 +5,7 @@
 ### Fixes
 
 ### Maintenance
+- Ginkgo's own CI runs as the `ci` plan in `.ginkgo/plans.jsonc`, with a built `ginkgo` so that a signal stopping the job reaches it, and `make test GINKGO_FLAGS=…` narrows the everyday plan.
 
 ## 2.40.0
 

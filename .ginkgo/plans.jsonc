@@ -1,6 +1,9 @@
 // Plans for `ginkgo -plan=NAME`: see "Running Plans" in docs/index.md.
 {
+  "$schema": "https://raw.githubusercontent.com/onsi/ginkgo/master/docs/schema/plans.v1.json",
   "plans": {
+    // `make test`.  ./integration dominates the run, so it gets most of the budget; the other suites
+    // run four at a time beside it.
     "test": {
       "max-procs": 20,
       "flags": ["--randomize-all", "--keep-going"],
@@ -8,6 +11,11 @@
         {"packages": ["./integration"], "procs": 16},
         {"packages": ["./..."], "procs": 4}
       ]
+    },
+    // CI (.github/workflows/test.yml), which runs it with -plan-proc-scale=fit and types --github-output.
+    "ci": {
+      "extends": "test",
+      "flags": ["--randomize-suites", "--race", "--trace", "--poll-progress-after=10s", "--poll-progress-interval=10s"]
     }
   }
 }

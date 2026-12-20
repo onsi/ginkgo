@@ -31,4 +31,7 @@ jobs:
         go-version: ${{ matrix.version }}
     - uses: actions/checkout@v7
     - run: go vet ./...
-    - run: go run ./ginkgo --github-output -r -randomize-all -randomize-suites -race -trace -procs=2 -poll-progress-after=10s -poll-progress-interval=10s
+    # A built ginkgo, not `go run`, so a signal that stops the job reaches ginkgo itself.
+    - run: go build -o bin/ginkgo ./ginkgo
+    # The "ci" plan in .ginkgo/plans.jsonc, scaled to the runner's cores.
+    - run: bin/ginkgo -plan=ci -plan-proc-scale=fit --github-output
