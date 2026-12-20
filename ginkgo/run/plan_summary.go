@@ -15,7 +15,10 @@ func planSummary(name string, queue []*planSuite, f formatter.Formatter) string 
 	rows := [][]string{}
 	colors := []string{}
 	for _, ps := range queue {
-		result, color := planSuiteResult(ps.suite)
+		result, color := "NOT RUN", "yellow"
+		if ps.ended {
+			result, color = planSuiteResult(ps.suite)
+		}
 		duration := "-"
 		if ps.duration > 0 {
 			duration = ps.duration.Round(time.Millisecond).String()

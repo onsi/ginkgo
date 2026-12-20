@@ -22,6 +22,8 @@ type planSuite struct {
 	output   *internal.PlanSuiteOutput
 	started  time.Time
 	duration time.Duration
+	// ended is set once the suite has run, or settled without running, in the current pass over the queue
+	ended bool
 }
 
 type planRunner struct {
@@ -53,23 +55,8 @@ func runPlan(plan *selectedPlan, flags types.GinkgoFlagSet, interruptHandler *in
 		interruptHandler: interruptHandler,
 		additionalArgs:   additionalArgs,
 	}
-	if planCanOverlap(plan) {
-		r.terminal = internal.NewPlanOutput(formatter.ColorableStdOut, formatter.ColorableStdErr)
-	} else {
-		r.terminal = internal.NewDirectPlanOutput()
-	}
 	r.vet()
 	r.run()
-}
-
-// planCanOverlap reports whether two of the plan's suites could ever run at once
-func planCanOverlap(plan *selectedPlan) bool {
-	for _, entry := range plan.entries {
-		if !entry.alone && entry.procs < plan.maxProcs {
-			return true
-		}
-	}
-	return false
 }
 
 // vet checks and completes the run's configuration and each entry's, naming the entry for a problem only its flags have
@@ -118,8 +105,17 @@ func (r *planRunner) run() {
 	}
 	suites := planSuites(queue)
 	internal.AssignReportPrefixes(suites)
+	scheduled := make([]internal.PlanScheduleSuite, len(queue))
 	for i := range queue {
+		// suites that run side by side must not share a profile's name, and the report prefix differs from the usual name only where names collide
+		suites[i].AssetPrefix = suites[i].ReportPrefix
 		queue[i].suite = suites[i]
+		scheduled[i] = internal.PlanScheduleSuite{Procs: queue[i].entry.procs, Alone: queue[i].entry.alone}
+	}
+	if internal.PlanSuitesCanOverlap(r.plan.maxProcs, scheduled) {
+		r.terminal = internal.NewPlanOutput(formatter.ColorableStdOut, formatter.ColorableStdErr)
+	} else {
+		r.terminal = internal.NewDirectPlanOutput()
 	}
 
 	internal.VerifyCLIAndFrameworkVersion(suites)
@@ -191,7 +187,14 @@ func (r *planRunner) run() {
 	suites = planSuites(queue)
 	internal.Cleanup(base.goFlagsConfig, suites...)
 
-	messages, err := internal.FinalizeProfilesAndReportsForSuites(suites, base.cliConfig, base.suiteConfig, base.reporterConfig, base.goFlagsConfig)
+	interrupted := r.interruptHandler.Status().Interrupted()
+	ended := internal.TestSuites{}
+	for _, ps := range queue {
+		if ps.ended {
+			ended = append(ended, ps.suite)
+		}
+	}
+	messages, err := internal.FinalizeProfilesAndReportsForSuites(ended, base.cliConfig, base.suiteConfig, base.reporterConfig, base.goFlagsConfig)
 	command.AbortIfError("could not finalize profiles:", err)
 	for _, message := range messages {
 		fmt.Println(message)
@@ -201,8 +204,8 @@ func (r *planRunner) run() {
 
 	fmt.Printf("\nGinkgo ran %d %s in %s\n", len(suites), internal.PluralizedWord("suite", "suites", len(suites)), time.Since(t))
 
-	if suites.CountWithState(internal.TestSuiteStateFailureStates...) == 0 {
-		if suites.AnyHaveProgrammaticFocus() && strings.TrimSpace(os.Getenv("GINKGO_EDITOR_INTEGRATION")) == "" {
+	if ended.CountWithState(internal.TestSuiteStateFailureStates...) == 0 && !interrupted {
+		if ended.AnyHaveProgrammaticFocus() && strings.TrimSpace(os.Getenv("GINKGO_EDITOR_INTEGRATION")) == "" {
 			fmt.Printf("Test Suite Passed\n")
 			fmt.Printf("Detected Programmatic Focus - setting exit status to %d\n", types.GINKGO_FOCUS_EXIT_CODE)
 			command.Abort(command.AbortDetails{ExitCode: types.GINKGO_FOCUS_EXIT_CODE})
@@ -225,6 +228,7 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 		scheduled[i] = internal.PlanScheduleSuite{Procs: ps.entry.procs, Alone: ps.entry.alone}
 		ps.output = r.terminal.NewSuiteOutput()
 		ps.duration = 0
+		ps.ended = false
 	}
 	expired := func() bool { return !endTime.IsZero() && time.Until(endTime) <= 0 }
 	schedule := internal.NewPlanSchedule(r.plan.maxProcs, base.cliConfig.KeepGoing, expired, scheduled)
@@ -293,6 +297,10 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 				ps := queue[event.idx]
 				ps.suite = event.suite
 				ps.duration = time.Since(ps.started)
+				ps.ended = true
+				if ps.suite.State == internal.TestSuiteStateFailed && !hasCoverProfile(ps.suite, base) {
+					ps.suite.ContributesNoProfiles = true
+				}
 				actions = schedule.Exited(event.idx, event.suite.State.Is(internal.TestSuiteStateFailureStates...))
 				if event.idx == live {
 					live = -1
@@ -346,6 +354,7 @@ func (r *planRunner) start(idx int, ps *planSuite, endTime time.Time, events cha
 // settle ends a suite that will not run, printing what the default run loop prints for it
 func (r *planRunner) settle(ps *planSuite, state internal.TestSuiteState) {
 	ps.suite.State = state
+	ps.ended = true
 	out := ps.output.SuiteOutput()
 	switch state {
 	case internal.TestSuiteStateSkippedDueToEmptyCompilation:
@@ -354,6 +363,14 @@ func (r *planRunner) settle(ps *planSuite, state internal.TestSuiteState) {
 		fmt.Fprintln(out.Stdout, ps.suite.CompilationError.Error())
 	}
 	ps.output.Stream()
+}
+
+// hasCoverProfile reports whether a suite left the coverprofile --cover asks it for.  A failed suite may not have, and then contributes no profiles.
+func hasCoverProfile(suite internal.TestSuite, base *planConfig) bool {
+	if !base.goFlagsConfig.Cover {
+		return true
+	}
+	return internal.FileExists(internal.AbsPathForGeneratedAsset(base.goFlagsConfig.CoverProfile, suite, base.cliConfig, 0))
 }
 
 func planSuites(queue []*planSuite) internal.TestSuites {

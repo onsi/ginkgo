@@ -27,7 +27,7 @@ func AbsPathForGeneratedAsset(assetName string, suite TestSuite, cliConfig types
 		return filepath.Join(suite.AbsPath(), assetName+suffix)
 	}
 	outputDir, _ := filepath.Abs(cliConfig.OutputDir)
-	return filepath.Join(outputDir, suite.NamespacedName()+"_"+assetName+suffix)
+	return filepath.Join(outputDir, suite.assetPrefix()+"_"+assetName+suffix)
 }
 
 // AbsPathForGeneratedReport is where a suite writes its report.  An absolute report path bypasses --output-dir.
@@ -92,7 +92,7 @@ func PathForMergedReport(reportName string, cliConfig types.CLIConfig) string {
 func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIConfig, suiteConfig types.SuiteConfig, reporterConfig types.ReporterConfig, goFlagsConfig types.GoFlagsConfig) ([]string, error) {
 	defer CleanupReportScratchDir()
 	messages := []string{}
-	suitesWithProfiles := suites.WithState(TestSuiteStatePassed, TestSuiteStateFailed).withoutRunErrors() //anything else won't have actually run and generated a profile
+	suitesWithProfiles := suites.WithState(TestSuiteStatePassed, TestSuiteStateFailed).withProfiles() //anything else won't have actually run and generated a profile
 
 	// merge cover profiles if need be
 	if goFlagsConfig.Cover && !cliConfig.KeepSeparateCoverprofiles {
@@ -132,7 +132,7 @@ func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIC
 	for _, suite := range suitesWithProfiles {
 		if goFlagsConfig.BinaryMustBePreserved() && cliConfig.OutputDir != "" {
 			src := suite.PathToCompiledTest
-			dst := filepath.Join(cliConfig.OutputDir, suite.NamespacedName()+".test")
+			dst := filepath.Join(cliConfig.OutputDir, suite.assetPrefix()+".test")
 			if suite.Precompiled {
 				if err := CopyFile(src, dst); err != nil {
 					return messages, err

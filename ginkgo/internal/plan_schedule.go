@@ -150,3 +150,18 @@ func (s *PlanSchedule) fits(suite *scheduledSuite) bool {
 	}
 	return !s.aloneRunning && s.runningProcs+suite.Procs <= s.maxProcs
 }
+
+// PlanSuitesCanOverlap reports whether two of the suites could ever run at once: two that are not alone, and whose procs fit together under maxProcs
+func PlanSuitesCanOverlap(maxProcs int, suites []PlanScheduleSuite) bool {
+	smallest, next := 0, 0
+	for _, suite := range suites {
+		switch {
+		case suite.Alone:
+		case smallest == 0 || suite.Procs < smallest:
+			smallest, next = suite.Procs, smallest
+		case next == 0 || suite.Procs < next:
+			next = suite.Procs
+		}
+	}
+	return next > 0 && smallest+next <= maxProcs
+}

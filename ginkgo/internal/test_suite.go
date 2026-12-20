@@ -69,6 +69,12 @@ type TestSuite struct {
 
 	// RunError is why a plan's suite could not run to the end.  Such a suite has failed, and contributes no profiles.
 	RunError error
+
+	// ContributesNoProfiles marks a plan's failed suite that left no profiles to merge
+	ContributesNoProfiles bool
+
+	// AssetPrefix names a plan's suite's profiles and binary in --output-dir; NamespacedName when empty
+	AssetPrefix string
 }
 
 func (ts TestSuite) AbsPath() string {
@@ -85,6 +91,13 @@ func (ts TestSuite) NamespacedName() string {
 		return ts.PackageName
 	}
 	return name
+}
+
+func (ts TestSuite) assetPrefix() string {
+	if ts.AssetPrefix != "" {
+		return ts.AssetPrefix
+	}
+	return ts.NamespacedName()
 }
 
 func (ts TestSuite) reportPrefix() string {
@@ -165,10 +178,10 @@ func (ts TestSuites) WithoutState(states ...TestSuiteState) TestSuites {
 	return out
 }
 
-func (ts TestSuites) withoutRunErrors() TestSuites {
+func (ts TestSuites) withProfiles() TestSuites {
 	out := TestSuites{}
 	for _, suite := range ts {
-		if suite.RunError == nil {
+		if suite.RunError == nil && !suite.ContributesNoProfiles {
 			out = append(out, suite)
 		}
 	}

@@ -47,7 +47,9 @@ func RunCompiledSuiteInPlan(suite TestSuite, ginkgoConfig types.SuiteConfig, rep
 		fmt.Fprintln(out.ColorStderr, formatter.F("{{red}}{{bold}}Ginkgo could not run %s:{{/}}", suite.Path))
 		fmt.Fprintln(out.ColorStderr, formatter.Fi(1, "%s", details.Error.Error()))
 	}()
-	removeReports(suite, reporterConfig, cliConfig)
+	if suite.IsGinkgo {
+		removeReports(suite, reporterConfig, cliConfig)
+	}
 	return runCompiledSuite(suite, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs, suiteRun{env: env, out: out, inPlan: true, launchFailed: launchFailed})
 }
 

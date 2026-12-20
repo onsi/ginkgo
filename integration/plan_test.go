@@ -279,9 +279,9 @@ var _ = Describe("Running a Plan with -plan", func() {
 
 			It("gives suites the terminal itself when no two of them can run at once, and a pipe otherwise", func() {
 				// stdoutOfProbes runs the plan with ginkgo's stdout a file, and returns what the probes found their stdout to be
-				stdoutOfProbes := func(maxProcs int) string {
+				stdoutOfProbes := func(maxProcs int, probes ...string) string {
 					writePlan(map[string]any{"max-procs": maxProcs, "env": map[string]string{"PROBE_ONE_STDOUT": "1", "PROBE_TWO_STDOUT": "1"},
-						"run": []any{entry(1, probe("one"), probe("two"))}})
+						"run": []any{entry(1, probes...)}})
 					out, err := os.Create(fm.PathTo("plan", "stdout.txt"))
 					Ω(err).ShouldNot(HaveOccurred())
 					cmd := ginkgoCommand(fm.PathTo("plan"), "-plan=p")
@@ -290,11 +290,13 @@ var _ = Describe("Running a Plan with -plan", func() {
 					Ω(out.Close()).Should(Succeed())
 					return fm.ContentOf("plan", "stdout.txt")
 				}
-				out := stdoutOfProbes(1)
+				out := stdoutOfProbes(1, probe("one"), probe("two"))
 				Ω(out).Should(ContainSubstring("one: stdout is a file: true"))
 				Ω(out).Should(ContainSubstring("two: stdout is a file: true"))
 
-				out = stdoutOfProbes(2)
+				Ω(stdoutOfProbes(2, probe("one"))).Should(ContainSubstring("one: stdout is a file: true"), "a single suite has nothing to run beside")
+
+				out = stdoutOfProbes(2, probe("one"), probe("two"))
 				Ω(out).Should(ContainSubstring("one: stdout is a file: false"))
 				Ω(out).Should(ContainSubstring("two: stdout is a file: false"))
 			})
@@ -440,6 +442,15 @@ var _ = Describe("Running a Plan with -plan", func() {
 				Ω(out).Should(MatchRegexp(summaryRow("./alpha", 1, "passed")))
 			})
 
+			It("leaves their files alone when they share a name with a report", func() {
+				fm.WriteFile("plan", "probes/plain/results.json", "fixture")
+				writePlan(map[string]any{"max-procs": 2, "run": []any{entry(1, probe("plain"), "./alpha")}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--json-report=results.json")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(fm.ContentOf("plan", "probes/plain/results.json")).Should(Equal("fixture"))
+				Ω(fm.LoadJSONReports("plan", "results.json")).Should(HaveLen(1))
+			})
+
 			It("gives them the time left before the deadline", func() {
 				writePlan(map[string]any{"max-procs": 1, "env": map[string]string{"PROBE_PLAIN_HOLD": sentinel("never")}, "run": []any{entry(1, probe("plain"))}})
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--timeout=15s")
@@ -447,6 +458,59 @@ var _ = Describe("Running a Plan with -plan", func() {
 				out := string(session.Out.Contents())
 				Ω(out).Should(ContainSubstring("panic: test timed out after"))
 				Ω(out).Should(MatchRegexp(summaryRow("./probes/plain", 1, "FAILED")))
+			})
+		})
+
+		Describe("profiles", func() {
+			It("merges the reports and prints the summary when a failed suite left no coverprofile", func() {
+				wrapper := fm.AbsPathTo("plan", "fails.sh")
+				fm.WriteFile("plan", "fails.sh", "#!/bin/sh\nexit 1\n")
+				Ω(os.Chmod(wrapper, 0o755)).Should(Succeed())
+				writePlan(map[string]any{"max-procs": 2, "run": []any{
+					map[string]any{"packages": []string{probe("one")}, "procs": 1, "flags": []string{"--exec=" + wrapper}},
+					entry(1, "./alpha"),
+				}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--cover", "--keep-going", "--json-report=out.json")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				out := string(session.Out.Contents())
+				Ω(out).Should(ContainSubstring("composite coverage"))
+				Ω(out).Should(MatchRegexp(`(?m)^  \./probes/one +--exec=\S+ +1 +[\d.]+(µs|ms|s) +FAILED$`))
+				Ω(out).Should(MatchRegexp(summaryRow("./alpha", 1, "passed")))
+				reports := fm.LoadJSONReports("plan", "out.json")
+				Ω(reports).Should(HaveLen(1))
+				Ω(reports[0].SuiteDescription).Should(Equal("Alpha Suite"))
+			})
+
+			It("gives suites whose profiles would share a name in --output-dir distinct names", func() {
+				for _, pkg := range []string{"clash/x", "clash_x"} {
+					fm.MkEmpty(filepath.Join("plan", pkg))
+					fm.WriteFile("plan", filepath.Join(pkg, "suite_test.go"), "package clash_test\n\nimport (\n\t\"testing\"\n\n\t. \"github.com/onsi/ginkgo/v2\"\n\t. \"github.com/onsi/gomega\"\n)\n\nfunc TestClash(t *testing.T) {\n\tRegisterFailHandler(Fail)\n\tRunSpecs(t, \"Clash Suite\")\n}\n\nvar _ = It(\"passes\", func() {})\n")
+				}
+				writePlan(map[string]any{"max-procs": 2, "run": []any{entry(1, "./clash/x", "./clash_x"), entry(1, "./alpha")}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--cover", "--output-dir=out", "--keep-separate-coverprofiles")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(fm.ListDir("plan", "out")).Should(ConsistOf("clash_x_coverprofile.out", "clash_x_2_coverprofile.out", "alpha_coverprofile.out"))
+			})
+		})
+
+		Describe("an interrupt", func() {
+			It("never passes, and leaves the suites it never started out of the reports", func() {
+				goBinary := fm.AbsPathTo("plan", "go.sh")
+				fm.WriteFile("plan", "go.sh", "#!/bin/sh\ntouch \"$PROBE_GO_COMPILING\"\nwhile [ ! -f \"$PROBE_GO_RELEASE\" ]; do sleep 0.05; done\nexec go \"$@\"\n")
+				Ω(os.Chmod(goBinary, 0o755)).Should(Succeed())
+				writePlan(map[string]any{"max-procs": 1, "run": []any{entry(1, "./alpha")}})
+				session := startWith(fm.PathTo("plan"), []string{"GINKGO_GOBINARY=" + goBinary, "PROBE_GO_COMPILING=" + sentinel("compiling"), "PROBE_GO_RELEASE=" + sentinel("release")},
+					"-plan=p", "--json-report=out.json")
+				Eventually(sentinel("compiling"), time.Minute).Should(BeAnExistingFile())
+				session.Interrupt()
+				// the CLI handles the signal on a goroutine of its own, and has nothing to show for it until the compile returns
+				time.Sleep(time.Second)
+				release("release")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				out := string(session.Out.Contents())
+				Ω(out).ShouldNot(ContainSubstring("Test Suite Passed"))
+				Ω(out).Should(MatchRegexp(summaryRow("./alpha", 1, "NOT RUN")))
+				Ω(fm.LoadJSONReports("plan", "out.json")).Should(BeEmpty())
 			})
 		})
 

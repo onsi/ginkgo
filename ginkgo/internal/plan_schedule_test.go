@@ -245,6 +245,19 @@ var _ = Describe("PlanSchedule", func() {
 	})
 })
 
+var _ = DescribeTable("PlanSuitesCanOverlap",
+	func(maxProcs int, expected bool, suites ...PlanScheduleSuite) {
+		Ω(PlanSuitesCanOverlap(maxProcs, suites)).Should(Equal(expected))
+	},
+	Entry("a single suite", 4, false, PlanScheduleSuite{Procs: 1}),
+	Entry("suites that each use all of max-procs", 4, false, PlanScheduleSuite{Procs: 4}, PlanScheduleSuite{Procs: 4}),
+	Entry("suites that are alone", 4, false, PlanScheduleSuite{Procs: 1, Alone: true}, PlanScheduleSuite{Procs: 1, Alone: true}),
+	Entry("one suite beside alone ones", 4, false, PlanScheduleSuite{Procs: 1}, PlanScheduleSuite{Procs: 1, Alone: true}),
+	Entry("no two suites that fit together", 4, false, PlanScheduleSuite{Procs: 3}, PlanScheduleSuite{Procs: 2}, PlanScheduleSuite{Procs: 4}),
+	Entry("two suites that fit together", 4, true, PlanScheduleSuite{Procs: 3}, PlanScheduleSuite{Procs: 4}, PlanScheduleSuite{Procs: 1}),
+	Entry("two suites that fit exactly", 4, true, PlanScheduleSuite{Procs: 2}, PlanScheduleSuite{Procs: 2}),
+)
+
 var _ = Describe("PlanOutput", func() {
 	var stdout, stderr *bytes.Buffer
 	var plan *PlanOutput
