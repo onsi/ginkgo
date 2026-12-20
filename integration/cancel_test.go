@@ -508,7 +508,8 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 			realGo, err := exec.LookPath("go")
 			Ω(err).ShouldNot(HaveOccurred())
 			dir, checking := GinkgoT().TempDir(), fm.AbsPathTo("cancel", "checking")
-			script := "#!/bin/sh\nif [ \"$1\" = list ] && [ \"$2\" = -m ]; then\n  touch \"" + checking + "\"\n  while true; do sleep 0.05; done\nfi\nexec \"" + realGo + "\" \"$@\"\n"
+			// a shell that is waiting for a child which exits as the ^C arrives survives the ^C, unless it traps it
+			script := "#!/bin/sh\nif [ \"$1\" = list ] && [ \"$2\" = -m ]; then\n  trap 'exit 130' INT\n  touch \"" + checking + "\"\n  while true; do sleep 0.05; done\nfi\nexec \"" + realGo + "\" \"$@\"\n"
 			Ω(os.WriteFile(filepath.Join(dir, "go"), []byte(script), 0o755)).Should(Succeed())
 			Ω(os.MkdirAll(fm.PathTo("cancel", "out"), 0o755)).Should(Succeed())
 
