@@ -8,12 +8,14 @@
 //	TIMEOUT=1     print the suite's timeout
 //	STDOUT=1      print whether its stdout is a regular file
 //	PARTIAL=1     leave a line unfinished until it is done waiting
+//	LINES=n       once done waiting, print n numbered lines, 50ms apart
 package probe
 
 import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,6 +49,11 @@ func Define(name string) bool {
 				_, err := os.Stat(path)
 				return err == nil
 			})
+		}
+		lineCount, _ := strconv.Atoi(setting("LINES"))
+		for i := 1; i <= lineCount; i++ {
+			say("%s: line %d\n", name, i)
+			time.Sleep(50 * time.Millisecond)
 		}
 		if setting("STDOUT") != "" {
 			info, err := os.Stdout.Stat()

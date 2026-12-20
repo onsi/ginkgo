@@ -358,44 +358,88 @@ var _ = Describe("Running a Plan with -plan", func() {
 		})
 
 		Describe("output", func() {
-			It("streams the earliest running suite, and holds the others' output until they stream", func() {
-				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one"), "PROBE_TWO_HOLD": sentinel("two")},
-					"run": []any{entry(1, probe("one"), probe("two"))}})
-				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
-				Eventually(probeLog, time.Minute).Should(ConsistOf("start one", "start two"))
-				Eventually(stdout(session)).Should(ContainSubstring("one: started"))
-				Consistently(stdout(session), time.Second).ShouldNot(ContainSubstring("two: started"), "two is not the earliest running suite")
-				release("one")
-				Eventually(stdout(session), time.Minute).Should(ContainSubstring("two: started"))
-				Ω(probeLog()).ShouldNot(ContainElement("end two"), "two prints what it held as soon as it is the earliest running suite")
-				release("two")
+			chunksOf := func(out string) map[string]string {
+				rebuilt := map[string]string{}
+				current := ""
+				for _, line := range strings.SplitAfter(out, "\n") {
+					if header, ok := strings.CutPrefix(line, "[plan] "); ok {
+						current, _, _ = strings.Cut(header, " · ")
+						if strings.HasSuffix(line, " (cont.)\n") {
+							rebuilt[current] = strings.TrimSuffix(rebuilt[current], "\n")
+						}
+						continue
+					}
+					rebuilt[current] += line
+				}
+				return rebuilt
+			}
+			numbered := func(name string, count int) string {
+				lines := ""
+				for i := 1; i <= count; i++ {
+					lines += fmt.Sprintf("%s: line %d\n", name, i)
+				}
+				return lines
+			}
+
+			It("prints what each suite has printed at every --plan-output-interval while suites run side by side, under a [plan] line that names it, with CLAUDECODE set", func() {
+				writePlan(map[string]any{"max-procs": 3, "env": map[string]string{
+					"PROBE_ONE_AWAIT": "start three", "PROBE_TWO_AWAIT": "start three", "PROBE_THREE_AWAIT": "start two",
+					"PROBE_ONE_LINES": "20", "PROBE_TWO_LINES": "20", "PROBE_THREE_LINES": "20",
+				}, "run": []any{entry(1, probe("one"), probe("two"), probe("three"))}})
+				session := startWith(fm.PathTo("plan"), []string{"CLAUDECODE=1"}, "-plan=p", "--plan-output-interval=200ms")
 				Eventually(session, time.Minute).Should(gexec.Exit(0))
 				out := string(session.Out.Contents())
-				Ω(strings.Index(out, "one: finished")).Should(BeNumerically("<", strings.Index(out, "two: started")))
+				Ω(out).Should(MatchRegexp(`(?m)^\[plan\] \./probes/one · One Suite · \d:\d\d( \(cont\.\))?\n`))
+				for _, name := range []string{"one", "two", "three"} {
+					path := "./probes/" + name
+					Ω(regexp.MustCompile(`(?m)^\[plan\] `+regexp.QuoteMeta(path)+` · `).FindAllString(out, -1)).Should(HaveLen(BeNumerically(">=", 3)), "%s prints its 1s of lines in several chunks", name)
+					Ω(out).Should(MatchRegexp(`(?m)^\[plan\] %s · [A-Z][a-z]+ Suite · (done · \d:\d\d · passed|streaming · \d:\d\d)( \(cont\.\))?$`, regexp.QuoteMeta(path)), "each suite ends its last chunk, or streams once it runs alone")
+					rebuilt := chunksOf(out)[path]
+					Ω(rebuilt).Should(ContainSubstring(numbered(name, 20)), "the chunks of %s, put back together, hold its lines in order and nothing else between them", name)
+					for _, other := range []string{"one", "two", "three"} {
+						if other != name {
+							Ω(rebuilt).ShouldNot(ContainSubstring(other + ": line"))
+						}
+					}
+				}
 			})
 
-			It("prints a suite that finishes while another streams whole, when it finishes", func() {
+			It("prints a suite's remainder as soon as it finishes, and then streams the suite left running alone, under a streaming line", func() {
 				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one"), "PROBE_TWO_AWAIT": "start one"},
 					"run": []any{entry(1, probe("one"), probe("two"))}})
-				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--plan-output-interval=1h")
 				Eventually(probeLog, time.Minute).Should(ContainElement("end two"))
-				Eventually(stdout(session), time.Minute).Should(MatchRegexp(`\n\S+ Two Suite - 1/1 specs two: started\ntwo: finished\n`))
+				Eventually(stdout(session), time.Minute).Should(MatchRegexp(`(?m)^\[plan\] \./probes/two · Two Suite · done · \d:\d\d · passed\n\[\d+\] Two Suite - 1/1 specs two: started\ntwo: finished\n`))
+				Eventually(stdout(session)).Should(MatchRegexp(`(?m)^\[plan\] \./probes/one · One Suite · streaming · \d:\d\d( \(cont\.\))?\n`))
 				Ω(stdout(session)()).ShouldNot(ContainSubstring("one: finished"))
 				release("one")
 				Eventually(session, time.Minute).Should(gexec.Exit(0))
-				Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?s)one: started\n.*Two Suite.*two: finished\n.*one: finished`))
+				out := string(session.Out.Contents())
+				Ω(out).Should(MatchRegexp(`(?s)\[plan\] \./probes/one · [^\n]*streaming[^\n]*\n[^\[]*one: finished\n`), "one streams what it prints once it runs alone")
+				Ω(strings.Count(out, "[plan] ./probes/one")).Should(BeNumerically("<=", 2), "one prints no chunk of its own while it streams")
 			})
 
 			It("holds what a parallel suite's processes print around the suite, as well as in it", func() {
 				writePlan(map[string]any{"max-procs": 4, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one"), "PROBE_TWO_HOLD": sentinel("two")},
 					"run": []any{entry(2, probe("one"), probe("two"))}})
-				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--plan-output-interval=1h")
 				Eventually(probeLog, time.Minute).Should(ConsistOf("start one", "start two"))
-				Consistently(stdout(session), time.Second).ShouldNot(ContainSubstring("two: started"), "two prints in its SynchronizedBeforeSuite, and is not the earliest running suite")
+				Consistently(stdout(session), time.Second).ShouldNot(ContainSubstring("two: started"), "two prints in its SynchronizedBeforeSuite, and runs beside one")
 				release("one")
 				Eventually(stdout(session), time.Minute).Should(ContainSubstring("two: started"))
 				release("two")
 				Eventually(session, time.Minute).Should(gexec.Exit(0))
+			})
+
+			It("prints no [plan] line in a plan whose suites never run at once", func() {
+				writePlan(map[string]any{"max-procs": 1, "env": map[string]string{"PROBE_ONE_LINES": "5", "PROBE_TWO_LINES": "5"},
+					"run": []any{entry(1, probe("one"), probe("two"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--plan-output-interval=50ms")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				out := string(session.Out.Contents())
+				Ω(out).ShouldNot(ContainSubstring("[plan]"))
+				Ω(out).Should(ContainSubstring(numbered("one", 5)))
+				Ω(out).Should(ContainSubstring(numbered("two", 5)))
 			})
 
 			It("gives suites the terminal itself when no two of them can run at once, and a pipe otherwise", func() {
@@ -445,7 +489,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 				Eventually(session, time.Minute).Should(gexec.Exit(0))
 				out := string(session.Out.Contents())
 				Ω(out).Should(MatchRegexp(`\nPlan "child" · plan flags: --json-report=b.json --label-filter="!a && !b" --no-color --timeout=15m0s · typed: --compilers=\d+ --dry-run --seed=1\n`))
-				Ω(out).ShouldNot(ContainSubstring("8m"))
+				Ω(out).ShouldNot(ContainSubstring("timeout=8m"))
 				Ω(out).ShouldNot(ContainSubstring("a.json"))
 				Ω(out).Should(MatchRegexp(`(?m)^  \./alpha +--focus="pass pass" +1 +`))
 			})
@@ -758,10 +802,23 @@ var _ = Describe("Running a Plan with -plan", func() {
 				Ω(out).Should(MatchRegexp(summaryRow("./alpha", 1, "passed")))
 			})
 
+			It("heads their chunks with [plan] lines that name the package, and streams one that runs alone under a streaming line", func() {
+				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one"), "PROBE_PLAIN_HOLD": sentinel("plain")},
+					"run": []any{entry(1, probe("one"), probe("plain"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--plan-output-interval=200ms")
+				Eventually(stdout(session), time.Minute).Should(MatchRegexp(`(?m)^\[plan\] \./probes/plain · \d:\d\d\n=== RUN +TestPlain\n`))
+				release("one")
+				Eventually(stdout(session), time.Minute).Should(MatchRegexp(`(?m)^\[plan\] \./probes/plain · streaming · \d:\d\d\n`))
+				release("plain")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?m)^\[plan\] \./probes/plain · streaming · \d:\d\d\n(.*\n)*plain: finished\n`))
+			})
+
 			It("prints nothing of its own where no two suites can run at once", func() {
 				writePlan(map[string]any{"max-procs": 1, "run": []any{entry(1, probe("plain"), "./alpha")}})
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
 				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("[plan]"))
 				Ω(string(session.Out.Contents())).Should(ContainSubstring("=== RUN   TestPlain\nplain: finished\n"))
 			})
 

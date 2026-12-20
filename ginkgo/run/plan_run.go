@@ -128,7 +128,7 @@ func (r *planRunner) run() {
 		scheduled[i] = internal.PlanScheduleSuite{Procs: queue[i].entry.procs, Alone: queue[i].entry.alone}
 	}
 	if internal.PlanSuitesCanOverlap(r.plan.maxProcs, scheduled) {
-		r.terminal = internal.NewPlanOutput(formatter.ColorableStdOut, formatter.ColorableStdErr)
+		r.terminal = internal.NewPlanOutput(formatter.ColorableStdOut, formatter.ColorableStdErr, time.Now)
 		_, _, isTerminal := terminalSize(os.Stdout)
 		r.panelWanted = planPanelWanted(r.plan, os.LookupEnv, isTerminal)
 	} else {
@@ -186,15 +186,15 @@ func (r *planRunner) run() {
 		}
 		if planSuites(queue).CountWithState(internal.TestSuiteStateFailureStates...) > 0 {
 			if iteration > 0 {
-				fmt.Printf("\nTests failed on attempt #%d\n\n", iteration+1)
+				fmt.Fprintf(r.terminal.Stdout(), "\nTests failed on attempt #%d\n\n", iteration+1)
 			}
 			break
 		}
 
 		if base.cliConfig.UntilItFails {
-			fmt.Printf("\nAll tests passed...\nWill keep running them until they fail.\nThis was attempt #%d\n%s\n", iteration+1, orcMessage(iteration+1))
+			fmt.Fprintf(r.terminal.Stdout(), "\nAll tests passed...\nWill keep running them until they fail.\nThis was attempt #%d\n%s\n", iteration+1, orcMessage(iteration+1))
 		} else if base.cliConfig.Repeat > 0 && iteration < base.cliConfig.Repeat {
-			fmt.Printf("\nAll tests passed...\nThis was attempt %d of %d.\n", iteration+1, base.cliConfig.Repeat+1)
+			fmt.Fprintf(r.terminal.Stdout(), "\nAll tests passed...\nThis was attempt %d of %d.\n", iteration+1, base.cliConfig.Repeat+1)
 		} else {
 			break
 		}
@@ -279,9 +279,11 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 			r.terminalAbandoned = r.terminalAbandoned || panel.isAbandoned()
 		}()
 	}
-	interruptPanel := func() {
+	interruptOutput := func() {
 		if panel != nil {
 			panel.interrupt()
+		} else {
+			r.terminal.Interrupt()
 		}
 	}
 	scheduled := make([]internal.PlanScheduleSuite, len(queue))
@@ -290,7 +292,7 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 		if panel != nil {
 			ps.output, ps.panel = nil, panel.newSuite(i, ps.suite.Path, ps.entry.procs, ps.entry.env...)
 		} else {
-			ps.output, ps.panel = r.terminal.NewSuiteOutput(), nil
+			ps.output, ps.panel = r.terminal.NewSuiteOutput(ps.suite.Path), nil
 		}
 		ps.duration = 0
 		ps.ended = false
@@ -341,12 +343,17 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 	if r.interruptHandler.Status().Interrupted() {
 		schedule.Interrupt()
 		interrupted = nil
-		interruptPanel()
+		interruptOutput()
 	}
 	if panel != nil {
 		panel.start()
+	} else {
+		stopFlushing := r.flushEvery(base.cliConfig.PlanOutputInterval)
+		defer func() {
+			stopFlushing()
+			r.terminal.Flush()
+		}()
 	}
-	live := -1
 	compilesDone := false
 	for !compilesDone || schedule.Running() > 0 {
 		var actions []internal.PlanAction
@@ -354,7 +361,7 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 		case event := <-events:
 			if r.interruptHandler.Status().Interrupted() {
 				schedule.Interrupt()
-				interruptPanel()
+				interruptOutput()
 			}
 			switch event.kind {
 			case planEventCompilesDone:
@@ -373,18 +380,12 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 					ps.suite.ContributesNoProfiles = true
 				}
 				actions = schedule.Exited(event.idx, event.suite.State.Is(internal.TestSuiteStateFailureStates...))
-				if panel != nil {
-					ps.printOutput()
-				} else if event.idx == live {
-					live = -1
-				} else {
-					ps.output.Stream()
-				}
+				ps.printOutput()
 			}
 		case <-interrupted:
 			interrupted = nil
 			schedule.Interrupt()
-			interruptPanel()
+			interruptOutput()
 		}
 
 		for _, action := range actions {
@@ -397,15 +398,30 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 		if schedule.Stopped() {
 			stopCompiling()
 		}
-		if live == -1 && panel == nil {
-			for idx := range queue {
-				if schedule.IsRunning(idx) {
-					live = idx
-					queue[idx].output.Stream()
-					break
-				}
+		if panel == nil {
+			r.terminal.Reconcile()
+		}
+	}
+}
+
+func (r *planRunner) flushEvery(interval time.Duration) func() {
+	ticker := time.NewTicker(interval)
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-ticker.C:
+				r.terminal.Tick()
+			case <-stop:
+				return
 			}
 		}
+	}()
+	return func() {
+		ticker.Stop()
+		close(stop)
+		<-stopped
 	}
 }
 
@@ -421,6 +437,8 @@ func (r *planRunner) start(idx int, ps *planSuite, endTime time.Time, events cha
 	if ps.panel != nil {
 		ps.panel.begin()
 		progress = ps.panel.reporter()
+	} else {
+		ps.output.Begin()
 	}
 	cliConfig, goFlagsConfig := entry.cliConfig, r.plan.base.goFlagsConfig
 	ps.started = time.Now()
@@ -452,13 +470,14 @@ func (ps *planSuite) suiteOutput() internal.SuiteOutput {
 	return ps.output.SuiteOutput()
 }
 
-// printOutput prints what an ended suite held, whole
+// printOutput prints what an ended suite held
 func (ps *planSuite) printOutput() {
 	if ps.panel != nil {
 		ps.panel.finish(ps.suite.State.Is(internal.TestSuiteStateFailureStates...))
 		return
 	}
-	ps.output.Stream()
+	result, _ := planSuiteResult(ps.suite)
+	ps.output.Finish(result)
 }
 
 func planSuites(queue []*planSuite) internal.TestSuites {

@@ -1,9 +1,6 @@
 package internal_test
 
 import (
-	"bytes"
-	"os"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/ginkgo/v2/ginkgo/internal"
 	. "github.com/onsi/gomega"
@@ -257,57 +254,3 @@ var _ = DescribeTable("PlanSuitesCanOverlap",
 	Entry("two suites that fit together", 4, true, PlanScheduleSuite{Procs: 3}, PlanScheduleSuite{Procs: 4}, PlanScheduleSuite{Procs: 1}),
 	Entry("two suites that fit exactly", 4, true, PlanScheduleSuite{Procs: 2}, PlanScheduleSuite{Procs: 2}),
 )
-
-var _ = Describe("PlanOutput", func() {
-	var stdout, stderr *bytes.Buffer
-	var plan *PlanOutput
-
-	BeforeEach(func() {
-		stdout, stderr = &bytes.Buffer{}, &bytes.Buffer{}
-		plan = NewPlanOutput(stdout, stderr)
-	})
-
-	It("holds what a suite prints until it streams, then prints it once, stdout and stderr apart, and passes the rest straight through", func() {
-		suite := plan.NewSuiteOutput()
-		out := suite.SuiteOutput()
-		out.Stdout.Write([]byte("one "))
-		out.ColorStdout.Write([]byte("two\n"))
-		out.Stderr.Write([]byte("oops\n"))
-		Ω(stdout.String()).Should(BeEmpty())
-		Ω(stderr.String()).Should(BeEmpty())
-
-		suite.Stream()
-		Ω(stdout.String()).Should(Equal("one two\n"))
-		Ω(stderr.String()).Should(Equal("oops\n"))
-
-		out.Stdout.Write([]byte("three\n"))
-		Ω(stdout.String()).Should(Equal("one two\nthree\n"))
-	})
-
-	It("prints a held suite whole on a line of its own, between the streaming suite's writes", func() {
-		live, held := plan.NewSuiteOutput(), plan.NewSuiteOutput()
-		live.Stream()
-		live.SuiteOutput().Stdout.Write([]byte("••"))
-		held.SuiteOutput().Stdout.Write([]byte("held\n"))
-		held.Stream()
-		live.SuiteOutput().Stdout.Write([]byte("•\n"))
-		Ω(stdout.String()).Should(Equal("••\nheld\n•\n"))
-	})
-
-	It("writes the CLI's own output between the suites' writes, on a line of its own", func() {
-		live := plan.NewSuiteOutput()
-		live.Stream()
-		live.SuiteOutput().Stdout.Write([]byte("••"))
-		plan.Stdout().Write([]byte("ld: warning\n"))
-		live.SuiteOutput().Stdout.Write([]byte("•\n"))
-		Ω(stdout.String()).Should(Equal("••\nld: warning\n•\n"))
-	})
-
-	It("gives suites the CLI's own stdout and stderr, holding nothing, when no two suites can run at once", func() {
-		direct := NewDirectPlanOutput()
-		suite := direct.NewSuiteOutput()
-		Ω(suite.SuiteOutput()).Should(Equal(StandardSuiteOutput()))
-		Ω(direct.Stdout()).Should(BeIdenticalTo(os.Stdout))
-		suite.Stream()
-	})
-})

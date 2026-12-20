@@ -2,25 +2,32 @@ package internal
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"strings"
 	"sync"
+	"time"
 )
 
-// PlanOutput is the terminal that the suites of a plan share.  One suite at a time streams to it; the others hold what they print
-// until they finish or begin to stream, and then print it whole.
 type PlanOutput struct {
-	lock           sync.Mutex
+	term           sync.Mutex
 	stdout, stderr io.Writer
-	// midLine is set when what was last written to stdout did not end a line, and owner is the suite that wrote it, or nil for the CLI
-	midLine bool
-	owner   *PlanSuiteOutput
+	now            func() time.Time
 	// direct is set when suites print straight to the CLI's own stdout and stderr, holding nothing
 	direct bool
+
+	suites             []*PlanSuiteOutput
+	midLine, midStderr bool
+	owner              *PlanSuiteOutput
+	headed             *PlanSuiteOutput
+	mixed              bool
+	interrupted        bool
 }
 
-func NewPlanOutput(stdout, stderr io.Writer) *PlanOutput {
-	return &PlanOutput{stdout: stdout, stderr: stderr}
+func NewPlanOutput(stdout, stderr io.Writer, now func() time.Time) *PlanOutput {
+	return &PlanOutput{stdout: stdout, stderr: stderr, now: now}
 }
 
 // NewDirectPlanOutput is the output of a plan whose suites can never run at once: each suite's processes get the CLI's own stdout and stderr, as without a plan
@@ -28,7 +35,8 @@ func NewDirectPlanOutput() *PlanOutput {
 	return &PlanOutput{direct: true}
 }
 
-// Stdout writes the CLI's own output to the terminal's stdout on a line of its own, never in the middle of a suite's held output
+// Stdout writes the CLI's own output to the terminal's stdout on a line of its own, never in the middle of a suite's chunk.
+// The CLI's own lines take the lock the chunks take, so they land between chunks and never inside one.
 func (p *PlanOutput) Stdout() io.Writer {
 	if p.direct {
 		return os.Stdout
@@ -36,38 +44,41 @@ func (p *PlanOutput) Stdout() io.Writer {
 	return planTerminalWriter{plan: p}
 }
 
-// write sends data to the terminal, first ending a line that another writer left unfinished
-func (p *PlanOutput) write(from *PlanSuiteOutput, stderr bool, data []byte) (int, error) {
-	if stderr {
-		return p.stderr.Write(data)
-	}
-	if len(data) == 0 {
-		return p.stdout.Write(data)
-	}
-	if p.midLine && (from == nil || from != p.owner) {
-		p.stdout.Write([]byte("\n"))
-	}
-	p.owner = from
-	p.midLine = data[len(data)-1] != '\n'
-	return p.stdout.Write(data)
-}
-
 type planTerminalWriter struct {
 	plan *PlanOutput
 }
 
 func (w planTerminalWriter) Write(data []byte) (int, error) {
-	w.plan.lock.Lock()
-	defer w.plan.lock.Unlock()
-	return w.plan.write(nil, false, data)
+	p := w.plan
+	p.term.Lock()
+	defer p.term.Unlock()
+	if len(data) == 0 {
+		return 0, nil
+	}
+	p.endLine()
+	if _, err := p.stdout.Write(data); err != nil {
+		return 0, err
+	}
+	p.wrote(nil, false, data)
+	return len(data), nil
 }
 
-// PlanSuiteOutput is what one suite of a plan prints, held in order, stdout and stderr apart, until the suite streams
 type PlanSuiteOutput struct {
-	plan      *PlanOutput
+	plan *PlanOutput
+	path string
+
+	running, done bool
+	started       time.Time
+	elapsed       time.Duration
+	result        string
+	cut           bool
+
 	lock      sync.Mutex
 	streaming bool
 	held      []heldWrite
+	name      string
+	scanned   []byte
+	nameDone  bool
 }
 
 type heldWrite struct {
@@ -75,8 +86,21 @@ type heldWrite struct {
 	data   []byte
 }
 
-func (p *PlanOutput) NewSuiteOutput() *PlanSuiteOutput {
-	return &PlanSuiteOutput{plan: p}
+func (p *PlanOutput) NewSuiteOutput(path string) *PlanSuiteOutput {
+	o := &PlanSuiteOutput{plan: p, path: path}
+	if p.direct {
+		return o
+	}
+	p.term.Lock()
+	defer p.term.Unlock()
+	kept := p.suites[:0]
+	for _, s := range p.suites {
+		if !s.done || s.hasHeld() {
+			kept = append(kept, s)
+		}
+	}
+	p.suites = append(kept, o)
+	return o
 }
 
 // SuiteOutput is where the suite prints everything: its processes' output, the CLI's report of it, and the CLI's diagnostics
@@ -88,20 +112,231 @@ func (o *PlanSuiteOutput) SuiteOutput() SuiteOutput {
 	return SuiteOutput{Stdout: stdout, Stderr: stderr, ColorStdout: stdout, ColorStderr: stderr}
 }
 
-// Stream prints what the suite has held, once, starting on a line of its own, and passes everything it prints from then on straight through
-func (o *PlanSuiteOutput) Stream() {
-	if o.plan.direct {
+func (o *PlanSuiteOutput) Begin() {
+	p := o.plan
+	if p.direct {
 		return
 	}
+	p.term.Lock()
+	defer p.term.Unlock()
+	o.running, o.started = true, p.now()
+}
+
+func (o *PlanSuiteOutput) Finish(result string) {
+	p := o.plan
+	if p.direct {
+		return
+	}
+	p.term.Lock()
+	defer p.term.Unlock()
+	if o.running {
+		o.elapsed = p.now().Sub(o.started)
+	}
+	o.running, o.done, o.result = false, true, result
+	o.lock.Lock()
+	streamed := o.streaming
+	o.streaming = false
+	held := o.held
+	o.held = nil
+	o.lock.Unlock()
+	if streamed {
+		return
+	}
+	if !p.mixed && p.runningCount() > 0 {
+		p.mixed = true
+	}
+	if p.mixed {
+		p.writeChunk(o, held, "done")
+	} else {
+		p.writeHeld(o, held)
+	}
+}
+
+func (p *PlanOutput) Reconcile() {
+	if p.direct {
+		return
+	}
+	p.term.Lock()
+	defer p.term.Unlock()
+	running := []*PlanSuiteOutput{}
+	for _, s := range p.suites {
+		if s.running {
+			running = append(running, s)
+		}
+	}
+	switch {
+	case len(running) >= 2:
+		p.mixed = true
+		for _, s := range running {
+			if !s.streaming {
+				continue
+			}
+			s.lock.Lock()
+			s.streaming = false
+			s.lock.Unlock()
+			if p.midLine && p.owner == s {
+				p.endLine()
+			}
+		}
+	case len(running) == 1 && !running[0].streaming:
+		s := running[0]
+		s.lock.Lock()
+		held := s.held
+		s.held, s.streaming = nil, true
+		s.lock.Unlock()
+		if !p.mixed {
+			p.writeHeld(s, held)
+			return
+		}
+		if len(held) > 0 {
+			p.writeChunk(s, held, "")
+		}
+		p.writeHeader(s, "streaming")
+	}
+}
+
+func (p *PlanOutput) Tick() {
+	if p.direct {
+		return
+	}
+	p.term.Lock()
+	defer p.term.Unlock()
+	if !p.interrupted {
+		p.flushHeld()
+	}
+}
+
+func (p *PlanOutput) Interrupt() {
+	if p.direct {
+		return
+	}
+	p.term.Lock()
+	defer p.term.Unlock()
+	if p.interrupted {
+		return
+	}
+	p.interrupted = true
+	p.flushHeld()
+}
+
+func (p *PlanOutput) Flush() {
+	if p.direct {
+		return
+	}
+	p.term.Lock()
+	defer p.term.Unlock()
+	p.flushHeld()
+}
+
+func (p *PlanOutput) flushHeld() {
+	for _, s := range p.suites {
+		s.lock.Lock()
+		held := s.held
+		if !s.streaming {
+			s.held = nil
+		}
+		s.lock.Unlock()
+		if !s.streaming && len(held) > 0 {
+			p.writeChunk(s, held, "")
+		}
+	}
+}
+
+func (p *PlanOutput) runningCount() int {
+	count := 0
+	for _, s := range p.suites {
+		if s.running {
+			count += 1
+		}
+	}
+	return count
+}
+
+func (o *PlanSuiteOutput) hasHeld() bool {
 	o.lock.Lock()
 	defer o.lock.Unlock()
-	o.plan.lock.Lock()
-	defer o.plan.lock.Unlock()
-	for _, w := range o.held {
-		o.plan.write(o, w.stderr, w.data)
+	return len(o.held) > 0
+}
+
+func (p *PlanOutput) endLine() {
+	if !p.midLine {
+		return
 	}
-	o.held = nil
-	o.streaming = true
+	p.terminal(p.midStderr).Write([]byte("\n"))
+	if p.owner != nil {
+		p.owner.cut = true
+	}
+	p.midLine = false
+}
+
+func (p *PlanOutput) terminal(stderr bool) io.Writer {
+	if stderr {
+		return p.stderr
+	}
+	return p.stdout
+}
+
+func (p *PlanOutput) wrote(from *PlanSuiteOutput, stderr bool, data []byte) {
+	p.owner = from
+	p.midLine, p.midStderr = data[len(data)-1] != '\n', stderr
+}
+
+func (p *PlanOutput) writeHeader(s *PlanSuiteOutput, kind string) {
+	p.endLine()
+	s.lock.Lock()
+	name := s.name
+	s.lock.Unlock()
+	parts := []string{"[plan] " + s.path}
+	if name != "" {
+		parts = append(parts, name)
+	}
+	elapsed := s.elapsed
+	if s.running {
+		elapsed = p.now().Sub(s.started)
+	}
+	clock := fmt.Sprintf("%d:%02d", int(elapsed/time.Minute), int(elapsed%time.Minute/time.Second))
+	switch kind {
+	case "done":
+		parts = append(parts, "done", clock, s.result)
+	case "streaming":
+		parts = append(parts, "streaming", clock)
+	default:
+		parts = append(parts, clock)
+	}
+	line := strings.Join(parts, " · ")
+	if s.cut {
+		line += " (cont.)"
+	}
+	p.stdout.Write([]byte(line + "\n"))
+	s.cut, p.headed, p.mixed = false, s, true
+	p.owner, p.midLine = nil, false
+}
+
+// A chunk that stops mid-line ends with a newline, and the suite's next [plan] line says (cont.), so that dropping both rebuilds the suite's output exactly.
+func (p *PlanOutput) writeChunk(s *PlanSuiteOutput, held []heldWrite, kind string) {
+	p.writeHeader(s, kind)
+	p.writeHeld(s, held)
+	p.endLine()
+}
+
+func (p *PlanOutput) writeHeld(s *PlanSuiteOutput, held []heldWrite) {
+	for _, w := range held {
+		p.writeStream(s, w.stderr, w.data)
+	}
+}
+
+func (p *PlanOutput) writeStream(s *PlanSuiteOutput, stderr bool, data []byte) error {
+	if len(data) == 0 {
+		return nil
+	}
+	if p.midLine && p.owner != s {
+		p.endLine()
+	}
+	if _, err := p.terminal(stderr).Write(data); err != nil {
+		return err
+	}
+	p.wrote(s, stderr, data)
+	return nil
 }
 
 type planSuiteStream struct {
@@ -109,19 +344,70 @@ type planSuiteStream struct {
 	stderr bool
 }
 
-func (s planSuiteStream) Write(data []byte) (int, error) {
-	o := s.output
+func (w planSuiteStream) Write(data []byte) (int, error) {
+	o := w.output
 	o.lock.Lock()
-	defer o.lock.Unlock()
-	if o.streaming {
-		o.plan.lock.Lock()
-		defer o.plan.lock.Unlock()
-		return o.plan.write(o, s.stderr, data)
+	if !w.stderr {
+		o.noteName(data)
 	}
-	if n := len(o.held); n > 0 && o.held[n-1].stderr == s.stderr {
-		o.held[n-1].data = append(o.held[n-1].data, data...)
-	} else {
-		o.held = append(o.held, heldWrite{stderr: s.stderr, data: bytes.Clone(data)})
+	held := o.hold(w.stderr, data)
+	o.lock.Unlock()
+	if held {
+		return len(data), nil
+	}
+	p := o.plan
+	p.term.Lock()
+	defer p.term.Unlock()
+	o.lock.Lock()
+	held = o.hold(w.stderr, data)
+	o.lock.Unlock()
+	if held {
+		return len(data), nil
+	}
+	if o.cut || (p.mixed && p.headed != o) {
+		p.writeHeader(o, "streaming")
+	}
+	if err := p.writeStream(o, w.stderr, data); err != nil {
+		return 0, err
 	}
 	return len(data), nil
+}
+
+func (o *PlanSuiteOutput) hold(stderr bool, data []byte) bool {
+	if o.streaming {
+		return false
+	}
+	if n := len(o.held); n > 0 && o.held[n-1].stderr == stderr {
+		o.held[n-1].data = append(o.held[n-1].data, data...)
+	} else {
+		o.held = append(o.held, heldWrite{stderr: stderr, data: bytes.Clone(data)})
+	}
+	return true
+}
+
+var (
+	ansiEscapePattern   = regexp.MustCompile("\x1b\\[[0-9;]*m")
+	succinctNamePattern = regexp.MustCompile(`^\[\d+\] (.+?) (?:\[[^\]]*\] )*- \d+/\d+ specs`)
+	verboseNamePattern  = regexp.MustCompile(`^Running Suite: (.+) - .+$`)
+)
+
+func (o *PlanSuiteOutput) noteName(data []byte) {
+	if o.nameDone {
+		return
+	}
+	o.scanned = append(o.scanned, data...)
+	lines := strings.Split(ansiEscapePattern.ReplaceAllString(string(o.scanned), ""), "\n")
+	for i, line := range lines {
+		if m := succinctNamePattern.FindStringSubmatch(line); m != nil {
+			o.name = m[1]
+		} else if m := verboseNamePattern.FindStringSubmatch(line); m != nil && i < len(lines)-1 {
+			o.name = m[1]
+		}
+		if o.name != "" {
+			break
+		}
+	}
+	if o.name != "" || len(o.scanned) > 4096 {
+		o.nameDone, o.scanned = true, nil
+	}
 }
