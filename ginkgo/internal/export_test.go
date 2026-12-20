@@ -2,6 +2,7 @@ package internal
 
 import (
 	"context"
+	"os/exec"
 
 	"github.com/onsi/ginkgo/v2/internal/parallel_support"
 	"github.com/onsi/ginkgo/v2/types"
@@ -100,4 +101,21 @@ func DescribeSuites(root string, dirs []string, goFlagsConfig types.GoFlagsConfi
 		missing = append(missing, s.suite.Path)
 	}
 	return out, missing
+}
+
+func KillChildrenAfterBailOut() { children.killAll() }
+
+func ResetChildren() {
+	children = &childProcesses{live: map[*exec.Cmd]*child{}, abandon: make(chan struct{})}
+}
+
+func StartChild(cmd *exec.Cmd) error   { return startChild(cmd, false) }
+func WaitForChild(cmd *exec.Cmd) error { return waitForChild(cmd) }
+
+var ExitSignalFor = exitSignalFor
+
+func ResetExitSignal() {
+	exitSignal.Lock()
+	defer exitSignal.Unlock()
+	exitSignal.signal, exitSignal.handler = 0, nil
 }

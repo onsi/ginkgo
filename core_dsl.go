@@ -331,7 +331,7 @@ func RunSpecs(t GinkgoTestingT, description string, args ...any) bool {
 	focusFailures, err := focusfailures.Load(suiteConfig.FocusFailures, suitePath, description)
 	exitIfErr(err)
 
-	interruptHandler := interrupt_handler.NewInterruptHandlerWithLifeline(client, interrupt_handler.ProcessLifeline())
+	interruptHandler := interrupt_handler.NewInterruptHandlerWithLifeline(client, interrupt_handler.TakeLifeline())
 	defer interruptHandler.Stop()
 	passed, hasFocusedTests := global.Suite.Run(description, suiteLabels, suiteSemVerConstraints, suiteComponentSemVerConstraints, suiteAroundNodes, suitePath, global.Failer, reporter, writer, outputInterceptor, interruptHandler, client, internal.RegisterForProgressSignal, suiteConfig, focusFailures)
 	outputInterceptor.Shutdown()

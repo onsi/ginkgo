@@ -33,12 +33,24 @@ func attachLifeline(cmd *exec.Cmd, ch *child) {
 	if env == nil {
 		env = cmd.Environ()
 	}
-	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, "GINKGO_LIFELINE_") })
+	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, LIFELINE_ENV_PREFIX) })
 	cmd.Env = append(env, interrupt_handler.LIFELINE_FD_ENV+"="+strconv.Itoa(fd), interrupt_handler.LIFELINE_ID_ENV+"="+id)
 	ch.lifeline, ch.lifelineChildEnd = w, r
 }
 
+var ignoredAtStart = map[syscall.Signal]bool{}
+
+// NoteIgnoredSignals notes the interrupts the CLI was started with ignored, before it starts handling them: it can't die by one of those
+func NoteIgnoredSignals() {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		ignoredAtStart[sig] = signal.Ignored(sig)
+	}
+}
+
 func raiseSignal(sig syscall.Signal) {
+	if ignoredAtStart[sig] {
+		return
+	}
 	signal.Reset(sig)
 	syscall.Kill(os.Getpid(), sig)
 	time.Sleep(time.Second)

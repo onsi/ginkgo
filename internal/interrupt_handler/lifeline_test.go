@@ -5,6 +5,7 @@ package interrupt_handler_test
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"syscall"
 	"time"
@@ -35,14 +36,13 @@ var _ = Describe("Lifeline", func() {
 		return fd
 	}
 
-	Describe("opening the lifeline the CLI announced", func() {
-		It("follows a descriptor whose device and inode match the announced ID, and hides it from the process's children", func() {
+	Describe("claiming the lifeline the CLI announced", func() {
+		It("claims a descriptor whose device and inode match the announced ID, and hides it from the process's children", func() {
 			id, err := interrupt_handler.LifelineID(r)
 			Ω(err).ShouldNot(HaveOccurred())
 			fd := announce(id)
 
-			lifeline := interrupt_handler.OpenLifeline()
-			Ω(lifeline).ShouldNot(BeNil())
+			Ω(interrupt_handler.ClaimLifeline()).Should(Equal(fd))
 			_, found := os.LookupEnv(interrupt_handler.LIFELINE_FD_ENV)
 			Ω(found).Should(BeFalse())
 			_, found = os.LookupEnv(interrupt_handler.LIFELINE_ID_ENV)
@@ -51,6 +51,7 @@ var _ = Describe("Lifeline", func() {
 			Ω(err).ShouldNot(HaveOccurred())
 			Ω(flags & syscall.FD_CLOEXEC).Should(Equal(syscall.FD_CLOEXEC))
 
+			lifeline := interrupt_handler.FollowDescriptor(fd)
 			w.Write([]byte{1})
 			Eventually(lifeline.Count).Should(Equal(1))
 		})
@@ -65,7 +66,7 @@ var _ = Describe("Lifeline", func() {
 			fd := announce(id)
 			defer syscall.Close(fd)
 
-			Ω(interrupt_handler.OpenLifeline()).Should(BeNil())
+			Ω(interrupt_handler.ClaimLifeline()).Should(Equal(-1))
 			_, found := os.LookupEnv(interrupt_handler.LIFELINE_FD_ENV)
 			Ω(found).Should(BeFalse())
 
@@ -81,8 +82,8 @@ var _ = Describe("Lifeline", func() {
 			announce("")
 			os.Setenv(interrupt_handler.LIFELINE_FD_ENV, "not a number")
 			os.Setenv(interrupt_handler.LIFELINE_ID_ENV, "1:2")
-			Ω(interrupt_handler.OpenLifeline()).Should(BeNil())
-			Ω(interrupt_handler.OpenLifeline()).Should(BeNil(), "with no announcement at all")
+			Ω(interrupt_handler.ClaimLifeline()).Should(Equal(-1))
+			Ω(interrupt_handler.ClaimLifeline()).Should(Equal(-1), "with no announcement at all")
 		})
 	})
 
@@ -107,6 +108,22 @@ var _ = Describe("Lifeline", func() {
 		It("counts the end of the pipe as one interrupt", func() {
 			w.Close()
 			Eventually(lifeline.Count).Should(Equal(1))
+		})
+	})
+
+	Describe("stopping the handler", func() {
+		It("closes the lifeline once stopped, which is no interrupt, and stops reading it", func() {
+			fd, err := syscall.Dup(int(r.Fd()))
+			Ω(err).ShouldNot(HaveOccurred())
+			own := interrupt_handler.FollowDescriptor(fd)
+			stopped := interrupt_handler.NewInterruptHandlerWithLifeline(nil, own, syscall.SIGUSR2)
+			stopped.Stop()
+			Eventually(func() error { return syscall.Fstat(fd, &syscall.Stat_t{}) }).Should(MatchError(syscall.EBADF))
+			Eventually(func() string {
+				buf := make([]byte, 1<<20)
+				return string(buf[:runtime.Stack(buf, true)])
+			}).ShouldNot(ContainSubstring("(*Lifeline).follow("))
+			Ω(own.Count()).Should(Equal(0))
 		})
 	})
 

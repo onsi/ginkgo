@@ -240,6 +240,9 @@ func (p parser) env(n *node) (map[string]string, error) {
 		if m.key == "" || strings.Contains(m.key, "=") {
 			return nil, p.errorf(m.keyPos, "%q is not a valid environment variable name", m.key)
 		}
+		if strings.HasPrefix(strings.ToUpper(m.key), "GINKGO_LIFELINE_") {
+			return nil, p.errorf(m.keyPos, "env cannot set %q: Ginkgo sets GINKGO_LIFELINE_ variables itself", m.key)
+		}
 		env[m.key] = m.val.str
 	}
 	return env, nil

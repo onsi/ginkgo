@@ -4,6 +4,7 @@
 //
 //	WAIT=1     run two specs that each wait to be interrupted, for at most 20 seconds, or for as long as WAIT says, as in WAIT=2s
 //	LINGER=1   once the suite has run, ignore SIGINT and SIGTERM and stay running, beside a child that holds its stderr
+//	HOLD=1     leave behind a child that holds its stderr
 package probe
 
 import (
@@ -48,6 +49,9 @@ func specs(name string) {
 				time.Sleep(300 * time.Millisecond)
 				record("cleanup %s", name)
 			})
+			if setting(name, "HOLD") != "" {
+				record("holding %s %d", name, holdStderr())
+			}
 			record("start %s", name)
 			select {
 			case <-ctx.Done():
@@ -66,14 +70,19 @@ func Run(t *testing.T, name string) {
 
 	if setting(name, "LINGER") != "" {
 		signal.Ignore(syscall.SIGINT, syscall.SIGTERM)
-		holder := exec.Command("sleep", "3600")
-		holder.Stderr = os.Stderr
-		if err := holder.Start(); err != nil {
-			panic(err)
-		}
-		record("lingering %s %d %d", name, os.Getpid(), holder.Process.Pid)
+		record("lingering %s %d %d", name, os.Getpid(), holdStderr())
 		time.Sleep(time.Hour)
 	}
+}
+
+// holdStderr starts a child that holds this process's stderr open for an hour, and returns its pid
+func holdStderr() int {
+	holder := exec.Command("sleep", "3600")
+	holder.Stderr = os.Stderr
+	if err := holder.Start(); err != nil {
+		panic(err)
+	}
+	return holder.Process.Pid
 }
 
 func record(format string, args ...any) {

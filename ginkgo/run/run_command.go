@@ -37,6 +37,7 @@ func BuildRunCommand() command.Command {
 		Command: func(args []string, additionalArgs []string) {
 			formatter.ApplyNoColor(reporterConfig.NoColor)
 			internal.AnnounceInterrupts(interruptHandler)
+			internal.EndBySignalOnceInterrupted(interruptHandler)
 			// a plan runs in a loop of its own; the loop below is only ever a run without one
 			if plan := selectPlan(flags, args, &suiteConfig, &reporterConfig, &cliConfig, &goFlagsConfig); plan != nil {
 				runPlan(plan, flags, interruptHandler, additionalArgs)
@@ -210,6 +211,9 @@ OUTER_LOOP:
 	command.AbortIfError("could not finalize profiles:", err)
 	for _, message := range messages {
 		fmt.Println(message)
+	}
+	if r.interruptHandler.Status().Interrupted() {
+		internal.AbortInterruptedRun(suites, r.interruptHandler, time.Since(t), r.reporterConfig.NoColor, true)
 	}
 
 	fmt.Printf("\nGinkgo ran %d %s in %s\n", len(suites), internal.PluralizedWord("suite", "suites", len(suites)), time.Since(t))

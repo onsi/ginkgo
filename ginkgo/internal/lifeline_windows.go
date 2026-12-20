@@ -7,7 +7,10 @@ import (
 	"syscall"
 )
 
-// Windows has no lifeline: a process can't inherit a descriptor beyond its standard ones, and Ctrl-C already reaches every process on the console
+// There is no lifeline on Windows, where os/exec can't hand a process more than its standard handles, and Ctrl-C already reaches every process on
+// the console
 func attachLifeline(cmd *exec.Cmd, ch *child) {}
+
+func NoteIgnoredSignals() {}
 
 func raiseSignal(sig syscall.Signal) {}

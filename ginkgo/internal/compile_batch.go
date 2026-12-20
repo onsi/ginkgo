@@ -450,6 +450,7 @@ func (opc *OrderedParallelCompiler) uncompiled(s *batchSuite) {
 	if interrupted {
 		s.suite.State = TestSuiteStateFailedToCompile
 		s.suite.CompilationError = fmt.Errorf("Failed to compile %s\ninterrupted", s.suite.PackageName)
+		s.suite.CompileInterrupted = true
 	}
 	opc.completionChannels[s.idx] <- s.suite
 }

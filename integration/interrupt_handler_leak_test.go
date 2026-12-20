@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"os"
+	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -40,5 +41,16 @@ var _ = Describe("InterruptHandler lifecycle", func() {
 		session := startGinkgo(fm.PathTo("interrupt_handler_leak"), "--procs=2")
 		Eventually(session).Should(gexec.Exit(0))
 		Ω(session).ShouldNot(gbytes.Say("outlived the suite entry point"))
+	})
+
+	It("leaves neither the CLI's lifeline nor a goroutine reading it behind once the suite has run", func() {
+		if runtime.GOOS == "windows" {
+			Skip("there is no lifeline on Windows")
+		}
+		fm.MountFixture("lifeline_leak")
+		session := startGinkgo(fm.PathTo("lifeline_leak"))
+		Eventually(session).Should(gexec.Exit(0))
+		session = startGinkgo(fm.PathTo("lifeline_leak"), "--procs=2")
+		Eventually(session).Should(gexec.Exit(0))
 	})
 })

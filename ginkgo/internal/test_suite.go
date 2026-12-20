@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"go/build"
+	"io"
 	"math/rand"
 	"os"
 	"path"
@@ -57,6 +58,8 @@ type TestSuite struct {
 	Precompiled        bool
 	PathToCompiledTest string
 	CompilationError   error
+	// CompileInterrupted marks a compile that did not finish: an interrupt kept it from starting, or a signal ended it
+	CompileInterrupted bool
 
 	// GoTestEntrypoint is the name of the Test function that calls RunSpecs, when the CLI could determine it at compile time
 	GoTestEntrypoint string
@@ -80,6 +83,14 @@ type TestSuite struct {
 
 	// AssetPrefix names a plan's suite's profiles and binary in --output-dir; NamespacedName when empty
 	AssetPrefix string
+
+	// deferredProfiles merges the profiles of a suite that ran when the CLI was interrupted
+	deferredProfiles *deferredProfiles
+}
+
+// deferredProfiles is held by pointer, so that a TestSuite stays comparable
+type deferredProfiles struct {
+	merge func(suite *TestSuite, out io.Writer)
 }
 
 func (ts TestSuite) AbsPath() string {

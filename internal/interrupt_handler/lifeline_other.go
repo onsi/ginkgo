@@ -11,8 +11,12 @@ func LifelineID(f *os.File) (string, error) {
 	return "", errors.New("lifelines need a unix descriptor")
 }
 
-func openLifeline() *Lifeline {
+func claimLifeline() int {
 	os.Unsetenv(LIFELINE_FD_ENV)
 	os.Unsetenv(LIFELINE_ID_ENV)
+	return -1
+}
+
+func followDescriptor(fd int) *Lifeline {
 	return nil
 }

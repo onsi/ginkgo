@@ -16,21 +16,42 @@ import (
 var exitSignal struct {
 	sync.Mutex
 	signal syscall.Signal
+	// handler, once set, has the CLI end by the first signal it received, however the run ends
+	handler *interrupt_handler.InterruptHandler
 }
 
-// MarkUnrunSuitesInterrupted marks suites, which an interrupt kept from running, as skipped for it.  A suite that failed to compile, the interrupt
-// having killed its compile or not, keeps its compile failure.
+// EndBySignalOnceInterrupted has the CLI end by the first signal handler receives, even when the signal arrives as the run is ending
+func EndBySignalOnceInterrupted(handler *interrupt_handler.InterruptHandler) {
+	exitSignal.Lock()
+	exitSignal.handler = handler
+	exitSignal.Unlock()
+}
+
+// MarkUnrunSuitesInterrupted marks suites, which an interrupt kept from running, as skipped for it.  A suite whose compile failed of itself, or that
+// had no test files, keeps that state.
 func MarkUnrunSuitesInterrupted(suites TestSuites) {
 	for idx := range suites {
-		if !suites[idx].State.Is(TestSuiteStateFailedToCompile, TestSuiteStateSkippedDueToEmptyCompilation, TestSuiteStateSkippedByFilter) {
-			suites[idx].State = TestSuiteStateSkippedDueToInterrupt
-		}
+		MarkUnrunSuiteInterrupted(&suites[idx])
+	}
+}
+
+func MarkUnrunSuiteInterrupted(suite *TestSuite) {
+	switch {
+	case suite.State.Is(TestSuiteStateSkippedDueToEmptyCompilation, TestSuiteStateSkippedByFilter):
+	case suite.State.Is(TestSuiteStateFailedToCompile) && !suite.CompileInterrupted:
+	default:
+		suite.State = TestSuiteStateSkippedDueToInterrupt
 	}
 }
 
 // FinalizeInterruptedRun writes an interrupted run's reports, then its profiles, and prints what that has to say
 func FinalizeInterruptedRun(suites TestSuites, cliConfig types.CLIConfig, suiteConfig types.SuiteConfig, reporterConfig types.ReporterConfig, goFlagsConfig types.GoFlagsConfig) {
-	for _, message := range FinalizeProfilesAndReportsForInterruptedSuites(suites, cliConfig, suiteConfig, reporterConfig, goFlagsConfig) {
+	messages := FinalizeProfilesAndReportsForInterruptedSuites(suites, cliConfig, suiteConfig, reporterConfig, goFlagsConfig)
+	if len(messages) > 0 {
+		// a process the CLI killed may have left its last line unfinished
+		fmt.Println()
+	}
+	for _, message := range messages {
 		fmt.Println(message)
 	}
 }
@@ -62,16 +83,28 @@ func AbortBySignal(handler *interrupt_handler.InterruptHandler) {
 	command.Abort(command.AbortDetails{ExitCode: 128 + int(sig)})
 }
 
-// Exit ends the CLI with code.  A run that AbortBySignal ended dies by its signal, as a shell stops a calling script only when the child dies by the
+// Exit ends the CLI with code.  A run that was interrupted dies by its signal, as a shell stops a calling script only when the child dies by the
 // signal; the exit code is the fallback for a process that can't, such as PID 1 in a container.
 func Exit(code int) {
-	exitSignal.Lock()
-	sig := exitSignal.signal
-	exitSignal.Unlock()
-	if sig != 0 && code == 128+int(sig) {
+	sig, code := exitSignalFor(code)
+	if sig != 0 {
 		raiseSignal(sig)
 	}
 	os.Exit(code)
+}
+
+// exitSignalFor is the signal the CLI ends by, if any, and its exit code
+func exitSignalFor(code int) (syscall.Signal, int) {
+	exitSignal.Lock()
+	sig, handler := exitSignal.signal, exitSignal.handler
+	exitSignal.Unlock()
+	if sig == 0 && handler != nil {
+		sig, _ = handler.FirstSignal().(syscall.Signal)
+	}
+	if sig == 0 {
+		return 0, code
+	}
+	return sig, 128 + int(sig)
 }
 
 func signalName(sig os.Signal) string {

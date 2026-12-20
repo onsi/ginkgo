@@ -79,8 +79,8 @@ func NewInterruptHandler(client parallel_support.Client, signals ...os.Signal) *
 	return NewInterruptHandlerWithLifeline(client, nil, signals...)
 }
 
-// NewInterruptHandlerWithLifeline also follows the CLI's interrupts on lifeline, which may be nil.  Its level is the larger of the number of signals
-// it received and the CLI's count, so a signal that reaches both this process and the CLI counts once.
+// NewInterruptHandlerWithLifeline also follows the CLI's interrupts on lifeline, which may be nil, and closes it once stopped.  Its level is the
+// larger of the number of signals it received and the CLI's count, so a signal that reaches both this process and the CLI counts once.
 func NewInterruptHandlerWithLifeline(client parallel_support.Client, lifeline *Lifeline, signals ...os.Signal) *InterruptHandler {
 	if len(signals) == 0 {
 		signals = []os.Signal{os.Interrupt, syscall.SIGTERM}
@@ -98,8 +98,14 @@ func NewInterruptHandlerWithLifeline(client parallel_support.Client, lifeline *L
 	return handler
 }
 
+// Stop stops the handler, and closes its lifeline
 func (handler *InterruptHandler) Stop() {
-	handler.stopOnce.Do(func() { close(handler.stop) })
+	handler.stopOnce.Do(func() {
+		close(handler.stop)
+		if handler.lifeline != nil {
+			handler.lifeline.close()
+		}
+	})
 }
 
 func (handler *InterruptHandler) registerForInterrupts() {
@@ -170,6 +176,7 @@ func (handler *InterruptHandler) registerForInterrupts() {
 
 			handler.lock.Lock()
 			oldLevel := handler.level
+			// an abort by another process is an interrupt of its own, so a signal after it raises the level again
 			handler.level = InterruptLevel(min(max(signals, lifelineCount)+aborted, int(InterruptLevelBailOut)))
 			if interruptCause != InterruptCauseInvalid {
 				handler.cause = interruptCause

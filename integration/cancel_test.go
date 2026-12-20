@@ -5,7 +5,9 @@ package integration_test
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -14,6 +16,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	"github.com/onsi/ginkgo/v2/types"
 	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/gbytes"
 	"github.com/onsi/gomega/gexec"
 )
 
@@ -38,6 +41,10 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		cmd := ginkgoCommand(fm.PathTo("cancel"), args...)
 		cmd.Env = append(append(cmd.Env, "CANCEL_LOG="+log), env...)
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if slices.Contains(env, "CANCEL_IGNORE=INT") {
+			cmd.Args = append([]string{"sh", "-c", `trap '' INT; exec "$0" "$@"`, cmd.Path}, cmd.Args[1:]...)
+			cmd.Path = "/bin/sh"
+		}
 		session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
 		Ω(err).ShouldNot(HaveOccurred())
 		DeferCleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
@@ -68,6 +75,20 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		for proc := 1; proc <= procs; proc++ {
 			Eventually(count(fmt.Sprintf("start a %d", proc)), time.Minute).Should(Equal(1))
 		}
+	}
+	// fakeGo puts a go on PATH that, when the CLI runs go tool cover, notes in cover.log whether $CANCEL_REPORT exists, and waits for the file
+	// $CANCEL_COVER_HOLD if that is set
+	fakeGo := func(env ...string) []string {
+		GinkgoHelper()
+		realGo, err := exec.LookPath("go")
+		Ω(err).ShouldNot(HaveOccurred())
+		dir := GinkgoT().TempDir()
+		script := "#!/bin/sh\nif [ \"$1\" = tool ] && [ \"$2\" = cover ]; then\n" +
+			"  if [ -n \"$CANCEL_REPORT\" ] && [ -f \"$CANCEL_REPORT\" ]; then echo present >> \"$CANCEL_COVER_LOG\"; else echo absent >> \"$CANCEL_COVER_LOG\"; fi\n" +
+			"  if [ -n \"$CANCEL_COVER_HOLD\" ]; then touch \"$CANCEL_COVER_HOLD.started\"; while [ ! -f \"$CANCEL_COVER_HOLD\" ]; do sleep 0.05; done; fi\n" +
+			"fi\nexec \"$CANCEL_REAL_GO\" \"$@\"\n"
+		Ω(os.WriteFile(filepath.Join(dir, "go"), []byte(script), 0o755)).Should(Succeed())
+		return append(env, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "CANCEL_REAL_GO="+realGo, "CANCEL_COVER_LOG="+fm.AbsPathTo("cancel", "cover.log"))
 	}
 	signaledBy := func(session *gexec.Session) syscall.Signal {
 		GinkgoHelper()
@@ -153,30 +174,116 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		Entry("in parallel", MustPassRepeatedly(3), "--procs=2"),
 	)
 
-	It("kills the processes still running a while after the third interrupt, and still reports and exits by the signal", func() {
-		session := startInGroup([]string{"CANCEL_A_WAIT=1", "CANCEL_A_LINGER=1"}, "./a", "./b", "./c")
-		awaitStart(1, "b", "c")
-		session.Signal(syscall.SIGTERM)
-		Eventually(count("lingering a"), time.Minute).Should(Equal(1))
-		// signals that arrive together can merge into one, and nothing outside the CLI shows that it has counted one
+	// thirdInterrupt sends the second and third SIGTERMs, and returns when it sent the third.  Signals that arrive together can merge into one, and
+	// nothing outside the CLI shows that it has counted one.
+	thirdInterrupt := func(session *gexec.Session) time.Time {
 		session.Signal(syscall.SIGTERM)
 		time.Sleep(250 * time.Millisecond)
 		session.Signal(syscall.SIGTERM)
-		third := time.Now()
-
+		return time.Now()
+	}
+	exitsSoonAfter := func(session *gexec.Session, third time.Time) {
+		GinkgoHelper()
 		Ω(signaledBy(session)).Should(Equal(syscall.SIGTERM))
 		Ω(time.Since(third)).Should(BeNumerically(">=", 5*time.Second))
 		Ω(time.Since(third)).Should(BeNumerically("<", 15*time.Second), "the CLI waits only briefly for output a killed process's child holds open")
-		var pid, holder, proc int
-		for _, line := range lines() {
-			if _, err := fmt.Sscanf(line, "lingering a %d %d %d", &pid, &holder, &proc); err == nil {
-				break
+	}
+
+	DescribeTable("kills the processes still running a while after the third interrupt, and still reports and exits by the signal",
+		func(flags ...string) {
+			procs := procsFor(flags)
+			session := startInGroup([]string{"CANCEL_A_WAIT=1", "CANCEL_A_LINGER=1"}, append(flags, "./a", "./b", "./c")...)
+			awaitStart(procs, "b", "c")
+			session.Signal(syscall.SIGTERM)
+			Eventually(count("lingering a"), time.Minute).Should(Equal(procs))
+			third := thirdInterrupt(session)
+
+			exitsSoonAfter(session, third)
+			for _, line := range lines() {
+				var pid, holder, proc int
+				if _, err := fmt.Sscanf(line, "lingering a %d %d %d", &pid, &holder, &proc); err == nil {
+					Ω(syscall.Kill(pid, 0)).Should(MatchError(syscall.ESRCH), "the lingering process was killed")
+					Ω(syscall.Kill(holder, 0)).Should(Succeed(), "the CLI kills the process alone, not its children")
+				}
 			}
-		}
-		Ω(pid).ShouldNot(BeZero())
-		Ω(syscall.Kill(pid, 0)).Should(MatchError(syscall.ESRCH), "the lingering process was killed")
-		Ω(syscall.Kill(holder, 0)).Should(Succeed(), "the CLI kills the process alone, not its children")
+			Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?m)^  b \./b \[` + notRunReason + `\]$`))
+		},
+		Entry("serially"),
+		Entry("in parallel", "--procs=2"),
+	)
+
+	It("doesn't blame plain Go tests for the failure of parallel processes the CLI killed after their suite passed", func() {
+		session := startInGroup([]string{"CANCEL_A_LINGER=1"}, "--procs=2", "./a", "./b", "./c")
+		Eventually(count("lingering a"), time.Minute).Should(Equal(2))
+		Eventually(fm.PathTo("cancel", "c", "c.test"), time.Minute).Should(BeAnExistingFile())
+		session.Signal(syscall.SIGTERM)
+		time.Sleep(250 * time.Millisecond)
+		third := thirdInterrupt(session)
+
+		exitsSoonAfter(session, third)
+		output := string(session.Out.Contents()) + string(session.Err.Contents())
+		Ω(output).Should(ContainSubstring("returned signal: killed after Ginkgo reported a successful suite"))
+		Ω(output).ShouldNot(ContainSubstring("Plain Go tests"))
+	})
+
+	It("stops waiting a while after the third interrupt for the output a suite's leftover child holds open", func() {
+		session := startInGroup([]string{"CANCEL_A_WAIT=1", "CANCEL_A_HOLD=1"}, "./a", "./b", "./c")
+		awaitStart(1, "b", "c")
+		session.Signal(syscall.SIGTERM)
+		Eventually(count("after-suite a 1"), time.Minute).Should(Equal(1))
+		third := thirdInterrupt(session)
+
+		exitsSoonAfter(session, third)
 		Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?m)^  b \./b \[` + notRunReason + `\]$`))
+	})
+
+	It("kills an after-run hook still running a while after the third interrupt", func() {
+		started := fm.AbsPathTo("cancel", "hook-started")
+		fm.WriteFile("cancel", "hook.sh", "#!/bin/sh\ntouch \""+started+"\"\nsleep 3600\n")
+		Ω(os.Chmod(fm.PathTo("cancel", "hook.sh"), 0o755)).Should(Succeed())
+		session := startInGroup([]string{"CANCEL_A_WAIT=1"}, "--after-run-hook="+fm.AbsPathTo("cancel", "hook.sh"), "./a", "./b", "./c")
+		awaitStart(1, "b", "c")
+		session.Signal(syscall.SIGTERM)
+		Eventually(started, time.Minute).Should(BeAnExistingFile())
+		third := thirdInterrupt(session)
+
+		exitsSoonAfter(session, third)
+		Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?m)^  b \./b \[` + notRunReason + `\]$`))
+	})
+
+	It("ends by the signal when interrupted as it finishes a run that passed", func() {
+		hold, held := fm.AbsPathTo("cancel", "release-cover"), fm.AbsPathTo("cancel", "release-cover.started")
+		session := startInGroup(fakeGo("CANCEL_COVER_HOLD="+hold), "--cover", "./a", "./b")
+		Eventually(held, time.Minute).Should(BeAnExistingFile())
+		session.Signal(syscall.SIGTERM)
+		fm.WriteFile("cancel", "release-cover", "")
+
+		Ω(signaledBy(session)).Should(Equal(syscall.SIGTERM))
+		out := string(session.Out.Contents())
+		Ω(out).ShouldNot(ContainSubstring("Test Suite Passed"))
+		Ω(out).Should(ContainSubstring("Ginkgo ran 2 of 2 suites"))
+		Ω(out).Should(ContainSubstring("(interrupted by SIGTERM)"))
+	})
+
+	It("writes an interrupted parallel suite's reports before it merges the suite's profiles", func() {
+		session := startInGroup(fakeGo("CANCEL_REPORT="+fm.AbsPathTo("cancel", "out.json"), "CANCEL_A_WAIT=1"), "--procs=2", "--cover", "--json-report=out.json", "./a")
+		awaitStart(2)
+		session.Signal(syscall.SIGTERM)
+
+		Ω(signaledBy(session)).Should(Equal(syscall.SIGTERM))
+		Ω(fm.ContentOf("cancel", "cover.log")).Should(HavePrefix("present\n"), "the report was there when the CLI first computed coverage")
+	})
+
+	It("ends by the signal without delay when it was started with the signal ignored, and so cannot die by it", func() {
+		session := startInGroup([]string{"CANCEL_A_WAIT=1", "CANCEL_IGNORE=INT"}, "./a")
+		awaitStart(1)
+		session.Signal(syscall.SIGINT)
+		Eventually(session.Out, time.Minute).Should(gbytes.Say("Test Suite Failed"))
+		failed := time.Now()
+		Eventually(session).Should(gexec.Exit(130))
+		Ω(session.Command.ProcessState.Sys().(syscall.WaitStatus).Signaled()).Should(BeFalse())
+		Ω(time.Since(failed)).Should(BeNumerically("<", 700*time.Millisecond))
+		cleanedUp(1)
 	})
 
 	DescribeTable("a CLI that is killed outright",
@@ -267,27 +374,39 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("This was attempt"))
 	})
 
-	It("never passes a run interrupted before any suite starts", func() {
-		goBinary := fm.AbsPathTo("cancel", "go.sh")
-		compiling, release := fm.AbsPathTo("cancel", "compiling"), fm.AbsPathTo("cancel", "release")
-		fm.WriteFile("cancel", "go.sh", "#!/bin/sh\ntouch \""+compiling+"\"\nwhile [ ! -f \""+release+"\" ]; do sleep 0.05; done\nexec go \"$@\"\n")
-		Ω(os.Chmod(goBinary, 0o755)).Should(Succeed())
-		session := startInGroup([]string{"GINKGO_GOBINARY=" + goBinary}, "--json-report=out.json", "./a", "./b", "./c")
-		Eventually(compiling, time.Minute).Should(BeAnExistingFile())
-		session.Signal(syscall.SIGTERM)
-		fm.WriteFile("cancel", "release", "")
+	DescribeTable("never passes a run interrupted before any suite starts, and reports every suite as not run",
+		func(sig syscall.Signal, env ...string) {
+			goBinary := fm.AbsPathTo("cancel", "go.sh")
+			compiling, release := fm.AbsPathTo("cancel", "compiling"), fm.AbsPathTo("cancel", "release")
+			fm.WriteFile("cancel", "go.sh", "#!/bin/sh\ntouch \""+compiling+"\"\nwhile [ ! -f \""+release+"\" ]; do sleep 0.05; done\nexec go \"$@\"\n")
+			Ω(os.Chmod(goBinary, 0o755)).Should(Succeed())
+			session := startInGroup(append(env, "GINKGO_GOBINARY="+goBinary), "--json-report=out.json", "./a", "./b", "./c")
+			Eventually(compiling, time.Minute).Should(BeAnExistingFile())
+			if sig == syscall.SIGINT {
+				Ω(syscall.Kill(-session.Command.Process.Pid, syscall.SIGINT)).Should(Succeed())
+			} else {
+				session.Signal(sig)
+			}
+			fm.WriteFile("cancel", "release", "")
 
-		Ω(signaledBy(session)).Should(Equal(syscall.SIGTERM))
-		out := string(session.Out.Contents())
-		Ω(out).ShouldNot(ContainSubstring("Test Suite Passed"))
-		Ω(out).Should(ContainSubstring("Ginkgo ran 0 of 3 suites"))
-		Ω(count("start a")()).Should(BeZero())
-		reports := fm.LoadJSONReports("cancel", "out.json")
-		Ω(reports).Should(HaveLen(3))
-		for _, report := range reports {
-			Ω(report.SuiteSucceeded).Should(BeFalse())
-		}
-	})
+			Ω(signaledBy(session)).Should(Equal(sig))
+			out := string(session.Out.Contents())
+			Ω(out).ShouldNot(ContainSubstring("Test Suite Passed"))
+			Ω(out).Should(ContainSubstring("Ginkgo ran 0 of 3 suites"))
+			for _, suite := range []string{"a", "b", "c"} {
+				Ω(out).Should(MatchRegexp(`(?m)^  ` + suite + ` \./` + suite + ` \[` + notRunReason + `\]$`))
+			}
+			Ω(count("start a")()).Should(BeZero())
+			reports := fm.LoadJSONReports("cancel", "out.json")
+			Ω(reports).Should(HaveLen(3))
+			for _, report := range reports {
+				Ω(report.SuiteSucceeded).Should(BeFalse())
+				Ω(report.SpecialSuiteFailureReasons).Should(ConsistOf(notRunReason))
+			}
+		},
+		Entry("a SIGTERM to the CLI, which stops the compiles", syscall.SIGTERM),
+		Entry("a ^C, which kills a compile, when suites compile one by one", syscall.SIGINT, "GINKGO_COMPILE_BATCH=0"),
+	)
 
 	It("ends an interrupted ginkgo watch by the signal once the suite has reported", func() {
 		session := startInGroup([]string{"CANCEL_A_WAIT=1"}, "watch", "--json-report=out.json", "./a")

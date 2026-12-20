@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -476,7 +477,7 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 	} else if collapsedProcs > 1 {
 		fmt.Fprintf(run.out.Stderr, "%d other parallel processes exited unsuccessfully with the same output as a process shown above.\n", collapsedProcs)
 	}
-	if collapsedProcs > 0 {
+	if collapsedProcs > 0 && !cliKilledChildren() {
 		fmt.Fprintln(run.out.Stderr, "Plain Go tests, examples, and benchmarks run outside of Ginkgo, on every parallel process.  Run with --procs=1 to see their output once.")
 	}
 
@@ -486,55 +487,63 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 		fmt.Fprint(run.out.ColorStderr, formatter.Fiw(0, formatter.COLS, "The CLI passed {{light-gray}}--test.run=^%s${{/}} to those processes because it believes %s is the Test function that calls RunSpecs.  If it is not, processes 2..N ran no specs.  Set {{light-gray}}%s=1{{/}} to run without this filtering.\n\n", entrypoint, entrypoint, GoTestEntrypointEscapeHatchEnvVar))
 	}
 
-	profileError(&suite, run.out.Stdout, "Failed to collect Go coverage data", goCoverDataErr)
+	// after an interrupt the profiles are merged once the reports are written, which then come first
+	mergeProfiles := func(suite *TestSuite, out io.Writer) {
+		profileError(suite, out, "Failed to collect Go coverage data", goCoverDataErr)
 
-	if len(coverProfiles) > 0 {
-		if suite.HasProgrammaticFocus {
-			fmt.Fprintln(run.out.Stdout, "coverage: no coverfile was generated because specs are programmatically focused")
-		} else {
-			coverProfile := AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, suite, cliConfig, 0)
-			if err := MergeAndCleanupCoverProfiles(coverProfiles, coverProfile); !profileError(&suite, run.out.Stdout, "Failed to combine cover profiles", err) {
-				if coverage, err := GetCoverageFromCoverProfile(coverProfile); !profileError(&suite, run.out.Stdout, "Failed to compute coverage", err) {
-					if coverage == 0 {
-						fmt.Fprintln(run.out.Stdout, "coverage: [no statements]")
-					} else {
-						fmt.Fprintf(run.out.Stdout, "coverage: %.1f%% of statements\n", coverage)
+		if len(coverProfiles) > 0 {
+			if suite.HasProgrammaticFocus {
+				fmt.Fprintln(out, "coverage: no coverfile was generated because specs are programmatically focused")
+			} else {
+				coverProfile := AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, *suite, cliConfig, 0)
+				if err := MergeAndCleanupCoverProfiles(coverProfiles, coverProfile); !profileError(suite, out, "Failed to combine cover profiles", err) {
+					if coverage, err := GetCoverageFromCoverProfile(coverProfile); !profileError(suite, out, "Failed to compute coverage", err) {
+						if coverage == 0 {
+							fmt.Fprintln(out, "coverage: [no statements]")
+						} else {
+							fmt.Fprintf(out, "coverage: %.1f%% of statements\n", coverage)
+						}
 					}
 				}
 			}
 		}
-	}
-	if len(blockProfiles) > 0 {
-		if suite.HasProgrammaticFocus {
-			fmt.Fprintln(run.out.Stdout, "no block profile was generated because specs are programmatically focused")
-		} else {
-			blockProfile := AbsPathForGeneratedAsset(goFlagsConfig.BlockProfile, suite, cliConfig, 0)
-			profileError(&suite, run.out.Stdout, "Failed to combine blockprofiles", MergeProfiles(blockProfiles, blockProfile))
+		if len(blockProfiles) > 0 {
+			if suite.HasProgrammaticFocus {
+				fmt.Fprintln(out, "no block profile was generated because specs are programmatically focused")
+			} else {
+				blockProfile := AbsPathForGeneratedAsset(goFlagsConfig.BlockProfile, *suite, cliConfig, 0)
+				profileError(suite, out, "Failed to combine blockprofiles", MergeProfiles(blockProfiles, blockProfile))
+			}
+		}
+		if len(cpuProfiles) > 0 {
+			if suite.HasProgrammaticFocus {
+				fmt.Fprintln(out, "no cpu profile was generated because specs are programmatically focused")
+			} else {
+				cpuProfile := AbsPathForGeneratedAsset(goFlagsConfig.CPUProfile, *suite, cliConfig, 0)
+				profileError(suite, out, "Failed to combine cpuprofiles", MergeProfiles(cpuProfiles, cpuProfile))
+			}
+		}
+		if len(memProfiles) > 0 {
+			if suite.HasProgrammaticFocus {
+				fmt.Fprintln(out, "no mem profile was generated because specs are programmatically focused")
+			} else {
+				memProfile := AbsPathForGeneratedAsset(goFlagsConfig.MemProfile, *suite, cliConfig, 0)
+				profileError(suite, out, "Failed to combine memprofiles", MergeProfiles(memProfiles, memProfile))
+			}
+		}
+		if len(mutexProfiles) > 0 {
+			if suite.HasProgrammaticFocus {
+				fmt.Fprintln(out, "no mutex profile was generated because specs are programmatically focused")
+			} else {
+				mutexProfile := AbsPathForGeneratedAsset(goFlagsConfig.MutexProfile, *suite, cliConfig, 0)
+				profileError(suite, out, "Failed to combine mutexprofiles", MergeProfiles(mutexProfiles, mutexProfile))
+			}
 		}
 	}
-	if len(cpuProfiles) > 0 {
-		if suite.HasProgrammaticFocus {
-			fmt.Fprintln(run.out.Stdout, "no cpu profile was generated because specs are programmatically focused")
-		} else {
-			cpuProfile := AbsPathForGeneratedAsset(goFlagsConfig.CPUProfile, suite, cliConfig, 0)
-			profileError(&suite, run.out.Stdout, "Failed to combine cpuprofiles", MergeProfiles(cpuProfiles, cpuProfile))
-		}
-	}
-	if len(memProfiles) > 0 {
-		if suite.HasProgrammaticFocus {
-			fmt.Fprintln(run.out.Stdout, "no mem profile was generated because specs are programmatically focused")
-		} else {
-			memProfile := AbsPathForGeneratedAsset(goFlagsConfig.MemProfile, suite, cliConfig, 0)
-			profileError(&suite, run.out.Stdout, "Failed to combine memprofiles", MergeProfiles(memProfiles, memProfile))
-		}
-	}
-	if len(mutexProfiles) > 0 {
-		if suite.HasProgrammaticFocus {
-			fmt.Fprintln(run.out.Stdout, "no mutex profile was generated because specs are programmatically focused")
-		} else {
-			mutexProfile := AbsPathForGeneratedAsset(goFlagsConfig.MutexProfile, suite, cliConfig, 0)
-			profileError(&suite, run.out.Stdout, "Failed to combine mutexprofiles", MergeProfiles(mutexProfiles, mutexProfile))
-		}
+	if cliInterruptLevel() > interrupt_handler.InterruptLevelUninterrupted {
+		suite.deferredProfiles = &deferredProfiles{merge: mergeProfiles}
+	} else {
+		mergeProfiles(&suite, run.out.Stdout)
 	}
 
 	return suite
@@ -549,7 +558,7 @@ func profileError(suite *TestSuite, out io.Writer, preamble string, err error) b
 	if cliInterruptLevel() == interrupt_handler.InterruptLevelUninterrupted {
 		command.AbortIfError(preamble, err)
 	}
-	fmt.Fprintf(out, "%s after the interrupt, so %s contributes no profiles:\n%s\n", preamble, suite.Path, err.Error())
+	fmt.Fprintf(out, "\n%s after the interrupt, so %s contributes no profiles:\n%s\n", preamble, suite.Path, err.Error())
 	suite.ContributesNoProfiles = true
 	return true
 }
@@ -622,7 +631,13 @@ func runAfterRunHook(command string, noColor bool, suite TestSuite, out io.Write
 	splitArgs := regexp.MustCompile(`'.+'|".+"|\S+`)
 	parts := splitArgs.FindAllString(command, -1)
 
-	output, err := exec.Command(parts[0], parts[1:]...).CombinedOutput()
+	cmd := exec.Command(parts[0], parts[1:]...)
+	output := &bytes.Buffer{}
+	cmd.Stdout, cmd.Stderr = output, output
+	err := startChild(cmd, false)
+	if err == nil {
+		err = waitForChild(cmd)
+	}
 	if err != nil {
 		fmt.Fprintln(out, f.Fi(0, "{{red}}{{bold}}After-run-hook failed:{{/}}"))
 		fmt.Fprintln(out, f.Fi(1, "{{red}}%s{{/}}", output))

@@ -1,7 +1,8 @@
 package interrupt_handler
 
 import (
-	"io"
+	"errors"
+	"os"
 	"sync"
 )
 
@@ -13,35 +14,56 @@ const (
 // Lifeline is the pipe the Ginkgo CLI announces its interrupts on.  Each byte the CLI writes is the number of interrupts it has seen so far, and the
 // end of the pipe, which comes when the CLI dies, counts as one.  Its count never goes down.
 type Lifeline struct {
+	file    *os.File
 	lock    sync.Mutex
 	count   int
 	changed chan any
 }
 
-func newLifeline() *Lifeline {
-	return &Lifeline{changed: make(chan any)}
+// the descriptor of the lifeline the Ginkgo CLI gave this process, claimed as the process starts so that nothing it starts inherits it, or -1
+var claimed = struct {
+	sync.Mutex
+	fd int
+}{fd: claimLifeline()}
+
+// TakeLifeline starts reading the lifeline the Ginkgo CLI gave this process.  It returns nil when the CLI gave none, or when it has been taken already.
+func TakeLifeline() *Lifeline {
+	claimed.Lock()
+	fd := claimed.fd
+	claimed.fd = -1
+	claimed.Unlock()
+	if fd < 0 {
+		return nil
+	}
+	return followDescriptor(fd)
 }
 
-var processLifeline = sync.OnceValue(openLifeline)
-
-// ProcessLifeline is the lifeline the Ginkgo CLI gave this process, or nil when it gave none.  It is opened once, on first use, and read for the life
-// of the process.
-func ProcessLifeline() *Lifeline {
-	return processLifeline()
+func follow(file *os.File) *Lifeline {
+	lifeline := &Lifeline{file: file, changed: make(chan any)}
+	go lifeline.follow()
+	return lifeline
 }
 
-func (l *Lifeline) follow(r io.Reader) {
+func (l *Lifeline) follow() {
 	buf := make([]byte, 16)
 	for {
-		n, err := r.Read(buf)
+		n, err := l.file.Read(buf)
 		for _, b := range buf[:n] {
 			l.raise(int(b))
+		}
+		if errors.Is(err, os.ErrClosed) {
+			return
 		}
 		if err != nil {
 			l.raise(1)
 			return
 		}
 	}
+}
+
+// close stops reading the lifeline and closes it.  That is not an interrupt.
+func (l *Lifeline) close() {
+	l.file.Close()
 }
 
 func (l *Lifeline) raise(count int) {

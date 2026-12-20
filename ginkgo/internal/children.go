@@ -4,11 +4,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
 )
+
+const LIFELINE_ENV_PREFIX = "GINKGO_LIFELINE_"
 
 // After its third interrupt the CLI waits this long for the processes running suites to exit, then kills them
 const bailOutKillDelay = 5 * time.Second
@@ -25,18 +28,24 @@ type childProcesses struct {
 	handler *interrupt_handler.InterruptHandler
 	level   interrupt_handler.InterruptLevel
 	live    map[*exec.Cmd]*child
-	// abandon closes once the CLI has killed its children and given up waiting for their output
-	abandon     chan struct{}
-	abandonOnce sync.Once
+	// killing is set once the kill deadline after a third interrupt has passed: every child is killed then, and any that starts later at once
+	killing bool
+	killed  bool
+	// abandon closes a little after the kill deadline, when the CLI stops waiting for its children's output
+	abandon chan struct{}
 }
 
 type child struct {
 	// lifeline is the CLI's end of the pipe a Ginkgo process reads the CLI's interrupts on; lifelineChildEnd is the other
 	lifeline, lifelineChildEnd *os.File
-	// a process's stderr that is not a file is copied here rather than by exec, so that the CLI can stop waiting for it
-	stderr, stderrChildEnd *os.File
-	stderrDst              io.Writer
-	stderrCopied           chan struct{}
+	// output the CLI copies itself, rather than leave to exec, so that it can stop waiting for it
+	copies []*outputCopy
+}
+
+type outputCopy struct {
+	r, w   *os.File
+	dst    io.Writer
+	copied chan struct{}
 }
 
 // AnnounceInterrupts tells the processes the CLI runs suites in about each interrupt handler receives.  A process that starts after an interrupt
@@ -60,8 +69,11 @@ func AnnounceInterrupts(handler *interrupt_handler.InterruptHandler) {
 
 // ForgetInheritedLifeline keeps a lifeline the CLI itself was handed from reaching the processes it starts
 func ForgetInheritedLifeline() {
-	os.Unsetenv(interrupt_handler.LIFELINE_FD_ENV)
-	os.Unsetenv(interrupt_handler.LIFELINE_ID_ENV)
+	for _, kv := range os.Environ() {
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, LIFELINE_ENV_PREFIX) {
+			os.Unsetenv(name)
+		}
+	}
 }
 
 // cliInterruptLevel is how many times the CLI has been interrupted, up to three
@@ -95,59 +107,97 @@ func (ch *child) announce(level interrupt_handler.InterruptLevel) {
 
 func (c *childProcesses) killAll() {
 	c.lock.Lock()
-	killed := false
+	c.killing = true
 	for cmd := range c.live {
-		if cmd.Process != nil && cmd.Process.Kill() == nil {
-			killed = true
-		}
+		c.kill(cmd)
 	}
 	c.lock.Unlock()
-	if !killed {
-		return
-	}
-	time.AfterFunc(parallelProcWaitDelay, func() {
-		c.abandonOnce.Do(func() { close(c.abandon) })
-	})
+	time.AfterFunc(parallelProcWaitDelay, func() { close(c.abandon) })
 }
 
-// startChild starts cmd, which runs a suite.  A Ginkgo suite's process gets a lifeline.
+func (c *childProcesses) kill(cmd *exec.Cmd) {
+	if cmd.Process.Kill() == nil {
+		c.killed = true
+	}
+}
+
+// cliKilledChildren reports whether the CLI has killed any of its children after a third interrupt
+func cliKilledChildren() bool {
+	children.lock.Lock()
+	defer children.lock.Unlock()
+	return children.killed
+}
+
+// startChild starts cmd, which runs a suite or an after-run hook.  A Ginkgo suite's process gets a lifeline.
 func startChild(cmd *exec.Cmd, withLifeline bool) error {
 	ch := &child{}
 	if withLifeline {
 		attachLifeline(cmd, ch)
 	}
-	if _, isFile := cmd.Stderr.(*os.File); cmd.Stderr != nil && !isFile && cmd.Stderr != cmd.Stdout && cmd.WaitDelay == 0 {
-		if r, w, err := os.Pipe(); err == nil {
-			ch.stderr, ch.stderrChildEnd, ch.stderrDst = r, w, cmd.Stderr
-			cmd.Stderr = w
-		}
+	if cmd.WaitDelay == 0 {
+		ch.copyOutput(cmd)
 	}
 
 	err := cmd.Start()
 	closeIfOpen(ch.lifelineChildEnd)
-	closeIfOpen(ch.stderrChildEnd)
+	for _, oc := range ch.copies {
+		oc.w.Close()
+	}
 	if err != nil {
 		closeIfOpen(ch.lifeline)
-		closeIfOpen(ch.stderr)
+		for _, oc := range ch.copies {
+			oc.r.Close()
+		}
 		return err
 	}
-	if ch.stderr != nil {
-		ch.stderrCopied = make(chan struct{})
+	for _, oc := range ch.copies {
 		go func() {
-			io.Copy(ch.stderrDst, ch.stderr)
-			close(ch.stderrCopied)
+			io.Copy(oc.dst, oc.r)
+			oc.r.Close()
+			close(oc.copied)
 		}()
 	}
 
 	children.lock.Lock()
 	children.live[cmd] = ch
 	ch.announce(children.level)
+	if children.killing {
+		children.kill(cmd)
+	}
 	children.lock.Unlock()
 	return nil
 }
 
-// waitForChild waits for a process startChild started, and for the output it writes.  Once the CLI has killed its children it waits for their
-// output only a little while.
+// copyOutput has the CLI copy what cmd writes to a writer that is not a file, as exec would
+func (ch *child) copyOutput(cmd *exec.Cmd) {
+	_, stdoutIsFile := cmd.Stdout.(*os.File)
+	_, stderrIsFile := cmd.Stderr.(*os.File)
+	redirect := func(dst io.Writer) *os.File {
+		r, w, err := os.Pipe()
+		if err != nil {
+			return nil
+		}
+		ch.copies = append(ch.copies, &outputCopy{r: r, w: w, dst: dst, copied: make(chan struct{})})
+		return w
+	}
+	shared := cmd.Stdout != nil && cmd.Stdout == cmd.Stderr
+	if cmd.Stdout != nil && !stdoutIsFile {
+		if w := redirect(cmd.Stdout); w != nil {
+			cmd.Stdout = w
+			if shared {
+				cmd.Stderr = w
+			}
+		}
+	}
+	if cmd.Stderr != nil && !stderrIsFile && !shared {
+		if w := redirect(cmd.Stderr); w != nil {
+			cmd.Stderr = w
+		}
+	}
+}
+
+// waitForChild waits for a process startChild started, and for the output it writes.  After the kill deadline the CLI waits for that output only a
+// little while.
 func waitForChild(cmd *exec.Cmd) error {
 	err := cmd.Wait()
 	children.lock.Lock()
@@ -158,13 +208,13 @@ func waitForChild(cmd *exec.Cmd) error {
 		return err
 	}
 	closeIfOpen(ch.lifeline)
-	if ch.stderrCopied != nil {
+	for _, oc := range ch.copies {
 		select {
-		case <-ch.stderrCopied:
+		case <-oc.copied:
 		case <-children.abandon:
+			oc.r.Close()
+			<-oc.copied
 		}
-		ch.stderr.Close()
-		<-ch.stderrCopied
 	}
 	return err
 }

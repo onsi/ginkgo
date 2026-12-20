@@ -1,13 +1,12 @@
 package interrupt_handler
 
-import "io"
+import "os"
 
-var OpenLifeline = openLifeline
+var ClaimLifeline = claimLifeline
+var FollowDescriptor = followDescriptor
 
-func FollowLifeline(r io.Reader) *Lifeline {
-	lifeline := newLifeline()
-	go lifeline.follow(r)
-	return lifeline
+func FollowLifeline(file *os.File) *Lifeline {
+	return follow(file)
 }
 
 func (l *Lifeline) Count() int {

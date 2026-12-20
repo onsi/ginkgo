@@ -95,7 +95,7 @@ var _ = Describe("Interrupting batched compilation", Label("build"), func() {
 		fm.WriteFile("batch_compile", "release", "")
 		Eventually(session, 20*time.Second).Should(gexec.Exit(130))
 		Ω(session.Out).Should(gbytes.Say("Alpha Suite"))
-		Ω(session.Out).Should(gbytes.Say(`two/internal \[Compilation failure\]`))
+		Ω(session.Out).Should(gbytes.Say(`two/internal \[Suite did not run because the run was interrupted\]`))
 		Ω(session.Out).Should(gbytes.Say("Test Suite Failed"))
 	})
 

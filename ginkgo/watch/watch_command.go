@@ -188,13 +188,16 @@ func (w *SpecWatcher) finalize(suites internal.TestSuites) {
 
 func (w *SpecWatcher) compileAndRun(suite internal.TestSuite, additionalArgs []string) internal.TestSuite {
 	suite = internal.CompileSuite(suite, w.goFlagsConfig, false, os.Stdout)
+	interrupted := w.interruptHandler.Status().Interrupted()
+	if interrupted {
+		internal.Cleanup(w.goFlagsConfig, suite)
+		internal.MarkUnrunSuiteInterrupted(&suite)
+	}
 	if suite.State.Is(internal.TestSuiteStateFailedToCompile) {
 		fmt.Println(suite.CompilationError.Error())
 		return suite
 	}
-	if w.interruptHandler.Status().Interrupted() {
-		internal.Cleanup(w.goFlagsConfig, suite)
-		suite.State = internal.TestSuiteStateSkippedDueToInterrupt
+	if interrupted {
 		return suite
 	}
 	suite = internal.RunCompiledSuite(suite, w.suiteConfig, w.reporterConfig, w.cliConfig, w.goFlagsConfig, additionalArgs)

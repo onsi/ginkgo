@@ -184,14 +184,11 @@ func (r *planRunner) run() {
 		iteration += 1
 	}
 
-	// the suites an interrupt kept from starting are reported as not run, or as failed to compile; the ones it found running keep the result their
-	// processes report
+	// the suites an interrupt kept from starting are reported as not run; the ones it found running keep the result their processes report
 	interrupted := r.interruptHandler.Status().Interrupted()
 	for _, ps := range queue {
 		if interrupted && !ps.ended {
-			if !ps.suite.State.Is(internal.TestSuiteStateFailedToCompile) {
-				ps.suite.State = internal.TestSuiteStateSkippedDueToInterrupt
-			}
+			internal.MarkUnrunSuiteInterrupted(&ps.suite)
 			ps.ended = true
 		}
 	}
@@ -217,6 +214,9 @@ func (r *planRunner) run() {
 	}
 
 	fmt.Fprint(formatter.ColorableStdOut, summary)
+	if r.interruptHandler.Status().Interrupted() {
+		internal.AbortInterruptedRun(suites, r.interruptHandler, time.Since(t), base.reporterConfig.NoColor, false)
+	}
 
 	fmt.Printf("\nGinkgo ran %d %s in %s\n", len(suites), internal.PluralizedWord("suite", "suites", len(suites)), time.Since(t))
 

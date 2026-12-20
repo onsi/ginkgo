@@ -22,25 +22,29 @@ func LifelineID(f *os.File) (string, error) {
 	return fmt.Sprintf("%d:%d", uint64(stat.Dev), uint64(stat.Ino)), nil
 }
 
-func openLifeline() *Lifeline {
+// claimLifeline finds the descriptor the CLI announced, makes sure it is the CLI's, and hides it from the processes this one starts
+func claimLifeline() int {
 	fdValue, id := os.Getenv(LIFELINE_FD_ENV), os.Getenv(LIFELINE_ID_ENV)
 	os.Unsetenv(LIFELINE_FD_ENV)
 	os.Unsetenv(LIFELINE_ID_ENV)
 	if fdValue == "" || id == "" {
-		return nil
+		return -1
 	}
 	fd, err := strconv.Atoi(fdValue)
 	if err != nil || fd < 3 {
-		return nil
+		return -1
 	}
 	// a wrapper between the CLI and this process may have closed the CLI's descriptor and handed on another in its place
 	var stat syscall.Stat_t
 	if syscall.Fstat(fd, &stat) != nil || fmt.Sprintf("%d:%d", uint64(stat.Dev), uint64(stat.Ino)) != id {
-		return nil
+		return -1
 	}
 	syscall.CloseOnExec(fd)
+	return fd
+}
+
+func followDescriptor(fd int) *Lifeline {
+	// os.NewFile registers only a non-blocking descriptor with the poller, which lets close interrupt a pending read
 	syscall.SetNonblock(fd, true)
-	lifeline := newLifeline()
-	go lifeline.follow(os.NewFile(uintptr(fd), "ginkgo-lifeline"))
-	return lifeline
+	return follow(os.NewFile(uintptr(fd), "ginkgo-lifeline"))
 }

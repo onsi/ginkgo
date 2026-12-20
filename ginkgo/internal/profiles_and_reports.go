@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/google/pprof/profile"
@@ -110,6 +111,15 @@ func FinalizeProfilesAndReportsForInterruptedSuites(suites TestSuites, cliConfig
 	}
 	reportMessages, _ := finalizeReports(suites, cliConfig, suiteConfig, reporterConfig, warn)
 	messages = append(messages, reportMessages...)
+	for idx := range suites {
+		if suites[idx].deferredProfiles != nil {
+			out := &strings.Builder{}
+			suites[idx].deferredProfiles.merge(&suites[idx], out)
+			if text := strings.Trim(out.String(), "\n"); text != "" {
+				messages = append(messages, text)
+			}
+		}
+	}
 	profileMessages, _ := finalizeProfiles(suites, cliConfig, goFlagsConfig, warn)
 	return append(messages, profileMessages...)
 }
@@ -117,6 +127,7 @@ func FinalizeProfilesAndReportsForInterruptedSuites(suites TestSuites, cliConfig
 // finalizeProfiles merges the suites' profiles and copies their binaries.  With a warn func, it is told each error and carries on when warn
 // returns nil, leaving out a coverprofile that is missing; without one, the first error ends it.
 func finalizeProfiles(suites TestSuites, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, warn func(error) error) ([]string, error) {
+	lenient := warn != nil
 	if warn == nil {
 		warn = func(err error) error { return err }
 	}
@@ -125,7 +136,7 @@ func finalizeProfiles(suites TestSuites, cliConfig types.CLIConfig, goFlagsConfi
 
 	// merge cover profiles if need be
 	if goFlagsConfig.Cover && !cliConfig.KeepSeparateCoverprofiles {
-		coverMessage, err := mergeCoverProfiles(suitesWithProfiles, cliConfig, goFlagsConfig, warn)
+		coverMessage, err := mergeCoverProfiles(suitesWithProfiles, cliConfig, goFlagsConfig, warn, lenient)
 		if err != nil {
 			return messages, err
 		}
@@ -157,7 +168,7 @@ func finalizeProfiles(suites TestSuites, cliConfig types.CLIConfig, goFlagsConfi
 	return messages, nil
 }
 
-func mergeCoverProfiles(suitesWithProfiles TestSuites, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, warn func(error) error) (string, error) {
+func mergeCoverProfiles(suitesWithProfiles TestSuites, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, warn func(error) error, lenient bool) (string, error) {
 	coverProfiles := []string{}
 	missing := 0
 	for _, suite := range suitesWithProfiles {
@@ -172,7 +183,8 @@ func mergeCoverProfiles(suitesWithProfiles TestSuites, cliConfig types.CLIConfig
 	}
 
 	if len(coverProfiles) == 0 {
-		if missing > 0 {
+		// after an interrupt, suites may have left no profiles without being programmatically focused
+		if missing > 0 || lenient && !suitesWithProfiles.AnyHaveProgrammaticFocus() {
 			return "", nil
 		}
 		return "no composite coverage computed: all suites included programatically focused specs", nil

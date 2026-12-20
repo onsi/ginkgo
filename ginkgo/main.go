@@ -33,6 +33,7 @@ func GenerateCommands() []command.Command {
 }
 
 func main() {
+	internal.NoteIgnoredSignals()
 	internal.ForgetInheritedLifeline()
 	program = command.Program{
 		Name:           "ginkgo",

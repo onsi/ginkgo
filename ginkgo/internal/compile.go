@@ -2,6 +2,7 @@ package internal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,6 +24,7 @@ func compileSuite(ctx context.Context, suite TestSuite, goFlagsConfig types.GoFl
 	}
 
 	suite.CompilationError = nil
+	suite.CompileInterrupted = false
 
 	path, err := filepath.Abs(filepath.Join(suite.Path, suite.PackageName+".test"))
 	if err != nil {
@@ -73,6 +75,8 @@ func compileSuite(ctx context.Context, suite TestSuite, goFlagsConfig types.GoFl
 	cmd.Dir = suite.Path
 	output, err := cmd.CombinedOutput()
 	if err != nil {
+		var exitErr *exec.ExitError
+		suite.CompileInterrupted = ctx.Err() != nil || errors.As(err, &exitErr) && !exitErr.Exited()
 		if len(output) > 0 {
 			suite.State = TestSuiteStateFailedToCompile
 			suite.CompilationError = fmt.Errorf("Failed to compile %s:\n\n%s", suite.PackageName, output)
