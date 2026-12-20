@@ -52,6 +52,10 @@ func (p *PlanOutput) write(from *PlanSuiteOutput, stderr bool, data []byte) (int
 		p.stdout.Write([]byte("\n"))
 	}
 	if from != nil {
+		if from.header != "" && !from.headed {
+			from.headed = true
+			p.stdout.Write([]byte(from.header + "\n"))
+		}
 		if from.wrote && from != p.owner && from.prefix != "" {
 			switch {
 			case data[0] != '\n':
@@ -100,6 +104,9 @@ type PlanSuiteOutput struct {
 	wrote bool
 	// open is set when the suite's last write to stdout did not end a line
 	open bool
+	// header, once the suite has written anything, is the line that is printed before its first write, for a suite whose own output has no prefix
+	header string
+	headed bool
 }
 
 // suitePrefixPattern matches the reporter's succinct header through the end of the suite's name, labels and constraints, and captures it without its closing dash.
@@ -125,6 +132,15 @@ type heldWrite struct {
 
 func (p *PlanOutput) NewSuiteOutput() *PlanSuiteOutput {
 	return &PlanSuiteOutput{plan: p}
+}
+
+// SetHeader has the suite print header, on a line of its own, before anything else it prints: for a suite whose output has no prefix of its own to say whose it is
+func (o *PlanSuiteOutput) SetHeader(header string) {
+	o.lock.Lock()
+	defer o.lock.Unlock()
+	o.plan.lock.Lock()
+	defer o.plan.lock.Unlock()
+	o.header = header
 }
 
 // SuiteOutput is where the suite prints everything: its processes' output, the CLI's report of it, and the CLI's diagnostics

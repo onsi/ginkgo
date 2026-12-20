@@ -143,4 +143,35 @@ var _ = Describe("PlanOutput", func() {
 			Ω(terminal.String()).Should(Equal("[1700000000] One Suite - 1/1 specs \ncompiling\n[1700000000] One Suite - •\n"))
 		})
 	})
+
+	Describe("a suite that has a header", func() {
+		It("prints the header, on a line of its own, before what the suite streams", func() {
+			one := plan.NewSuiteOutput()
+			one.SetHeader("[go test] ./extensions/globals")
+			one.Stream()
+			Ω(terminal.String()).Should(BeEmpty(), "a suite that has printed nothing has no header")
+			say(one, "=== RUN   TestGlobals\n")
+			say(one, "PASS\n")
+			Ω(terminal.String()).Should(Equal("[go test] ./extensions/globals\n=== RUN   TestGlobals\nPASS\n"))
+		})
+
+		It("prints the header before the output a suite held when it prints it whole, once", func() {
+			streaming, held := plan.NewSuiteOutput(), plan.NewSuiteOutput()
+			streaming.Stream()
+			held.SetHeader("[go test] ./extensions/globals")
+			say(held, "PASS\n")
+			say(held, "ok\n")
+			say(streaming, "[1700000000] One Suite - 1/1 specs •")
+			held.Stream()
+			say(held, "more\n")
+			Ω(terminal.String()).Should(Equal("[1700000000] One Suite - 1/1 specs •\n[go test] ./extensions/globals\nPASS\nok\nmore\n"))
+		})
+
+		It("prints no header for a suite that sets none", func() {
+			one := plan.NewSuiteOutput()
+			one.Stream()
+			say(one, "PASS\n")
+			Ω(terminal.String()).Should(Equal("PASS\n"))
+		})
+	})
 })

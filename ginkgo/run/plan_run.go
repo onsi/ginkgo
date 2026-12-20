@@ -413,12 +413,16 @@ func (r *planRunner) start(idx int, ps *planSuite, endTime time.Time, events cha
 		suiteConfig.Timeout = max(time.Until(endTime), time.Nanosecond)
 	}
 	suite, out := ps.suite, ps.suiteOutput()
+	reporterConfig := entry.reporterConfig
+	if ps.output != nil && !suite.IsGinkgo {
+		ps.output.SetHeader(formatter.NewWithNoColorBool(reporterConfig.NoColor).F("[go test] {{bold}}%s{{/}}", suite.Path))
+	}
 	var progress reporters.Reporter
 	if ps.panel != nil {
 		ps.panel.begin()
 		progress = ps.panel.reporter()
 	}
-	reporterConfig, cliConfig, goFlagsConfig := entry.reporterConfig, entry.cliConfig, r.plan.base.goFlagsConfig
+	cliConfig, goFlagsConfig := entry.cliConfig, r.plan.base.goFlagsConfig
 	ps.started = time.Now()
 	go func() {
 		failing := func() { events <- planEvent{kind: planEventFailing, idx: idx} }

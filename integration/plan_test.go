@@ -769,6 +769,34 @@ var _ = Describe("Running a Plan with -plan", func() {
 				Ω(out).Should(MatchRegexp(summaryRow("./alpha", 1, "passed")))
 			})
 
+			It("heads their output with a line that names the package when suites share the terminal, whole or streamed, and under --dry-run", func() {
+				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one")}, "run": []any{entry(1, probe("plain"), probe("one"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(stdout(session), time.Minute).Should(MatchRegexp(`(?m)^\[go test\] \./probes/plain\n=== RUN +TestPlain\nplain: finished\n`), "the plain package streams, as the earliest running suite")
+				release("one")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(strings.Count(string(session.Out.Contents()), "[go test]")).Should(Equal(1))
+
+				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one-again")}, "run": []any{entry(1, probe("one"), probe("plain"))}})
+				session = startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(stdout(session), time.Minute).Should(MatchRegexp(`(?m)\n\[go test\] \./probes/plain\n=== RUN +TestPlain\nplain: finished\n`), "the plain package finishes while one streams, and is printed whole")
+				release("one-again")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(strings.Count(string(session.Out.Contents()), "[go test]")).Should(Equal(1))
+
+				session = startGinkgo(fm.PathTo("plan"), "-plan=p", "--dry-run")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?m)^\[go test\] \./probes/plain\n(testing: warning: no tests to run\n|PASS\n)`))
+			})
+
+			It("prints nothing of its own where no two suites can run at once", func() {
+				writePlan(map[string]any{"max-procs": 1, "run": []any{entry(1, probe("plain"), "./alpha")}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("[go test]"))
+				Ω(string(session.Out.Contents())).Should(ContainSubstring("=== RUN   TestPlain\nplain: finished\n"))
+			})
+
 			It("leaves their files alone when they share a name with a report", func() {
 				fm.WriteFile("plan", "probes/plain/results.json", "fixture")
 				writePlan(map[string]any{"max-procs": 2, "run": []any{entry(1, probe("plain"), "./alpha")}})
