@@ -20,6 +20,9 @@ type selectedPlan struct {
 	maxProcs int
 	// noPanel is set when the plan file turns the panel off
 	noPanel bool
+	// flags are the plan's own flags, as written, and typed the flags typed beside -plan
+	flags string
+	typed []string
 	// base is the run's configuration: the plan's flags under the typed ones.  The flags that apply to the whole run come from it.
 	base    planConfig
 	entries []*planEntry
@@ -79,6 +82,7 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 	if len(args) > 0 {
 		command.AbortWith("-plan=%s chooses the packages itself, so it does not take package arguments (found %s)", name, args[0])
 	}
+	typedFlags := flags.TypedFlags()
 	scale, err := planfile.ParseScale(scaleText)
 	if err != nil {
 		command.AbortWith("%s", err)
@@ -109,16 +113,18 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 		return planConfig{suiteConfig: *suiteConfig, reporterConfig: *reporterConfig, cliConfig: *cliConfig, goFlagsConfig: *goFlagsConfig, seedWasSet: flags.WasSet("seed"), succinctWasSet: flags.WasSet("succinct")}
 	}
 
-	selected := &selectedPlan{name: name, maxProcs: plan.MaxProcs, noPanel: plan.NoPanel, base: layered(plan.Layers)}
+	selected := &selectedPlan{name: name, maxProcs: plan.MaxProcs, noPanel: plan.NoPanel, typed: typedFlags, base: layered(plan.Layers)}
+	planFlags := []string{}
+	for _, layer := range plan.Layers {
+		planFlags = append(planFlags, layerText(layer))
+	}
+	selected.flags = strings.TrimSpace(strings.Join(planFlags, " "))
 	for i, entry := range plan.Entries {
 		layers := plan.Layers
 		flagsText := ""
 		if entry.Layer != nil {
 			layers = append(slices.Clone(layers), *entry.Layer)
-			flagsText = entry.Layer.Flags
-			if entry.Layer.Args != nil {
-				flagsText = strings.Join(entry.Layer.Args, " ")
-			}
+			flagsText = layerText(*entry.Layer)
 		}
 		e := &planEntry{number: i + 1, packages: entry.Packages, packagesPos: entry.PackagesPos, procs: entry.Procs, alone: entry.Alone, env: entry.Env, flags: strings.TrimSpace(flagsText), planConfig: layered(layers)}
 		e.procs = entryProcs(entry.Procs, e.suiteConfig.DryRun)
@@ -141,13 +147,34 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 		e.suites = suites.WithoutState(internal.TestSuiteStateSkippedByFilter)
 	}
 
-	banner := fmt.Sprintf("Running plan %q from %s: max-procs %d", name, plan.Dir, plan.MaxProcs)
-	if scale.Fit {
-		banner += fmt.Sprintf(", scaled by %.3g to fit this machine", factor)
-	} else if scale.Given {
-		banner += fmt.Sprintf(", scaled by %.3g", factor)
-	}
-	fmt.Println(banner)
+	fmt.Print(planBanner(name, plan, scale, factor))
 
 	return selected
+}
+
+func layerText(layer planlayers.Layer) string {
+	if layer.Args != nil {
+		return strings.Join(layer.Args, " ")
+	}
+	return layer.Flags
+}
+
+// planBanner is the lines that open a plan's run: where the plan came from, its max-procs, and the procs each entry has after scaling
+func planBanner(name string, plan *planfile.Resolved, scale planfile.Scale, factor float64) string {
+	banner := fmt.Sprintf("Running plan %q from %s: max-procs %d", name, plan.Dir, plan.MaxProcs)
+	if factor != 1 {
+		if scale.Fit {
+			banner += fmt.Sprintf(", scaled by %.3g to fit this machine", factor)
+		} else {
+			banner += fmt.Sprintf(", scaled by %.3g", factor)
+		}
+	}
+	entries := make([]string, len(plan.Entries))
+	for i, entry := range plan.Entries {
+		entries[i] = fmt.Sprintf("%s %d", strings.Join(entry.Packages, ","), entry.Procs)
+		if entry.Alone {
+			entries[i] += " (alone)"
+		}
+	}
+	return banner + "\n  " + strings.Join(entries, " · ") + "\n"
 }

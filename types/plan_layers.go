@@ -168,3 +168,38 @@ func dashed(name string) string {
 	}
 	return "--" + name
 }
+
+// TypedFlags lists the flags that were typed, other than the ones that choose a plan, as they would be typed, in name order
+func (f GinkgoFlagSet) TypedFlags() []string {
+	typed := []string{}
+	f.flagSet.Visit(func(set *flag.Flag) {
+		if set.Name == "plan" || set.Name == "plan-proc-scale" {
+			return
+		}
+		for _, gf := range f.flags {
+			if gf.Name != set.Name && gf.DeprecatedName != set.Name {
+				continue
+			}
+			value, ok := valueAtKeyPath(f.bindings, gf.KeyPath)
+			if !ok {
+				return
+			}
+			switch v := value.Interface().(type) {
+			case bool:
+				if v {
+					typed = append(typed, dashed(set.Name))
+				} else {
+					typed = append(typed, dashed(set.Name)+"=false")
+				}
+			case []string:
+				for _, elem := range v {
+					typed = append(typed, dashed(set.Name)+"="+elem)
+				}
+			default:
+				typed = append(typed, fmt.Sprintf("%s=%v", dashed(set.Name), v))
+			}
+			return
+		}
+	})
+	return typed
+}

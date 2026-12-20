@@ -83,6 +83,13 @@ var _ = Describe("ApplyPlanLayers", func() {
 		Ω(cliConfig).Should(Equal(types.NewDefaultCLIConfig()))
 	})
 
+	It("lists the typed flags in name order, leaving out the ones that choose a plan", func() {
+		typing("-plan=ci", "-plan-proc-scale=fit", "--focus=a", "--focus=b b", "-v", "--race=false", "--label-filter=!x && !y", "--repeat=2")
+		Ω(flags.TypedFlags()).Should(Equal([]string{"--focus=a", "--focus=b b", "--label-filter=!x && !y", "--race=false", "--repeat=2", "-v"}))
+		typing()
+		Ω(flags.TypedFlags()).Should(BeEmpty())
+	})
+
 	It("splits a string layer with the --exec rules, keeping a quoted word whole", func() {
 		Ω(applyLayers([]planlayers.Layer{{Name: "plan", Flags: "--randomize-all --label-filter '!slow && !flaky' -v"}})).Should(Succeed())
 		Ω(suiteConfig.RandomizeAllSpecs).Should(BeTrue())

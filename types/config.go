@@ -617,7 +617,7 @@ var GinkgoCLIRunAndWatchFlags = GinkgoFlags{
 // ginkgoCLIPlanFlags select a plan for the run command.  They apply to the whole run and can only be typed.
 var ginkgoCLIPlanFlags = GinkgoFlags{
 	{KeyPath: "X.Plan", Name: "plan", planScope: scopeTypedOnly, SectionKey: "multiple-suites", UsageArgument: "name",
-		Usage: "Run the named plan from the .ginkgo/plans.jsonc found in this directory or the closest parent.  The plan chooses the packages and the number of procs, so -plan refuses package arguments, -r, -p, --procs, --nodes and --fd.  Other flags may be typed alongside it and win over the plan's own."},
+		Usage: "Run the named plan from the .ginkgo/plans.jsonc found in this directory or the closest parent, searching no higher than the root of the Go module (or of the go.work workspace).  The plan chooses the packages and the number of procs, so -plan refuses package arguments, -r, -p, --procs, --nodes and --fd.  Other flags may be typed alongside it and win over the plan's own."},
 	{KeyPath: "X.ProcScale", Name: "plan-proc-scale", planScope: scopeTypedOnly, SectionKey: "multiple-suites", UsageArgument: "factor or fit",
 		Usage: "With -plan, multiply the plan's max-procs and every entry's procs by this factor (a number greater than 0), rounding each result and keeping at least 1.  'fit' scales by the smaller of 1 and this machine's GOMAXPROCS divided by the plan's max-procs, so a plan never asks for more procs than the machine has."},
 }

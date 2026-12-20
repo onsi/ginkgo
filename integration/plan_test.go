@@ -26,8 +26,8 @@ var _ = Describe("Running a Plan with -plan", func() {
 
 	// the output of a run, without what differs between two runs of the same specs, and without a plan's banner and summary
 	normalized := func(session *gexec.Session) string {
-		out := regexp.MustCompile(`(?m)^Running plan .*\n`).ReplaceAllString(string(session.Out.Contents()), "")
-		out = regexp.MustCompile(`\nPlan ".*":\n(  .*\n)+`).ReplaceAllString(out, "")
+		out := regexp.MustCompile(`(?m)^Running plan .*\n  .*\n`).ReplaceAllString(string(session.Out.Contents()), "")
+		out = regexp.MustCompile(`\nPlan ".*\n(  .*\n)+`).ReplaceAllString(out, "")
 		for _, pattern := range []string{`[\d.]+ seconds`, `Random Seed: \d+`, `\[\d{10}\]`, `[\d.]+(µs|ms|s)\b`} {
 			out = regexp.MustCompile(pattern).ReplaceAllString(out, "<>")
 		}
@@ -63,7 +63,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 		It("announces the plan, where it was found and its max-procs", func() {
 			session := startGinkgo(fm.PathTo("plan"), "-plan=one")
 			Eventually(session).Should(gexec.Exit(0))
-			Ω(string(session.Out.Contents())).Should(ContainSubstring(`Running plan "one" from ` + fm.AbsPathTo("plan") + ": max-procs 1\n"))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring(`Running plan "one" from ` + fm.AbsPathTo("plan") + ": max-procs 1\n  ./alpha,./beta 1\n"))
 		})
 
 		It("finds the file from a subdirectory and runs as if typed where the file lives", func() {
@@ -148,6 +148,14 @@ var _ = Describe("Running a Plan with -plan", func() {
 			Ω(out).ShouldNot(ContainSubstring("environment:"), "the specs did not run")
 			Ω(out).ShouldNot(ContainSubstring("Running in parallel"))
 			Ω(out).ShouldNot(ContainSubstring("only performs -dryRun in serial mode"))
+		})
+
+		It("lists each entry's procs on the start line, and notes that the suites ran in one proc", func() {
+			session := startGinkgo(fm.PathTo("plan"), "-plan=narrow", "--dry-run")
+			Eventually(session).Should(gexec.Exit(0))
+			out := string(session.Out.Contents())
+			Ω(out).Should(ContainSubstring(": max-procs 4\n  ./alpha 2\n"))
+			Ω(out).Should(MatchRegexp(`(?m)^  \./alpha +1 +([\d.]+(µs|ms|s)|-) +passed\n  dry run: each suite ran in 1 proc\n`))
 		})
 
 		It("takes --dry-run from the plan's flags, and reports the procs the suite ran with", func() {
@@ -375,10 +383,10 @@ var _ = Describe("Running a Plan with -plan", func() {
 					map[string]any{"packages": []string{"./alpha"}, "procs": 2, "flags": "--focus=pass"},
 					entry(1, "./beta"),
 				}})
-				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--randomize-all", "--label-filter=!x")
 				Eventually(session, time.Minute).Should(gexec.Exit(0))
 				out := string(session.Out.Contents())
-				Ω(out).Should(MatchRegexp(`\n\nPlan "p":\n  Suite +Flags +Procs +Time +Result\n`))
+				Ω(out).Should(MatchRegexp(`\n\nPlan "p" flags: --no-color · typed: --compilers=\d+ --label-filter=!x --randomize-all\n  Suite +Flags +Procs +Time +Result\n`))
 				Ω(out).Should(MatchRegexp(`(?m)^  \./alpha +--focus=pass +2 +[\d.]+(µs|ms|s) +passed$`))
 				Ω(out).Should(MatchRegexp(summaryRow("./beta", 1, "passed")))
 				Ω(out).Should(MatchRegexp(`\n\nGinkgo ran 2 suites in .*\nTest Suite Passed\n$`))
@@ -445,7 +453,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 					Eventually(out).Should(MatchRegexp(`plan p   1 running · 0 queued · 1 done · 0 failed · 1/2 procs`))
 					release("one")
 					Eventually(session, time.Minute).Should(gexec.Exit(0))
-					summary := strings.Index(out(), `Plan "p":`)
+					summary := strings.Index(out(), `Plan "p"`)
 					Ω(summary).Should(BeNumerically(">", 0))
 					cleared := strings.LastIndex(out()[:summary], "\x1b[J")
 					Ω(cleared).Should(BeNumerically(">", 0))
@@ -484,6 +492,12 @@ var _ = Describe("Running a Plan with -plan", func() {
 				})
 			})
 
+			It("heads the summary with just the typed flags when the plan sets none", func() {
+				session := startGinkgo(fm.PathTo("plan"), "-plan=two-entries")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(string(session.Out.Contents())).Should(MatchRegexp(`\n\n(\x1b\[1m)?Plan "two-entries"(\x1b\[0m)? flags: typed: --compilers=\d+\n  Suite +Flags +Procs`), "the harness types --compilers")
+			})
+
 			It("merges every suite's report into one", func() {
 				writePlan(map[string]any{"max-procs": 2, "run": []any{entry(1, "./alpha"), entry(1, "./beta")}})
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--json-report=out.json", "--output-dir=reports")
@@ -519,6 +533,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 				Ω(out).Should(MatchRegexp(summaryRow("./probes/one", 1, "FAILED")))
 				Ω(out).Should(MatchRegexp(summaryRow("./probes/two", 1, "passed")))
 				Ω(out).Should(MatchRegexp(summaryRow("./probes/three", 1, "NOT RUN")))
+				Ω(out).Should(ContainSubstring("\nGinkgo ran 2 of 3 suites in "))
 				Ω(out).Should(HaveSuffix("Test Suite Failed\n"))
 
 				reports := fm.LoadJSONReports("plan", "out.json")
@@ -535,6 +550,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 				out := string(session.Out.Contents())
 				Ω(out).Should(MatchRegexp(summaryRow("./probes/one", 1, "FAILED")))
 				Ω(out).Should(MatchRegexp(summaryRow("./probes/three", 1, "passed")))
+				Ω(out).Should(ContainSubstring("\nGinkgo ran 3 suites in "))
 			})
 
 			It("counts a compile failure as a failure", func() {
@@ -546,6 +562,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 				Ω(out).Should(ContainSubstring("Failed to compile one"))
 				Ω(out).Should(MatchRegexp(summaryRow("./probes/one", 1, "FAILED TO COMPILE")))
 				Ω(out).Should(MatchRegexp(summaryRow("./probes/two", 1, "NOT RUN")))
+				Ω(out).Should(ContainSubstring("\nGinkgo ran 1 of 2 suites in "))
 				Ω(probeLog()).Should(BeEmpty())
 
 				session = startGinkgo(fm.PathTo("plan"), "-plan=p", "--keep-going")
@@ -839,6 +856,13 @@ var _ = Describe("Running a Plan with -plan", func() {
 				Ω(out).Should(MatchRegexp(`(?s)Beta Suite.*Ran 3 of 3 Specs`))
 			})
 
+			It("lists every entry's packages and procs on the start line, naming the alone ones", func() {
+				writePlan(map[string]any{"max-procs": 3, "run": []any{entry(3, "./alpha", "./beta"), entry(1, probe("two")), alone(2, probe("one"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--dry-run")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(string(session.Out.Contents())).Should(ContainSubstring(": max-procs 3\n  ./alpha,./beta 3 · ./probes/two 1 · ./probes/one 2 (alone)\n"))
+			})
+
 			It("runs a package once, at the first entry that selects it", func() {
 				writePlan(map[string]any{"max-procs": 1, "flags": "--no-color --skip-package=everyproc,tagged,probes", "run": []any{entry(1, "./beta"), entry(1, "./...")}})
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
@@ -1031,6 +1055,22 @@ var _ = Describe("Running a Plan with -plan", func() {
 			Ω(out).Should(ContainSubstring("max-procs 2, scaled by 0.5\n"))
 		})
 
+		It("lists each entry's procs after scaling on the start line", func() {
+			session := startGinkgo(fm.PathTo("plan"), "-plan=wide", "-plan-proc-scale=0.5")
+			Eventually(session).Should(gexec.Exit(0))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring("max-procs 2, scaled by 0.5\n  ./alpha 2\n"))
+		})
+
+		It("does not say it scaled by 1, however it got there", func() {
+			for _, args := range [][]string{{"-plan-proc-scale=1"}, {"-plan-proc-scale=fit"}} {
+				session := startWith(fm.PathTo("plan"), []string{"GOMAXPROCS=64"}, append([]string{"-plan=wide"}, args...)...)
+				Eventually(session).Should(gexec.Exit(0))
+				out := string(session.Out.Contents())
+				Ω(out).Should(ContainSubstring(": max-procs 4\n  ./alpha 4\n"))
+				Ω(out).ShouldNot(ContainSubstring("scaled by"))
+			}
+		})
+
 		It("keeps at least one proc", func() {
 			session := startGinkgo(fm.PathTo("plan"), "-plan=wide", "-plan-proc-scale=0.01")
 			Eventually(session).Should(gexec.Exit(0))
@@ -1199,6 +1239,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 			session := startGinkgo(fm.PathTo("plan"), "help", "run")
 			Eventually(session).Should(gexec.Exit(0))
 			Ω(string(session.Out.Contents())).Should(ContainSubstring("-plan-proc-scale"))
+			Ω(strings.Join(strings.Fields(string(session.Out.Contents())), " ")).Should(ContainSubstring("searching no higher than the root of the Go module"))
 		})
 	})
 })

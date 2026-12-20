@@ -216,7 +216,7 @@ func (r *planRunner) run() {
 			ended = append(ended, ps.suite)
 		}
 	}
-	summary := "\n" + planSummary(r.plan.name, queue, formatter.NewWithNoColorBool(base.reporterConfig.NoColor))
+	summary := "\n" + planSummary(r.plan, queue, formatter.NewWithNoColorBool(base.reporterConfig.NoColor))
 	if interrupted {
 		r.endInterrupted(ended, suites, summary, time.Since(t))
 	}
@@ -231,7 +231,7 @@ func (r *planRunner) run() {
 		internal.AbortInterruptedRun(suites, r.interruptHandler, time.Since(t), base.reporterConfig.NoColor, false)
 	}
 
-	fmt.Printf("\nGinkgo ran %d %s in %s\n", len(suites), internal.PluralizedWord("suite", "suites", len(suites)), time.Since(t))
+	fmt.Printf("\nGinkgo ran %s in %s\n", planSuiteCount(queue), time.Since(t))
 
 	if ended.CountWithState(internal.TestSuiteStateFailureStates...) == 0 {
 		if ended.AnyHaveProgrammaticFocus() && strings.TrimSpace(os.Getenv("GINKGO_EDITOR_INTEGRATION")) == "" {

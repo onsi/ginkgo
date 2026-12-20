@@ -12,6 +12,7 @@ import (
 	"github.com/onsi/ginkgo/v2/formatter"
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
 	"github.com/onsi/ginkgo/v2/ginkgo/internal"
+	"github.com/onsi/ginkgo/v2/ginkgo/internal/planfile"
 	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
 	"github.com/onsi/ginkgo/v2/types"
 )
@@ -100,5 +101,87 @@ var _ = Describe("ending an interrupted plan", func() {
 		Expect(w.Close()).To(Succeed())
 		Expect(io.ReadAll(r)).To(BeEmpty())
 		Expect(report).To(BeAnExistingFile())
+	})
+})
+
+var _ = Describe("the start of a plan's run", func() {
+	plan := func(maxProcs int, entries ...planfile.Entry) *planfile.Resolved {
+		return &planfile.Resolved{Dir: "/proj", MaxProcs: maxProcs, Entries: entries}
+	}
+	entries := []planfile.Entry{
+		{Packages: []string{"./integration"}, Procs: 3},
+		{Packages: []string{"./..."}, Procs: 1},
+		{Packages: []string{"./db", "./cache"}, Procs: 1, Alone: true},
+	}
+
+	It("lists each entry's packages and procs, naming the alone ones", func() {
+		Expect(planBanner("test", plan(4, entries...), planfile.Scale{}, 1)).To(Equal("Running plan \"test\" from /proj: max-procs 4\n  ./integration 3 · ./... 1 · ./db,./cache 1 (alone)\n"))
+	})
+
+	It("names a scale factor other than 1", func() {
+		scale, err := planfile.ParseScale("0.2")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(planBanner("test", plan(4, entries...), scale, 0.2)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 4, scaled by 0.2\n"))
+		Expect(planBanner("test", plan(4, entries...), planfile.Scale{Given: true, Fit: true}, 0.5)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 4, scaled by 0.5 to fit this machine\n"))
+	})
+
+	It("says nothing of scaling when the factor is exactly 1", func() {
+		for _, scale := range []planfile.Scale{{Given: true, Factor: 1}, {Given: true, Fit: true}} {
+			Expect(planBanner("test", plan(4, entries...), scale, 1)).NotTo(ContainSubstring("scaled"))
+		}
+	})
+})
+
+var _ = Describe("the summary that closes a plan's run", func() {
+	var plan *selectedPlan
+	var queue []*planSuite
+
+	BeforeEach(func() {
+		plan = &selectedPlan{name: "ci"}
+		entry := &planEntry{procs: 1}
+		queue = []*planSuite{
+			{suite: internal.TestSuite{Path: "./a", State: internal.TestSuiteStatePassed}, entry: entry, ended: true},
+			{suite: internal.TestSuite{Path: "./b", State: internal.TestSuiteStateFailed}, entry: entry, ended: true},
+			{suite: internal.TestSuite{Path: "./c", State: internal.TestSuiteStateCompiled}, entry: entry},
+		}
+	})
+
+	summary := func() string {
+		return planSummary(plan, queue, formatter.NewWithNoColorBool(true))
+	}
+
+	It("heads the table with the plan's name alone when nothing sets flags", func() {
+		Expect(summary()).To(HavePrefix("Plan \"ci\":\n  Suite"))
+	})
+
+	It("names the plan's flags and the typed ones", func() {
+		plan.flags = "--race --trace"
+		Expect(summary()).To(HavePrefix("Plan \"ci\" flags: --race --trace\n  Suite"))
+		plan.typed = []string{"--focus=billing", "-v"}
+		Expect(summary()).To(HavePrefix("Plan \"ci\" flags: --race --trace · typed: --focus=billing -v\n  Suite"))
+		plan.flags = ""
+		Expect(summary()).To(HavePrefix("Plan \"ci\" flags: typed: --focus=billing -v\n  Suite"))
+	})
+
+	It("notes that a dry run ran each suite in one proc", func() {
+		Expect(summary()).NotTo(ContainSubstring("dry run"))
+		for _, ps := range queue {
+			ps.entry.suiteConfig.DryRun = true
+		}
+		Expect(summary()).To(HaveSuffix("\n  dry run: each suite ran in 1 proc\n"))
+	})
+
+	It("notes only the suites that dry-ran when others did not", func() {
+		queue[1].entry = &planEntry{procs: 2}
+		queue[0].entry.suiteConfig.DryRun = true
+		Expect(summary()).To(HaveSuffix("\n  dry run: each suite with --dry-run ran in 1 proc\n"))
+	})
+
+	It("counts the suites that ran when some did not", func() {
+		Expect(planSuiteCount(queue)).To(Equal("2 of 3 suites"))
+		queue[2].ended, queue[2].suite.State = true, internal.TestSuiteStatePassed
+		Expect(planSuiteCount(queue)).To(Equal("3 suites"))
+		queue[2].suite.State = internal.TestSuiteStateFailedDueToTimeout
+		Expect(planSuiteCount(queue)).To(Equal("2 of 3 suites"))
 	})
 })

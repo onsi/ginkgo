@@ -10,15 +10,12 @@ import (
 )
 
 // planSummary is the table that closes a plan's run: one row per suite, in queue order
-func planSummary(name string, queue []*planSuite, f formatter.Formatter) string {
+func planSummary(plan *selectedPlan, queue []*planSuite, f formatter.Formatter) string {
 	header := []string{"Suite", "Flags", "Procs", "Time", "Result"}
 	rows := [][]string{}
 	colors := []string{}
 	for _, ps := range queue {
-		result, color := "NOT RUN", "yellow"
-		if ps.ended {
-			result, color = planSuiteResult(ps.suite)
-		}
+		result, color := planRowResult(ps)
 		duration := "-"
 		if ps.duration > 0 {
 			duration = ps.duration.Round(time.Millisecond).String()
@@ -49,12 +46,61 @@ func planSummary(name string, queue []*planSuite, f formatter.Formatter) string 
 	}
 
 	out := &strings.Builder{}
-	out.WriteString(f.F("{{bold}}Plan %q:{{/}}\n", name))
+	flags := []string{}
+	if plan.flags != "" {
+		flags = append(flags, plan.flags)
+	}
+	if len(plan.typed) > 0 {
+		flags = append(flags, "typed: "+strings.Join(plan.typed, " "))
+	}
+	if len(flags) > 0 {
+		out.WriteString(f.F("{{bold}}Plan %q{{/}} flags: %s\n", plan.name, strings.Join(flags, " · ")))
+	} else {
+		out.WriteString(f.F("{{bold}}Plan %q:{{/}}\n", plan.name))
+	}
 	out.WriteString(line(header, ""))
 	for i, row := range rows {
 		out.WriteString(line(row, colors[i]))
 	}
+	switch dryRuns := dryRunSuites(queue); {
+	case dryRuns == len(queue):
+		out.WriteString("  dry run: each suite ran in 1 proc\n")
+	case dryRuns > 0:
+		out.WriteString("  dry run: each suite with --dry-run ran in 1 proc\n")
+	}
 	return out.String()
+}
+
+// planSuiteCount is "3 suites", or "2 of 3 suites" when some of the suites were not run
+func planSuiteCount(queue []*planSuite) string {
+	notRun := 0
+	for _, ps := range queue {
+		if result, _ := planRowResult(ps); strings.HasPrefix(result, "NOT RUN") {
+			notRun += 1
+		}
+	}
+	word := internal.PluralizedWord("suite", "suites", len(queue))
+	if notRun == 0 {
+		return fmt.Sprintf("%d %s", len(queue), word)
+	}
+	return fmt.Sprintf("%d of %d %s", len(queue)-notRun, len(queue), word)
+}
+
+func dryRunSuites(queue []*planSuite) int {
+	count := 0
+	for _, ps := range queue {
+		if ps.entry.suiteConfig.DryRun {
+			count += 1
+		}
+	}
+	return count
+}
+
+func planRowResult(ps *planSuite) (string, string) {
+	if !ps.ended {
+		return "NOT RUN", "yellow"
+	}
+	return planSuiteResult(ps.suite)
 }
 
 func planSuiteResult(suite internal.TestSuite) (string, string) {
