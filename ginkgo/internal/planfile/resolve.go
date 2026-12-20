@@ -30,6 +30,8 @@ type Resolved struct {
 }
 
 type Entry struct {
+	// Pos is the file:line:col of the entry
+	Pos      string
 	Packages []string
 	// PackagesPos holds the file:line:col of each of Packages
 	PackagesPos []string
@@ -99,7 +101,7 @@ func (f *File) Resolve(name string) (*Resolved, error) {
 		if e.procs > resolved.MaxProcs {
 			return nil, fmt.Errorf("%s: run entry %d asks for %d procs, but procs must be at most plan %q's max-procs of %d", e.procsPos, i+1, e.procs, name, resolved.MaxProcs)
 		}
-		resolved.Entries = append(resolved.Entries, Entry{Packages: e.packages, PackagesPos: e.packagesPos, Procs: e.procs, Alone: e.alone})
+		resolved.Entries = append(resolved.Entries, Entry{Pos: e.pos, Packages: e.packages, PackagesPos: e.packagesPos, Procs: e.procs, Alone: e.alone})
 		out := &resolved.Entries[i]
 		if e.flags != nil {
 			out.Layer = &planlayers.Layer{Name: fmt.Sprintf("plan %q run entry %d", name, i+1), Args: e.flags.args, Entry: true}

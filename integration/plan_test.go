@@ -90,6 +90,26 @@ var _ = Describe("Running a Plan with -plan", func() {
 			Ω(out).Should(MatchRegexp(`(?s)^Running plan "a" .*\n  warning: [^\n]*` + regexp.QuoteMeta(filepath.Join(".ginkgo", "plans.jsonc")) + `:3:\d+: entry 2 selects nothing new through "\./alpha/\.\.\.", as every package it reaches was already selected\n`))
 		})
 
+		It("warns, naming where the entry is written, of an entry that --skip-package leaves with no suites", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\"a\": {\"max-procs\": 1, \"flags\": [\"--skip-package=beta\"], \"run\": [\n  {\"packages\": [\"./alpha\"], \"procs\": 1},\n  {\"packages\": [\"./beta\"], \"procs\": 1}\n]}}}")
+			session := startGinkgo(fm.PathTo("plan"), "-plan=a", "--dry-run")
+			Eventually(session).Should(gexec.Exit(0))
+			Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?s)^Running plan "a" .*\n  warning: [^\n]*` + regexp.QuoteMeta(filepath.Join(".ginkgo", "plans.jsonc")) + `:3:\d+: entry 2 runs nothing, as --skip-package skips every package it selects\n`))
+
+			session = startGinkgo(fm.PathTo("plan"), "-plan=a", "--dry-run", "--skip-package=alpha,beta")
+			Eventually(session).Should(gexec.Exit(0))
+			out := string(session.Out.Contents())
+			Ω(out).Should(MatchRegexp(`:2:\d+: entry 1 runs nothing, as --skip-package`))
+			Ω(out).Should(MatchRegexp(`:3:\d+: entry 2 runs nothing, as --skip-package`))
+		})
+
+		It("warns, naming where the package is written, of a package named outright that has no test files", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\"a\": {\"max-procs\": 1, \"run\": [\n  {\"packages\": [\"./alpha\", \"./probes\"], \"procs\": 1}\n]}}}")
+			session := startGinkgo(fm.PathTo("plan"), "-plan=a", "--dry-run")
+			Eventually(session).Should(gexec.Exit(0))
+			Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?s)^Running plan "a" .*\n  warning: [^\n]*` + regexp.QuoteMeta(filepath.Join(".ginkgo", "plans.jsonc")) + `:2:\d+: entry 1 names "\./probes", which has no test files\n`))
+		})
+
 		It("finds the file from a subdirectory and runs as if typed where the file lives", func() {
 			session := startGinkgo(fm.PathTo("plan", "alpha"), "-plan=one")
 			Eventually(session).Should(gexec.Exit(0))

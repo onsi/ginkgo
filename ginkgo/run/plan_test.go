@@ -20,7 +20,7 @@ import (
 )
 
 var _ = Describe("selectPlan", func() {
-	// selectIn writes a plan file in a module of its own, with the packages a, b, c and d, each holding a suite, and returns the entries of its plan "p" as the arguments choose them, and what selecting them printed
+	// selectIn writes a plan file in a module of its own, with the packages a, b, c and d, each holding a suite, and the package empty, which holds none, and returns the entries of its plan "p" as the arguments choose them, and what selecting them printed
 	selectOutcome := func(plan string, args ...string) (selected *selectedPlan, printed string, aborted error) {
 		GinkgoHelper()
 		dir := GinkgoT().TempDir()
@@ -28,6 +28,7 @@ var _ = Describe("selectPlan", func() {
 			Expect(os.MkdirAll(filepath.Join(dir, pkg), 0o755)).To(Succeed())
 			Expect(os.WriteFile(filepath.Join(dir, pkg, pkg+"_test.go"), []byte("package "+pkg+"\n\nimport \"github.com/onsi/ginkgo/v2\"\n\nvar _ = ginkgo.Describe\n"), 0o644)).To(Succeed())
 		}
+		Expect(os.MkdirAll(filepath.Join(dir, "empty"), 0o755)).To(Succeed())
 		Expect(os.MkdirAll(filepath.Join(dir, ".ginkgo"), 0o755)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/plans\n\ngo 1.18\n"), 0o644)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(dir, ".ginkgo", "plans.jsonc"), []byte(plan), 0o644)).To(Succeed())
@@ -127,6 +128,31 @@ var _ = Describe("selectPlan", func() {
 		Expect(aborted).NotTo(HaveOccurred())
 		Expect(selected.flags).To(Equal(`--json-report=b.json --label-filter="!a && !b" --timeout=15m0s`))
 		Expect(selected.entries[0].flags).To(Equal(`--focus="x y"`))
+	})
+
+	It("warns, naming where the entry is written, of an entry whose suites --skip-package skips, typed or in the plan's flags", func() {
+		plan := "{\"plans\": {\"p\": {\"max-procs\": 4, \"run\": [\n" +
+			"  {\"packages\": [\"./a\"], \"procs\": 1},\n" +
+			"  {\"packages\": [\"./b\", \"./c\"], \"procs\": 1}\n" +
+			"]}}}"
+		_, printed := selectIn(plan, "--skip-package=b,c")
+		Expect(printed).To(MatchRegexp(`\n  warning: [^\n]*plans\.jsonc:3:[0-9]+: entry 2 runs nothing, as --skip-package skips every package it selects\n$`))
+		Expect(strings.Count(printed, "warning")).To(Equal(1))
+
+		_, printed = selectIn(strings.Replace(plan, `"max-procs": 4,`, `"max-procs": 4, "flags": ["--skip-package=b,c"],`, 1))
+		Expect(printed).To(MatchRegexp(`plans\.jsonc:3:[0-9]+: entry 2 runs nothing`))
+
+		_, printed = selectIn(plan, "--skip-package=c")
+		Expect(printed).NotTo(ContainSubstring("warning"), "./b is left")
+	})
+
+	It("warns, naming where the package is written, of a package named outright that has no test files", func() {
+		plan := "{\"plans\": {\"p\": {\"max-procs\": 4, \"run\": [\n" +
+			"  {\"packages\": [\"./a\", \"./empty\", \"./empty/...\"], \"procs\": 1}\n" +
+			"]}}}"
+		_, printed := selectIn(plan)
+		Expect(printed).To(MatchRegexp(`\n  warning: [^\n]*plans\.jsonc:2:[0-9]+: entry 1 names "\./empty", which has no test files\n$`))
+		Expect(strings.Count(printed, "warning")).To(Equal(1), "./empty/... reaches no suites, and says nothing")
 	})
 
 	It("warns of nothing when each selector adds a package", func() {

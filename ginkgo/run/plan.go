@@ -40,6 +40,7 @@ type planConfig struct {
 
 type planEntry struct {
 	number      int
+	pos         string
 	packages    []string
 	packagesPos []string
 	procs       int
@@ -121,7 +122,7 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 			layers = append(slices.Clone(layers), *entry.Layer)
 			flagsText = describeFlags(flags, []planlayers.Layer{*entry.Layer})
 		}
-		e := &planEntry{number: i + 1, packages: entry.Packages, packagesPos: entry.PackagesPos, procs: entry.Procs, alone: entry.Alone, env: entry.Env, flags: flagsText, planConfig: layered(layers)}
+		e := &planEntry{number: i + 1, pos: entry.Pos, packages: entry.Packages, packagesPos: entry.PackagesPos, procs: entry.Procs, alone: entry.Alone, env: entry.Env, flags: flagsText, planConfig: layered(layers)}
 		e.procs = entryProcs(entry.Procs, e.suiteConfig.DryRun)
 		e.cliConfig.Procs = e.procs
 		selected.entries = append(selected.entries, e)
@@ -141,7 +142,7 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 				command.AbortWith("-plan=%s: %s: entry %d names %q: %s", name, e.packagesPos[i], e.number, pkg, err)
 			}
 		}
-		suites, nothingNew, err := selection.Select(e.number, e.packages, e.cliConfig, filter)
+		suites, notes, err := selection.Select(e.number, e.packages, e.cliConfig, filter)
 		var overlap *internal.PlanOverlapError
 		if errors.As(err, &overlap) {
 			command.AbortWith("-plan=%s: %s: %s", name, e.packagesPos[overlap.Selector], err)
@@ -149,8 +150,14 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 		command.AbortIfError("Could not select the plan's packages:", err)
 		e.skipped = suites.WithState(internal.TestSuiteStateSkippedByFilter)
 		e.suites = suites.WithoutState(internal.TestSuiteStateSkippedByFilter)
-		for _, i := range nothingNew {
+		for _, i := range notes.NothingNew {
 			warnings += fmt.Sprintf("  warning: %s: entry %d selects nothing new through %q, as every package it reaches was already selected\n", e.packagesPos[i], e.number, e.packages[i])
+		}
+		for _, i := range notes.NoTestFiles {
+			warnings += fmt.Sprintf("  warning: %s: entry %d names %q, which has no test files\n", e.packagesPos[i], e.number, e.packages[i])
+		}
+		if len(e.suites) == 0 && len(e.skipped) > 0 {
+			warnings += fmt.Sprintf("  warning: %s: entry %d runs nothing, as --skip-package skips every package it selects\n", e.pos, e.number)
 		}
 	}
 

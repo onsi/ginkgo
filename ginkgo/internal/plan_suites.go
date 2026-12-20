@@ -38,13 +38,21 @@ type PlanOverlapError struct {
 
 func (e *PlanOverlapError) Error() string { return e.Message }
 
+// PlanSelectionNotes are the selectors of one entry that selected nothing to run, as indexes into the entry's packages
+type PlanSelectionNotes struct {
+	// NothingNew are the selectors that found suites, all of which were already selected
+	NothingNew []int
+	// NoTestFiles are the packages named outright, without /..., that hold no test files
+	NoTestFiles []int
+}
+
 // Select returns the suites that the packages of one entry select, in order.
 // A package named outright that an earlier selector already selected is an error: it would be a mistake in the plan.
 // A /... selector skips every package it reaches that was already selected, its own root included, so that "./alpha" followed by "./..." means alpha, then everything else.
-// It also returns the indexes of the selectors that found suites, all of which were already selected.
-func (p *PlanSelection) Select(entry int, packages []string, cliConfig types.CLIConfig, excluded BuildConstraintFilter) (TestSuites, []int, error) {
+// It also notes the selectors that selected nothing to run.
+func (p *PlanSelection) Select(entry int, packages []string, cliConfig types.CLIConfig, excluded BuildConstraintFilter) (TestSuites, PlanSelectionNotes, error) {
 	suites := TestSuites{}
-	nothingNew := []int{}
+	notes := PlanSelectionNotes{}
 	for i, selector := range packages {
 		description := fmt.Sprintf("entry %d through %q", entry, selector)
 		root, recursive := strings.CutSuffix(selector, "/...")
@@ -53,10 +61,10 @@ func (p *PlanSelection) Select(entry int, packages []string, cliConfig types.CLI
 		}
 		rootDir, err := packageIdentity(root)
 		if err != nil {
-			return nil, nil, err
+			return nil, PlanSelectionNotes{}, err
 		}
 		if earlier, taken := p.selectedBy[rootDir]; taken && !recursive {
-			return nil, nil, &PlanOverlapError{Selector: i, Message: fmt.Sprintf("entry %d selects %q, but %s already selected it: a package runs once per plan", entry, selector, earlier)}
+			return nil, PlanSelectionNotes{}, &PlanOverlapError{Selector: i, Message: fmt.Sprintf("entry %d selects %q, but %s already selected it: a package runs once per plan", entry, selector, earlier)}
 		}
 
 		found, added := 0, 0
@@ -64,7 +72,7 @@ func (p *PlanSelection) Select(entry int, packages []string, cliConfig types.CLI
 			found += 1
 			dir, err := packageIdentity(suite.Path)
 			if err != nil {
-				return nil, nil, err
+				return nil, PlanSelectionNotes{}, err
 			}
 			if _, taken := p.selectedBy[dir]; taken {
 				continue
@@ -74,11 +82,14 @@ func (p *PlanSelection) Select(entry int, packages []string, cliConfig types.CLI
 			added += 1
 		}
 		if found > 0 && added == 0 {
-			nothingNew = append(nothingNew, i)
+			notes.NothingNew = append(notes.NothingNew, i)
+		}
+		if found == 0 && !recursive {
+			notes.NoTestFiles = append(notes.NoTestFiles, i)
 		}
 		if _, taken := p.selectedBy[rootDir]; !taken {
 			p.selectedBy[rootDir] = description
 		}
 	}
-	return suites, nothingNew, nil
+	return suites, notes, nil
 }

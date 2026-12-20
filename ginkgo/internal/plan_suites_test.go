@@ -128,19 +128,27 @@ var _ = Describe("PlanSelection", func() {
 
 	It("reports the selectors that found suites and selected none that were new", func() {
 		selection := NewPlanSelection()
-		_, nothingNew, err := selection.Select(1, []string{"./..."}, cliConf, nil)
+		_, notes, err := selection.Select(1, []string{"./..."}, cliConf, nil)
 		Ω(err).ShouldNot(HaveOccurred())
-		Ω(nothingNew).Should(BeEmpty())
-		suites, nothingNew, err := selection.Select(2, []string{"./...", "./empty/..."}, cliConf, nil)
+		Ω(notes.NothingNew).Should(BeEmpty())
+		suites, notes, err := selection.Select(2, []string{"./...", "./empty/..."}, cliConf, nil)
 		Ω(err).ShouldNot(HaveOccurred())
 		Ω(suites).Should(BeEmpty())
-		Ω(nothingNew).Should(Equal([]int{0}), "./empty/... found no suites, which is not the same thing")
+		Ω(notes.NothingNew).Should(Equal([]int{0}), "./empty/... found no suites, which is not the same thing")
 	})
 
 	It("reports a /... that finds nothing but what an earlier selector in its entry selected", func() {
-		_, nothingNew, err := NewPlanSelection().Select(1, []string{"./...", "./alpha/..."}, cliConf, nil)
+		_, notes, err := NewPlanSelection().Select(1, []string{"./...", "./alpha/..."}, cliConf, nil)
 		Ω(err).ShouldNot(HaveOccurred())
-		Ω(nothingNew).Should(Equal([]int{1}))
+		Ω(notes.NothingNew).Should(Equal([]int{1}))
+	})
+
+	It("reports a package named outright that holds no test files, and none that a /... reaches or that has them", func() {
+		suites, notes, err := NewPlanSelection().Select(1, []string{"./alpha", "./empty", "./empty/...", "./beta"}, cliConf, nil)
+		Ω(err).ShouldNot(HaveOccurred())
+		Ω(paths(suites)).Should(Equal([]string{"./alpha", "./beta"}))
+		Ω(notes.NoTestFiles).Should(Equal([]int{1}))
+		Ω(notes.NothingNew).Should(BeEmpty())
 	})
 
 	It("lets a /... selector over a directory with no suites select nothing", func() {
