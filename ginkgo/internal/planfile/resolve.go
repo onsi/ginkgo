@@ -3,6 +3,7 @@ package planfile
 import (
 	"fmt"
 	"math"
+	"math/big"
 	"slices"
 	"strconv"
 	"strings"
@@ -145,6 +146,9 @@ type Scale struct {
 	// Fit means the factor is min(1, GOMAXPROCS / max-procs)
 	Fit    bool
 	Factor float64
+
+	// ratio is Factor as typed, as an exact fraction, so that halves round up whatever the float says
+	ratio *big.Rat
 }
 
 func ParseScale(text string) (Scale, error) {
@@ -158,7 +162,11 @@ func ParseScale(text string) (Scale, error) {
 	if err != nil || !(factor > 0) || math.IsInf(factor, 0) {
 		return Scale{}, fmt.Errorf(`-plan-proc-scale must be a number greater than 0, or "fit", but was %q`, text)
 	}
-	return Scale{Given: true, Factor: factor}, nil
+	ratio, ok := new(big.Rat).SetString(text)
+	if !ok {
+		ratio = new(big.Rat).SetFloat64(factor)
+	}
+	return Scale{Given: true, Factor: factor, ratio: ratio}, nil
 }
 
 // Apply scales max-procs and every entry's procs, and returns the factor it used.  Fit never scales up.
@@ -166,17 +174,39 @@ func (r *Resolved) Apply(scale Scale, gomaxprocs int) float64 {
 	if !scale.Given {
 		return 1
 	}
+	scaled := func(procs int) int {
+		if scale.ratio == nil {
+			return procs
+		}
+		return scaleByRatio(procs, scale.ratio)
+	}
 	factor := scale.Factor
 	if scale.Fit {
-		factor = math.Min(1, float64(gomaxprocs)/float64(r.MaxProcs))
+		maxProcs := r.MaxProcs
+		factor = math.Min(1, float64(gomaxprocs)/float64(maxProcs))
+		scaled = func(procs int) int {
+			if gomaxprocs >= maxProcs {
+				return procs
+			}
+			// 2*procs*G/max, plus a half, in integers: exact round-half-up
+			return max(1, (2*procs*gomaxprocs+maxProcs)/(2*maxProcs))
+		}
 	}
-	r.MaxProcs = scaleProcs(r.MaxProcs, factor)
+	r.MaxProcs = scaled(r.MaxProcs)
 	for i := range r.Entries {
-		r.Entries[i].Procs = scaleProcs(r.Entries[i].Procs, factor)
+		r.Entries[i].Procs = scaled(r.Entries[i].Procs)
 	}
 	return factor
 }
 
-func scaleProcs(procs int, factor float64) int {
-	return int(min(max(1, math.Round(float64(procs)*factor)), MaxProcsLimit))
+func scaleByRatio(procs int, ratio *big.Rat) int {
+	product := new(big.Rat).Mul(ratio, new(big.Rat).SetInt64(int64(procs)))
+	rounded := new(big.Int).Div(
+		new(big.Int).Add(new(big.Int).Mul(product.Num(), big.NewInt(2)), product.Denom()),
+		new(big.Int).Mul(product.Denom(), big.NewInt(2)),
+	)
+	if rounded.Cmp(big.NewInt(MaxProcsLimit)) > 0 {
+		return MaxProcsLimit
+	}
+	return max(1, int(rounded.Int64()))
 }

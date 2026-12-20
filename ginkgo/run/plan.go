@@ -33,6 +33,9 @@ func (p *selectedPlan) checkRunsOneAtATime(suites int) {
 func selectPlan(flags types.GinkgoFlagSet, args []string, cliConfig *types.CLIConfig) *selectedPlan {
 	name := flags.Lookup("plan").Value.String()
 	scaleText := flags.Lookup("plan-proc-scale").Value.String()
+	if flags.WasSet("plan-proc-scale") && scaleText == "" {
+		command.AbortWith("-plan-proc-scale needs a number greater than 0, or \"fit\"")
+	}
 	if !flags.WasSet("plan") {
 		if scaleText != "" {
 			command.AbortWith("-plan-proc-scale needs -plan to name the plan it scales")

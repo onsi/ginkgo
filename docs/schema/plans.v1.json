@@ -32,6 +32,7 @@
         "max-procs": {
           "type": "integer",
           "minimum": 1,
+          "maximum": 1048576,
           "description": "The most procs the plan may use at once.  Required unless inherited through extends.  Every entry's procs must be at most this."
         },
         "flags": {"$ref": "#/$defs/flags"},
@@ -59,6 +60,7 @@
         "procs": {
           "type": "integer",
           "minimum": 1,
+          "maximum": 1048576,
           "description": "The number of parallel procs each suite of this entry runs with, as ginkgo --procs does: 1 runs a suite serially.  This is per suite: once plans run suites side by side, an entry that selects several suites will start as many of them together as fit under max-procs.  For now suites run one after another, so an entry must select exactly one suite, or have procs equal to the plan's max-procs.  Must be at most the plan's max-procs, after extends is applied."
         },
         "flags": {

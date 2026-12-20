@@ -73,7 +73,8 @@ func buildCommand(suite TestSuite, execPrefix []string, env []string, args []str
 	cmd := exec.Command(name, args...)
 	cmd.Dir = suite.Path
 	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
+		// cmd.Environ keeps PWD in step with cmd.Dir
+		cmd.Env = append(cmd.Environ(), env...)
 	}
 	if pipeToStdout {
 		cmd.Stderr = io.MultiWriter(os.Stdout, buf)

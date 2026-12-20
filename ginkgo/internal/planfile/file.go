@@ -3,6 +3,7 @@ package planfile
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,8 +58,12 @@ type entry struct {
 func Find(dir string) (string, error) {
 	for current := dir; ; current = filepath.Dir(current) {
 		path := filepath.Join(current, RelativePath)
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		info, err := os.Stat(path)
+		if err == nil && !info.IsDir() {
 			return path, nil
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("could not look for %s: %w", path, err)
 		}
 		if filepath.Dir(current) == current {
 			return "", fmt.Errorf("no %s found in %s or any of its parent directories", filepath.ToSlash(RelativePath), dir)

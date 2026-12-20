@@ -147,8 +147,14 @@ var _ = Describe("Running a Plan with -plan", func() {
 			Eventually(session).Should(gexec.Exit(0))
 			out := string(session.Out.Contents())
 			Ω(out).Should(ContainSubstring(`GOFLAGS="-tags=envtag"`), "the spec process has the plan's env")
-			Ω(out).Should(ContainSubstring("Ran 1 of 1 Specs"), "but the tagged file was not compiled")
+			Ω(out).Should(ContainSubstring("Ran 2 of 2 Specs"), "but the tagged file was not compiled")
 			Ω(out).ShouldNot(ContainSubstring("only exists when compiled"))
+		})
+
+		It("leaves PWD matching the suite's working directory", func() {
+			session := startGinkgo(fm.PathTo("plan", "alpha"), "-plan=tagged")
+			Eventually(session).Should(gexec.Exit(0))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring("pwd-is-working-directory=true"))
 		})
 
 		It("reaches every process of a parallel suite", func() {
@@ -266,6 +272,13 @@ var _ = Describe("Running a Plan with -plan", func() {
 		It("refuses a scale that is not a positive number or fit", func() {
 			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=wide", "-plan-proc-scale=0"))
 			Ω(output).Should(ContainSubstring(`-plan-proc-scale must be a number greater than 0, or "fit"`))
+		})
+
+		It("refuses an empty scale, with or without -plan", func() {
+			for _, args := range [][]string{{"-plan=one", "-plan-proc-scale="}, {"-plan-proc-scale="}} {
+				output := failureOutput(startGinkgo(fm.PathTo("plan"), args...))
+				Ω(output).Should(ContainSubstring(`-plan-proc-scale needs a number greater than 0, or "fit"`))
+			}
 		})
 
 		It("refuses a scale without a plan", func() {

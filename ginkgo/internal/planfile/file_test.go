@@ -46,7 +46,10 @@ var _ = Describe("Parse", func() {
 		Entry("an unknown top-level key", "{\n  \"plans\": {},\n  \"nope\": 1\n}", `"nope"`, `unknown key "nope"`),
 		Entry("an unknown plan key", "{\"plans\": {\n  \"a\": {\"proc\": 2}\n}}", `"proc"`, `unknown key "proc"`),
 		Entry("an unknown entry key", "{\"plans\": {\"a\": {\"run\": [\n    {\"packages\": [\"./x\"], \"procs\": 1, \"lane\": 1}\n]}}}", `"lane"`, `unknown key "lane"`),
-		Entry("a syntax error", "{\n  \"plans\": {\n    \"a\": {\"max-procs\": }\n  }\n}", "}\n  }", "missing value"),
+		Entry("a syntax error", "{\n  \"plans\": {\n    \"a\": {\"max-procs\": }\n  }\n}", "}\n  }", "invalid JSON: "),
+		Entry("a missing colon", `{"plans": {"a" 1}}`, "1}}", "invalid JSON: "),
+		Entry("a misspelled literal", `{"plans": {"a": {"flags": tru}}}`, "tru}", "invalid JSON: "),
+		Entry("a value that cannot start here", `{"plans": {"a": {"run": [}}}}`, "}}}}", "invalid JSON: "),
 		Entry("content after the document", "{\"plans\": {}}\n{\"extra\": 1}", `{"extra"`, "after the top-level value"),
 		Entry("a missing plans key", "{}", "{}", `no "plans" key`),
 		Entry("an unterminated comment", "{\n/* oops\n\"plans\": {}}", "/*", "unterminated"),
@@ -124,6 +127,21 @@ var _ = Describe("Find and Load", func() {
 	It("errors when there is no file", func() {
 		_, err := planfile.Find(filepath.Join(root, "a"))
 		Ω(err).Should(MatchError(ContainSubstring(filepath.Join(".ginkgo", "plans.jsonc") + " found in")))
+	})
+
+	It("reports a directory it cannot look into, rather than walking past it", func() {
+		if os.Geteuid() == 0 {
+			Skip("root can read anything")
+		}
+		write(filepath.Join(root, "a"), `{"plans": {}}`)
+		guarded := filepath.Join(root, "a", "b", ".ginkgo")
+		Ω(os.MkdirAll(guarded, 0o755)).Should(Succeed())
+		Ω(os.Chmod(guarded, 0o000)).Should(Succeed())
+		DeferCleanup(os.Chmod, guarded, os.FileMode(0o755))
+
+		_, err := planfile.Find(filepath.Join(root, "a", "b", "c"))
+		Ω(err).Should(MatchError(ContainSubstring(filepath.Join(guarded, "plans.jsonc"))))
+		Ω(err).Should(MatchError(ContainSubstring("permission denied")))
 	})
 
 	It("loads a file, whose directory is the one holding .ginkgo", func() {

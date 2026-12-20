@@ -189,9 +189,9 @@ var _ = Describe("Scale", func() {
 		})
 
 		It("reads a number or fit", func() {
-			Ω(parse("0.5")).Should(Equal(planfile.Scale{Given: true, Factor: 0.5}))
-			Ω(parse("2")).Should(Equal(planfile.Scale{Given: true, Factor: 2}))
-			Ω(parse("fit")).Should(Equal(planfile.Scale{Given: true, Fit: true}))
+			Ω(parse("0.5")).Should(And(HaveField("Given", true), HaveField("Fit", false), HaveField("Factor", 0.5)))
+			Ω(parse("2")).Should(And(HaveField("Given", true), HaveField("Factor", 2.0)))
+			Ω(parse("fit")).Should(And(HaveField("Given", true), HaveField("Fit", true)))
 		})
 
 		DescribeTable("rejects anything else",
@@ -242,7 +242,24 @@ var _ = Describe("Scale", func() {
 		Ω(procsOf(resolved)).Should(Equal([]int{planfile.MaxProcsLimit, planfile.MaxProcsLimit}))
 	})
 
+	It("rounds halves up even where the decimal is not exact in floating point", func() {
+		resolved := build(100, 50)
+		resolved.Apply(parse("0.29"), 1)
+		Ω(procsOf(resolved)).Should(Equal([]int{15}))
+
+		resolved = build(100, 5, 15, 25)
+		resolved.Apply(parse("0.1"), 1)
+		Ω(procsOf(resolved)).Should(Equal([]int{1, 2, 3}))
+	})
+
 	Describe("fit", func() {
+		It("rounds halves up exactly", func() {
+			resolved := build(22, 11)
+			resolved.Apply(parse("fit"), 15)
+			Ω(procsOf(resolved)).Should(Equal([]int{8}))
+			Ω(resolved.MaxProcs).Should(Equal(15))
+		})
+
 		It("scales by GOMAXPROCS over max-procs", func() {
 			resolved := build(40, 36, 4)
 			Ω(resolved.Apply(parse("fit"), 10)).Should(Equal(0.25))

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"unicode/utf8"
 )
 
 type nodeKind int
@@ -64,17 +63,14 @@ func tokenStart(dec *json.Decoder, data []byte) int {
 	return offset
 }
 
+// tokenError points a syntax error at the start of the token that could not be read: the offsets of encoding/json's own errors differ between its implementations
 func tokenError(dec *json.Decoder, data []byte, err error) error {
 	var syntaxErr *json.SyntaxError
 	switch {
 	case errors.As(err, &syntaxErr) && syntaxErr.Error() == "unexpected end of JSON input":
 		return &SyntaxError{Offset: len(data), Message: "unexpected end of file"}
 	case errors.As(err, &syntaxErr):
-		offset := min(max(int(syntaxErr.Offset)-1, 0), len(data))
-		for offset > 0 && offset < len(data) && !utf8.RuneStart(data[offset]) {
-			offset--
-		}
-		return &SyntaxError{Offset: offset, Message: syntaxErr.Error()}
+		return &SyntaxError{Offset: tokenStart(dec, data), Message: "invalid JSON: " + syntaxErr.Error()}
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return &SyntaxError{Offset: len(data), Message: "unexpected end of file"}
 	}
