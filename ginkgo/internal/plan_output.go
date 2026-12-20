@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"io"
 	"os"
-	"regexp"
 	"sync"
 )
 
@@ -37,9 +36,7 @@ func (p *PlanOutput) Stdout() io.Writer {
 	return planTerminalWriter{plan: p}
 }
 
-// write sends data to the terminal, first ending a line that another writer left unfinished.  A suite that finds another writer's output
-// between its own starts with the prefix its output began with, so that what it goes on to print is attributed to it.
-// When the suite's own line was the one that got ended, a "\n" that begins its next write would only leave the prefix line empty, so the prefix takes its place.
+// write sends data to the terminal, first ending a line that another writer left unfinished
 func (p *PlanOutput) write(from *PlanSuiteOutput, stderr bool, data []byte) (int, error) {
 	if stderr {
 		return p.stderr.Write(data)
@@ -47,37 +44,12 @@ func (p *PlanOutput) write(from *PlanSuiteOutput, stderr bool, data []byte) (int
 	if len(data) == 0 {
 		return p.stdout.Write(data)
 	}
-	n, last := len(data), data[len(data)-1]
 	if p.midLine && (from == nil || from != p.owner) {
 		p.stdout.Write([]byte("\n"))
 	}
-	if from != nil {
-		if from.header != "" && !from.headed {
-			from.headed = true
-			p.stdout.Write([]byte(from.header + "\n"))
-		}
-		if from.wrote && from != p.owner && from.prefix != "" {
-			switch {
-			case data[0] != '\n':
-				p.stdout.Write([]byte(from.prefix))
-			case from.open:
-				p.stdout.Write([]byte(from.prefix))
-				data = data[1:]
-			}
-		}
-		from.wrote = true
-		from.open = last != '\n'
-	}
 	p.owner = from
-	if len(data) == 0 {
-		p.midLine = true
-		return n, nil
-	}
 	p.midLine = data[len(data)-1] != '\n'
-	if _, err := p.stdout.Write(data); err != nil {
-		return 0, err
-	}
-	return n, nil
+	return p.stdout.Write(data)
 }
 
 type planTerminalWriter struct {
@@ -96,33 +68,6 @@ type PlanSuiteOutput struct {
 	lock      sync.Mutex
 	streaming bool
 	held      []heldWrite
-	// prefix is how the suite's output began, through its name: "[1700000000] Suite Name - "
-	prefix     string
-	firstLine  []byte
-	prefixDone bool
-	// wrote is set once the suite has written to stdout: its first write carries the prefix itself, so only a later one needs the prefix put back
-	wrote bool
-	// open is set when the suite's last write to stdout did not end a line
-	open bool
-	// header, once the suite has written anything, is the line that is printed before its first write, for a suite whose own output has no prefix
-	header string
-	headed bool
-}
-
-// suitePrefixPattern matches the reporter's succinct header through the end of the suite's name, labels and constraints, and captures it without its closing dash.
-var suitePrefixPattern = regexp.MustCompile(`^(\[\d+\] .*?)- \d+/\d+ specs`)
-
-func (o *PlanSuiteOutput) notePrefix(data []byte) {
-	if o.prefixDone {
-		return
-	}
-	o.firstLine = append(o.firstLine, data...)
-	line, _, ended := bytes.Cut(o.firstLine, []byte("\n"))
-	if m := suitePrefixPattern.FindSubmatch(line); m != nil {
-		o.prefix, o.prefixDone, o.firstLine = string(m[1])+"- ", true, nil
-	} else if ended || len(o.firstLine) > 1024 {
-		o.prefixDone, o.firstLine = true, nil
-	}
 }
 
 type heldWrite struct {
@@ -132,15 +77,6 @@ type heldWrite struct {
 
 func (p *PlanOutput) NewSuiteOutput() *PlanSuiteOutput {
 	return &PlanSuiteOutput{plan: p}
-}
-
-// SetHeader has the suite print header, on a line of its own, before anything else it prints: for a suite whose output has no prefix of its own to say whose it is
-func (o *PlanSuiteOutput) SetHeader(header string) {
-	o.lock.Lock()
-	defer o.lock.Unlock()
-	o.plan.lock.Lock()
-	defer o.plan.lock.Unlock()
-	o.header = header
 }
 
 // SuiteOutput is where the suite prints everything: its processes' output, the CLI's report of it, and the CLI's diagnostics
@@ -180,15 +116,7 @@ func (s planSuiteStream) Write(data []byte) (int, error) {
 	if o.streaming {
 		o.plan.lock.Lock()
 		defer o.plan.lock.Unlock()
-		n, err := o.plan.write(o, s.stderr, data)
-		if !s.stderr {
-			// a write that completes the header must not reprint the header it is part of
-			o.notePrefix(data)
-		}
-		return n, err
-	}
-	if !s.stderr {
-		o.notePrefix(data)
+		return o.plan.write(o, s.stderr, data)
 	}
 	if n := len(o.held); n > 0 && o.held[n-1].stderr == s.stderr {
 		o.held[n-1].data = append(o.held[n-1].data, data...)

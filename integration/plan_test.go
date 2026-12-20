@@ -556,17 +556,6 @@ var _ = Describe("Running a Plan with -plan", func() {
 				Ω(string(session.Out.Contents())).Should(MatchRegexp(`\n\n(\x1b\[1m)?Plan "two-entries"(\x1b\[0m)? · typed: --compilers=\d+\n  Suite +Flags +Procs`), "the harness types --compilers")
 			})
 
-			It("attributes what a suite goes on to print to the suite, when another suite's output came between", func() {
-				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one"), "PROBE_ONE_PARTIAL": "1", "PROBE_TWO_AWAIT": "start one"},
-					"run": []any{entry(1, probe("one"), probe("two"))}})
-				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
-				Eventually(probeLog, time.Minute).Should(ContainElement("end two"))
-				Eventually(stdout(session), time.Minute).Should(MatchRegexp(`one: working \n\[\d+\] Two Suite - 1/1 specs two: started\ntwo: finished\n`))
-				release("one")
-				Eventually(session, time.Minute).Should(gexec.Exit(0))
-				Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?s)two: finished\n.*\n\[\d+\] One Suite - one: finished\n`))
-			})
-
 			It("merges every suite's report into one", func() {
 				writePlan(map[string]any{"max-procs": 2, "run": []any{entry(1, "./alpha"), entry(1, "./beta")}})
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--json-report=out.json", "--output-dir=reports")
@@ -769,31 +758,10 @@ var _ = Describe("Running a Plan with -plan", func() {
 				Ω(out).Should(MatchRegexp(summaryRow("./alpha", 1, "passed")))
 			})
 
-			It("heads their output with a line that names the package when suites share the terminal, whole or streamed, and under --dry-run", func() {
-				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one")}, "run": []any{entry(1, probe("plain"), probe("one"))}})
-				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
-				Eventually(stdout(session), time.Minute).Should(MatchRegexp(`(?m)^\[go test\] \./probes/plain\n=== RUN +TestPlain\nplain: finished\n`), "the plain package streams, as the earliest running suite")
-				release("one")
-				Eventually(session, time.Minute).Should(gexec.Exit(0))
-				Ω(strings.Count(string(session.Out.Contents()), "[go test]")).Should(Equal(1))
-
-				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one-again")}, "run": []any{entry(1, probe("one"), probe("plain"))}})
-				session = startGinkgo(fm.PathTo("plan"), "-plan=p")
-				Eventually(stdout(session), time.Minute).Should(MatchRegexp(`(?m)\n\[go test\] \./probes/plain\n=== RUN +TestPlain\nplain: finished\n`), "the plain package finishes while one streams, and is printed whole")
-				release("one-again")
-				Eventually(session, time.Minute).Should(gexec.Exit(0))
-				Ω(strings.Count(string(session.Out.Contents()), "[go test]")).Should(Equal(1))
-
-				session = startGinkgo(fm.PathTo("plan"), "-plan=p", "--dry-run")
-				Eventually(session, time.Minute).Should(gexec.Exit(0))
-				Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?m)^\[go test\] \./probes/plain\n(testing: warning: no tests to run\n|PASS\n)`))
-			})
-
 			It("prints nothing of its own where no two suites can run at once", func() {
 				writePlan(map[string]any{"max-procs": 1, "run": []any{entry(1, probe("plain"), "./alpha")}})
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
 				Eventually(session, time.Minute).Should(gexec.Exit(0))
-				Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("[go test]"))
 				Ω(string(session.Out.Contents())).Should(ContainSubstring("=== RUN   TestPlain\nplain: finished\n"))
 			})
 

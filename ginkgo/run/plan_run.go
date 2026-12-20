@@ -417,9 +417,6 @@ func (r *planRunner) start(idx int, ps *planSuite, endTime time.Time, events cha
 	}
 	suite, out := ps.suite, ps.suiteOutput()
 	reporterConfig := entry.reporterConfig
-	if ps.output != nil && !suite.IsGinkgo {
-		ps.output.SetHeader(formatter.NewWithNoColorBool(reporterConfig.NoColor).F("[go test] {{bold}}%s{{/}}", suite.Path))
-	}
 	var progress reporters.Reporter
 	if ps.panel != nil {
 		ps.panel.begin()
