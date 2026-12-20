@@ -30,8 +30,8 @@ func packageIdentity(path string) (string, error) {
 }
 
 // Select returns the suites that the packages of one entry select, in order.
-// A package named outright, or the root of a /... selector, that an earlier selector already selected is an error: it would be a mistake in the plan.
-// A package that a /... selector merely reaches is skipped without a word, so that "./alpha" followed by "./..." means alpha, then everything else.
+// A package named outright that an earlier selector already selected is an error: it would be a mistake in the plan.
+// A /... selector skips, without a word, every package it reaches that was already selected, its own root included, so that "./alpha" followed by "./..." means alpha, then everything else.
 func (p *PlanSelection) Select(entry int, packages []string, cliConfig types.CLIConfig, excluded BuildConstraintFilter) (TestSuites, error) {
 	suites := TestSuites{}
 	for _, selector := range packages {
@@ -44,7 +44,7 @@ func (p *PlanSelection) Select(entry int, packages []string, cliConfig types.CLI
 		if err != nil {
 			return nil, err
 		}
-		if earlier, taken := p.selectedBy[rootDir]; taken {
+		if earlier, taken := p.selectedBy[rootDir]; taken && !recursive {
 			return nil, fmt.Errorf("entry %d selects %q, but %s already selected it: a package runs once per plan", entry, selector, earlier)
 		}
 

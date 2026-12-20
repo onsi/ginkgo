@@ -68,12 +68,28 @@ var _ = Describe("PlanSelection", func() {
 		Ω(err).Should(MatchError(ContainSubstring(`entry 1 selects "./alpha", but entry 1 through "./alpha" already selected it`)))
 	})
 
-	It("refuses the root of a /... selector that was already selected", func() {
-		_, err := NewPlanSelection().Select(1, []string{"./alpha", "./alpha/..."}, cliConf, nil)
-		Ω(err).Should(MatchError(ContainSubstring(`entry 1 selects "./alpha/...", but entry 1 through "./alpha" already selected it`)))
+	It("skips, without a word, the root of a /... selector that was already selected", func() {
+		suites, err := NewPlanSelection().Select(1, []string{"./alpha", "./alpha/..."}, cliConf, nil)
+		Ω(err).ShouldNot(HaveOccurred())
+		Ω(paths(suites)).Should(Equal([]string{"./alpha", "./alpha/nested"}))
 
-		_, err = NewPlanSelection().Select(1, []string{"./...", "./alpha/..."}, cliConf, nil)
-		Ω(err).Should(MatchError(ContainSubstring(`"./alpha/..."`)))
+		suites, err = NewPlanSelection().Select(1, []string{"./...", "./alpha/..."}, cliConf, nil)
+		Ω(err).ShouldNot(HaveOccurred())
+		Ω(paths(suites)).Should(Equal([]string{"./alpha", "./alpha/nested", "./beta"}))
+	})
+
+	It("skips the root of a /... selector that an earlier entry selected, and runs what only it reaches", func() {
+		selection := NewPlanSelection()
+		_, err := selection.Select(1, []string{"."}, cliConf, nil)
+		Ω(err).ShouldNot(HaveOccurred())
+		suites, err := selection.Select(2, []string{"./..."}, cliConf, nil)
+		Ω(err).ShouldNot(HaveOccurred())
+		Ω(paths(suites)).Should(Equal([]string{"./alpha", "./alpha/nested", "./beta"}))
+	})
+
+	It("still refuses a package named outright after its /... root", func() {
+		_, err := NewPlanSelection().Select(1, []string{"./alpha/...", "./alpha"}, cliConf, nil)
+		Ω(err).Should(MatchError(`entry 1 selects "./alpha", but entry 1 through "./alpha/..." already selected it: a package runs once per plan`))
 	})
 
 	It("tracks packages across entries, naming each entry", func() {

@@ -38,11 +38,11 @@ A realistic plan, with a CI child (the child shows only some of the CI flags; th
 }
 ```
 
-**To turn `ginkgo -r -p --randomize-all --keep-going` into a plan**: drop `-r -p`, move the other flags into `flags`, and end `run` with a `./...` entry, preceded by entries for the heavy suites.
+**To turn `ginkgo -r -p --randomize-all --keep-going` into a plan**: drop `-r -p`, move the other flags into `flags`, and end `run` with a `./...` entry, preceded by entries for the heavy suites: `./...` skips them, so nothing runs twice.
 
 ## Writing it
 
-- **Entries**: `packages` (relative to the plan's directory), `procs` (per suite, like `--procs`; at most `max-procs`), and optionally `flags`, `env`, `alone`. **A package runs once, at its first selection**: `["./db", "./..."]` is fine, `["./...", "./db"]` is an error.
+- **Entries**: `packages` (relative to the plan's directory), `procs` (per suite, like `--procs`; at most `max-procs`), and optionally `flags`, `env`, `alone`. **A package runs once, at its first selection**: `["./db", "./..."]` is fine (a `/...` skips everything already selected, its own root too), `["./...", "./db"]` is an error.
 - **`extends`** names one parent: the child inherits `max-procs` and `run` unless it sets its own, its `flags` layer after the parent's, and `env` merges, child winning.
 - **Flags layer**: parent, plan, entry, then what you type. The last to set a flag wins, whatever the value (`--race=false`), and a list flag like `--focus` is replaced whole, so `ginkgo -plan=test --focus=billing -v` narrows a plan. Run-wide flags (report flags, `--output-dir`, `--keep-going`, `--timeout`, `--repeat`, `--randomize-suites`, `--compilers`, build flags like `--race`, `--cover`, `--tags`) go in a plan's `flags` or on the command line, **not an entry's**.
 - **`-plan` refuses** package arguments, `-r`, `-p`, `--procs`/`--nodes`, `--fd` and `--execution-trace`. `-plan` and `-plan-proc-scale` can only be typed; `watch` and `build` don't take them.
