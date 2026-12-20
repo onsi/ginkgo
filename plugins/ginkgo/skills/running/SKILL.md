@@ -60,7 +60,7 @@ You can also run several suites **within one process** by calling `RunSpecs` mor
 
 ## Previewing specs
 
-- **`ginkgo --dry-run -v`** compiles, builds the tree, and walks it honoring filters and dynamically generated specs — the most complete preview. **`--dry-run` can't combine with `-p`/`--procs`; it runs in series** (it previews a plan too → `ginkgo:plans`). (`ginkgo outline` is faster but static, so it misses dynamic specs and filter/order effects.)
+- **`ginkgo --dry-run -v`** compiles, builds the tree, and walks it honoring filters and dynamically generated specs — the most complete preview; packages without Ginkgo specs compile but run no tests. **`--dry-run` can't combine with `-p`/`--procs`; it runs in series** (it previews a plan too → `ginkgo:plans`). (`ginkgo outline` is faster but static, so it misses dynamic specs and filter/order effects.)
 - **`PreviewSpecs`** in place of `RunSpecs` returns a full `Report` (run specs → `SpecStatePassed`, skipped → `SpecStateSkipped`) for programmatic inspection. Pass it the *same* description+decorators you'd give `RunSpecs`:
   ```go
   func TestMySuite(t *testing.T) {

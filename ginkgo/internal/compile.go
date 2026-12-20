@@ -173,6 +173,8 @@ func (opc *OrderedParallelCompiler) StartCompiling(suites TestSuites, goFlagsCon
 				c, suite := bundle.compiled, bundle.suite
 				if !opc.isStopped() {
 					suite = compileSuite(ctx, suite, goFlagsConfig, preserveSymbols, compilerOutput)
+				} else if suite.PathToCompiledTest == "" {
+					opc.failIfInterrupted(&suite)
 				}
 				c <- suite
 			}

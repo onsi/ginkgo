@@ -3,6 +3,7 @@ package integration_test
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -226,6 +227,22 @@ var _ = Describe("Flags Specs", func() {
 		Ω(output).Should(ContainSubstring("16 Specs"))
 		Ω(output).Should(ContainSubstring("16 Passed"))
 		Ω(output).Should(ContainSubstring("0 Failed"))
+	})
+
+	It("compiles a package without Ginkgo specs under --dry-run, and runs none of its tests", func() {
+		fm.MountFixture("passing_ginkgo_tests")
+		marker := fm.AbsPathTo("passing_ginkgo_tests", "marker", "ran")
+		fm.MkEmpty(filepath.Join("passing_ginkgo_tests", "marker"))
+		fm.WriteFile("passing_ginkgo_tests", "marker/marker_test.go", "package marker_test\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMarker(t *testing.T) {\n\tos.WriteFile(os.Getenv(\"MARKER\"), nil, 0o644)\n}\n")
+		GinkgoT().Setenv("MARKER", marker)
+
+		session := startGinkgo(fm.PathTo("passing_ginkgo_tests"), "-r", "--dry-run", "--no-color")
+		Eventually(session).Should(gexec.Exit(0))
+		Ω(session.Out.Contents()).Should(ContainSubstring("Test Suite Passed"))
+		Ω(marker).ShouldNot(BeAnExistingFile())
+
+		Eventually(startGinkgo(fm.PathTo("passing_ginkgo_tests"), "-r", "--no-color")).Should(gexec.Exit(0))
+		Ω(marker).Should(BeAnExistingFile())
 	})
 
 	It("should allow configuration overrides", func() {

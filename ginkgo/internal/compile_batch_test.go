@@ -301,6 +301,27 @@ var _ = Describe("Batched compilation", func() {
 	})
 })
 
+var _ = Describe("Compiling suites one at a time", func() {
+	It("fails the suites an interrupt kept from compiling, as batched compilation does", func() {
+		interrupted := make(chan any)
+		close(interrupted)
+		precompiled := internal.TestSuite{Path: "./c", PackageName: "c", PathToCompiledTest: "./c/c.test", Precompiled: true, State: internal.TestSuiteStateCompiled}
+		suites := internal.TestSuites{{Path: "./a", PackageName: "a"}, {Path: "./b", PackageName: "b"}, precompiled}
+
+		opc := internal.NewOrderedParallelCompiler(2)
+		opc.StopOnClose(interrupted)
+		opc.StartCompiling(suites, types.GoFlagsConfig{O: GinkgoT().TempDir()}, false, GinkgoWriter)
+		for range suites[:2] {
+			_, suite := opc.Next()
+			Ω(suite.State).Should(Equal(internal.TestSuiteStateFailedToCompile))
+			Ω(suite.CompileInterrupted).Should(BeTrue())
+			Ω(suite.CompilationError).Should(MatchError(ContainSubstring("interrupted")))
+		}
+		_, suite := opc.Next()
+		Ω(suite).Should(Equal(precompiled))
+	})
+})
+
 func absolute(elem ...string) string {
 	path, _ := filepath.Abs(filepath.Join(elem...))
 	return path

@@ -178,6 +178,10 @@ func runGoTest(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfig 
 	if run.inPlan && ginkgoConfig.Timeout > 0 {
 		args = append(args, "--test.timeout="+ginkgoConfig.Timeout.String())
 	}
+	dryRun := ginkgoConfig.DryRun
+	if dryRun {
+		args = append(args, "-test.run=^$")
+	}
 	cmd, buf := buildAndStartCommand(suite, execPrefix, run, args, true, cliOutputCaptureLimit(ginkgoConfig))
 
 	waitForChild(cmd)
@@ -185,7 +189,9 @@ func runGoTest(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfig 
 
 	exitStatus := cmd.ProcessState.Sys().(syscall.WaitStatus).ExitStatus()
 	passed := (exitStatus == 0) || (exitStatus == types.GINKGO_FOCUS_EXIT_CODE)
-	passed = !(checkForNoTestsWarning(buf, run.out.Stderr) && cliConfig.RequireSuite) && passed
+	if !dryRun {
+		passed = !(checkForNoTestsWarning(buf, run.out.Stderr) && cliConfig.RequireSuite) && passed
+	}
 	if passed {
 		suite.State = TestSuiteStatePassed
 	} else {

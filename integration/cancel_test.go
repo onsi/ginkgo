@@ -36,7 +36,7 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		GinkgoHelper()
 		if len(args) > 0 && args[0] == "watch" {
 			args = append([]string{"watch", "--no-color"}, args[1:]...)
-		} else {
+		} else if len(args) == 0 || args[0] != "build" {
 			args = append([]string{"--no-color"}, args...)
 		}
 		cmd := ginkgoCommand(fm.PathTo("cancel"), args...)
@@ -501,6 +501,28 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		},
 		Entry("a SIGTERM to the CLI alone, which kills the compile", syscall.SIGTERM),
 		Entry("a ^C, which kills a compile, when suites compile one by one", syscall.SIGINT, "GINKGO_COMPILE_BATCH=0"),
+	)
+
+	DescribeTable("ends a ginkgo build that compiles suites one by one by the signal, and claims no binary, when interrupted before it compiles",
+		func(out string) {
+			realGo, err := exec.LookPath("go")
+			Ω(err).ShouldNot(HaveOccurred())
+			dir, checking := GinkgoT().TempDir(), fm.AbsPathTo("cancel", "checking")
+			script := "#!/bin/sh\nif [ \"$1\" = list ] && [ \"$2\" = -m ]; then\n  touch \"" + checking + "\"\n  while true; do sleep 0.05; done\nfi\nexec \"" + realGo + "\" \"$@\"\n"
+			Ω(os.WriteFile(filepath.Join(dir, "go"), []byte(script), 0o755)).Should(Succeed())
+			Ω(os.MkdirAll(fm.PathTo("cancel", "out"), 0o755)).Should(Succeed())
+
+			session := startInGroup([]string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH")}, "build", "-o", fm.AbsPathTo("cancel", out), "./a")
+			Eventually(checking, time.Minute).Should(BeAnExistingFile())
+			Ω(syscall.Kill(-session.Command.Process.Pid, syscall.SIGINT)).Should(Succeed())
+
+			Ω(signaledBy(session)).Should(Equal(syscall.SIGINT))
+			Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("Compiled"))
+			Ω(string(session.Err.Contents())).ShouldNot(ContainSubstring("panic"))
+			Ω(fm.PathTo("cancel", "out", "a.test")).ShouldNot(BeAnExistingFile())
+		},
+		Entry("into a directory", "out"),
+		Entry("to a path that does not exist", filepath.Join("missing", "a.test")),
 	)
 
 	It("lists a single suite that an interrupt kept from running", func() {

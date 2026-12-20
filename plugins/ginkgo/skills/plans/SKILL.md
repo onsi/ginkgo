@@ -47,7 +47,7 @@ A realistic plan, with a CI child (the child shows only some of the CI flags; th
 - **Flags layer**: parent, plan, entry, then what you type. The last to set a flag wins, whatever the value (`--race=false`), and a list flag like `--focus` is replaced whole, so `ginkgo -plan=test --focus=billing -v` narrows a plan. Run-wide flags (report flags, `--output-dir`, `--keep-going`, `--timeout`, `--repeat`, `--randomize-suites`, `--compilers`, build flags like `--race`, `--cover`, `--tags`) go in a plan's `flags` or on the command line, **not an entry's**.
 - **`-plan` refuses** package arguments, `-r`, `-p`, `--procs`/`--nodes`, `--fd` and `--execution-trace`. `-plan` and `-plan-proc-scale` can only be typed; `watch` and `build` don't take them.
 - **`env`** reaches the suites' processes and `--exec` programs, never compilation or the CLI.
-- **One invalid plan anywhere in the file makes every `-plan=` fail.**
+- **A structural error anywhere in the file makes every `-plan=` fail**: invalid JSONC, an unknown key, a wrong type, a bad plan name. **An unknown parent or a bad flag in one plan surfaces only when you run that plan or a plan that extends it.**
 
 ## Sizing it
 

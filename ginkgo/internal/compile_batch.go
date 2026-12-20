@@ -441,18 +441,23 @@ func (opc *OrderedParallelCompiler) mayCompile(s *batchSuite) bool {
 	return !opc.stopped || !opc.interrupted && s.idx == opc.idx
 }
 
-// uncompiled delivers a suite that was not compiled because compilation stopped.  An interrupted compile fails, as it
-// does when the interrupt kills go test -c.
+// uncompiled delivers a suite that was not compiled because compilation stopped
 func (opc *OrderedParallelCompiler) uncompiled(s *batchSuite) {
+	opc.failIfInterrupted(&s.suite)
+	opc.completionChannels[s.idx] <- s.suite
+}
+
+// failIfInterrupted fails a suite that was not compiled because an interrupt stopped compilation, as the suite fails when the interrupt
+// kills its go test -c
+func (opc *OrderedParallelCompiler) failIfInterrupted(suite *TestSuite) {
 	opc.mutex.Lock()
 	interrupted := opc.interrupted
 	opc.mutex.Unlock()
 	if interrupted {
-		s.suite.State = TestSuiteStateFailedToCompile
-		s.suite.CompilationError = fmt.Errorf("Failed to compile %s\ninterrupted", s.suite.PackageName)
-		s.suite.CompileInterrupted = true
+		suite.State = TestSuiteStateFailedToCompile
+		suite.CompilationError = fmt.Errorf("Failed to compile %s\ninterrupted", suite.PackageName)
+		suite.CompileInterrupted = true
 	}
-	opc.completionChannels[s.idx] <- s.suite
 }
 
 type compileJob struct {

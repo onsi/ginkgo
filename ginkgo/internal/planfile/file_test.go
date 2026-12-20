@@ -252,6 +252,37 @@ var _ = Describe("Find and Load", func() {
 			Ω(planfile.Find(filepath.Join(link, "a", "b"))).Should(Equal(filepath.Join(link, ".ginkgo", "plans.jsonc")))
 		})
 
+		Describe("through a symlink inside the module", func() {
+			var module string
+
+			BeforeEach(func() {
+				if runtime.GOOS == "windows" {
+					Skip("symlinks need privileges here")
+				}
+				module = filepath.Join(root, "a")
+				gomod = filepath.Join(module, "go.mod")
+			})
+
+			It("does not look above the module root when the symlink is closer to the root than where it points", func() {
+				write(root, `{"plans": {}}`)
+				Ω(os.MkdirAll(filepath.Join(module, "x", "y"), 0o755)).Should(Succeed())
+				link := filepath.Join(module, "link")
+				Ω(os.Symlink(filepath.Join(module, "x", "y"), link)).Should(Succeed())
+
+				_, err := planfile.Find(link)
+				Ω(err).Should(MatchError(ContainSubstring("up to the module root " + module)))
+			})
+
+			It("walks up to the module root when the symlink is further from the root than where it points", func() {
+				path := write(module, `{"plans": {}}`)
+				Ω(os.MkdirAll(filepath.Join(module, "x", "y", "z"), 0o755)).Should(Succeed())
+				link := filepath.Join(module, "x", "y", "z", "link")
+				Ω(os.Symlink(filepath.Join(module, "b"), link)).Should(Succeed())
+
+				Ω(planfile.Find(link)).Should(Equal(path))
+			})
+		})
+
 		It("reports a go command that fails", func() {
 			*planfile.GoEnvRoots = func(string) (string, string, error) {
 				return "", "", fmt.Errorf("exit status 1: go: unknown environment setting")

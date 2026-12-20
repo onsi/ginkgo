@@ -49,12 +49,8 @@ var _ = Describe("Interrupting batched compilation", Label("build"), func() {
 				Ω(err).ShouldNot(HaveOccurred())
 				hungPid(pidFile)
 				Ω(syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)).Should(Succeed())
-				// an interrupted run dies by the signal, which gexec reports as 128+2; an interrupted build fails
-				exitCode := 130
-				if build {
-					exitCode = 1
-				}
-				Eventually(session).Should(gexec.Exit(exitCode), "GINKGO_COMPILE_BATCH="+batch)
+				// an interrupted run or build dies by the signal, which gexec reports as 128+2
+				Eventually(session).Should(gexec.Exit(130), "GINKGO_COMPILE_BATCH="+batch)
 				if build {
 					Ω(session.Err).Should(gbytes.Say("Failed to compile all tests"))
 				} else {
@@ -107,11 +103,7 @@ var _ = Describe("Interrupting batched compilation", Label("build"), func() {
 			session := startGinkgo(fm.PathTo("batch_compile"), args...)
 			pid := hungPid(pidFile)
 			session.Interrupt()
-			exitCode := 130
-			if args[0] == "build" {
-				exitCode = 1
-			}
-			Eventually(session, 10*time.Second).Should(gexec.Exit(exitCode))
+			Eventually(session, 10*time.Second).Should(gexec.Exit(130))
 			Eventually(func() error { return syscall.Kill(pid, 0) }).Should(MatchError(syscall.ESRCH))
 		},
 		Entry("go list, which finds its entrypoint", "list", "{{range .TestGoFiles}}", "-r", "--compilers=2"),
@@ -184,7 +176,7 @@ var _ = Describe("Interrupting batched compilation", Label("build"), func() {
 		session := startInGroup(fm.PathTo("batch_compile"), "build", "./alpha", "./beta")
 		pid := hungPid(pidFile)
 		threeSIGTERMs(session)
-		Eventually(session, 20*time.Second).Should(gexec.Exit(1))
+		Eventually(session, 20*time.Second).Should(gexec.Exit(143))
 		Ω(syscall.Kill(pid, 0)).Should(MatchError(syscall.ESRCH))
 		Ω(session.Err).Should(gbytes.Say("Failed to compile all tests"))
 		Ω(versionChecks(invocations)).Should(Equal(1), "no check starts once the build is interrupted")

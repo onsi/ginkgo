@@ -45,6 +45,7 @@ func buildSpecs(args []string, cliConfig types.CLIConfig, goFlagsConfig types.Go
 	interruptHandler := interrupt_handler.NewInterruptHandler(nil)
 	defer interruptHandler.Stop()
 	internal.AnnounceInterrupts(interruptHandler)
+	internal.EndBySignalOnceInterrupted(interruptHandler)
 	internal.VerifyCLIAndFrameworkVersion(suites)
 
 	opc := internal.NewOrderedParallelCompiler(cliConfig.ComputedNumCompilers())
@@ -62,11 +63,7 @@ func buildSpecs(args []string, cliConfig types.CLIConfig, goFlagsConfig types.Go
 		} else {
 			var testBinPath string
 			if len(goFlagsConfig.O) != 0 {
-				stat, err := os.Stat(goFlagsConfig.O)
-				if err != nil {
-					panic(err)
-				}
-				if stat.IsDir() {
+				if stat, err := os.Stat(goFlagsConfig.O); err == nil && stat.IsDir() {
 					testBinPath = goFlagsConfig.O + "/" + suite.PackageName + ".test"
 				} else {
 					testBinPath = goFlagsConfig.O

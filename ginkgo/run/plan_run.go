@@ -36,6 +36,8 @@ type planRunner struct {
 	terminal         *internal.PlanOutput
 	removeSnapshots  func()
 	panelWanted      bool
+	// terminalAbandoned is set once the panel has given up on a terminal that stopped reading
+	terminalAbandoned bool
 }
 
 type planEventKind int
@@ -222,9 +224,7 @@ func (r *planRunner) run() {
 	}
 	summary := "\n" + planSummary(r.plan.name, queue, formatter.NewWithNoColorBool(base.reporterConfig.NoColor))
 	if interrupted {
-		internal.FinalizeInterruptedRun(ended, base.cliConfig, base.suiteConfig, base.reporterConfig, base.goFlagsConfig)
-		fmt.Fprint(formatter.ColorableStdOut, summary)
-		internal.AbortInterruptedRun(suites, r.interruptHandler, time.Since(t), base.reporterConfig.NoColor, false)
+		r.endInterrupted(ended, suites, summary, time.Since(t))
 	}
 	messages, err := internal.FinalizeProfilesAndReportsForSuites(ended, base.cliConfig, base.suiteConfig, base.reporterConfig, base.goFlagsConfig)
 	command.AbortIfError("could not finalize profiles:", err)
@@ -254,6 +254,19 @@ func (r *planRunner) run() {
 	}
 }
 
+// endInterrupted writes the reports of an interrupted run and ends it by the signal
+func (r *planRunner) endInterrupted(ended, suites internal.TestSuites, summary string, elapsed time.Duration) {
+	base := &r.plan.base
+	if r.terminalAbandoned {
+		// the panel gave up on a terminal that stopped reading: one more write to it could keep the CLI from ever ending
+		internal.FinalizeProfilesAndReportsForInterruptedSuites(ended, base.cliConfig, base.suiteConfig, base.reporterConfig, base.goFlagsConfig)
+		internal.AbortBySignal(r.interruptHandler)
+	}
+	internal.FinalizeInterruptedRun(ended, base.cliConfig, base.suiteConfig, base.reporterConfig, base.goFlagsConfig)
+	fmt.Fprint(formatter.ColorableStdOut, summary)
+	internal.AbortInterruptedRun(suites, r.interruptHandler, elapsed, base.reporterConfig.NoColor, false)
+}
+
 // runQueue runs every suite in the queue once, as the plan's schedule says
 func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 	base := &r.plan.base
@@ -265,7 +278,10 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 		_, _, panel.sharedStderr = terminalSize(os.Stderr)
 		panel.abandon = internal.ChildOutputAbandoned()
 		cliStdout = panel.cliStdout()
-		defer panel.close()
+		defer func() {
+			panel.close()
+			r.terminalAbandoned = r.terminalAbandoned || panel.isAbandoned()
+		}()
 	}
 	interruptPanel := func() {
 		if panel != nil {

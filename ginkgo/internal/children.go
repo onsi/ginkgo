@@ -184,6 +184,11 @@ func childOutput(cmd *exec.Cmd, combined bool) ([]byte, error) {
 	return output.Bytes(), err
 }
 
+// ChildOutput runs cmd as Output does, as one of the CLI's children
+func ChildOutput(cmd *exec.Cmd) ([]byte, error) {
+	return childOutput(cmd, false)
+}
+
 // copyOutput has the CLI copy what cmd writes to a writer that is not a file, as exec would
 func (ch *child) copyOutput(cmd *exec.Cmd) {
 	_, stdoutIsFile := cmd.Stdout.(*os.File)

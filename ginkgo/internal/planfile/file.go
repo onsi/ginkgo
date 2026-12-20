@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"unicode"
 
+	"github.com/onsi/ginkgo/v2/ginkgo/internal"
 	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
 )
 
@@ -77,18 +78,20 @@ func Find(dir string) (string, error) {
 		root, kind = filepath.Dir(gomod), "module"
 	}
 
-	levels, outside := 0, false
+	realRoot, outside := "", false
 	if root != "" {
-		rel, err := filepath.Rel(resolved(root), resolved(dir))
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			outside = true
-		} else if rel != "." {
-			levels = strings.Count(rel, string(filepath.Separator)) + 1
-		}
+		realRoot = resolved(root)
+		outside = !within(realRoot, resolved(dir))
 	}
+	walk := root != "" && !outside
 
 	current := dir
-	for i := 0; ; i++ {
+	for {
+		// a symlink can make the path as spelled longer or shorter than the real one, so where each step really is decides where the walk stops
+		here := resolved(current)
+		if walk && !within(realRoot, here) {
+			break
+		}
 		path := filepath.Join(current, RelativePath)
 		info, err := os.Stat(path)
 		if err == nil && !info.IsDir() {
@@ -97,7 +100,7 @@ func Find(dir string) (string, error) {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
 			return "", fmt.Errorf("could not look for %s: %w", path, err)
 		}
-		if i >= levels || filepath.Dir(current) == current {
+		if !walk || here == realRoot || filepath.Dir(current) == current {
 			break
 		}
 		current = filepath.Dir(current)
@@ -113,6 +116,11 @@ func Find(dir string) (string, error) {
 	return "", fmt.Errorf("no %s found in %s or its parent directories up to the %s root %s", name, dir, kind, root)
 }
 
+func within(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 func resolved(path string) string {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		return real
@@ -124,11 +132,12 @@ func resolved(path string) string {
 var goEnvRoots = func(dir string) (gomod, gowork string, err error) {
 	cmd := exec.Command("go", "env", "GOMOD", "GOWORK")
 	cmd.Dir = dir
-	out, err := cmd.Output()
+	stderr := &bytes.Buffer{}
+	cmd.Stderr = stderr
+	out, err := internal.ChildOutput(cmd)
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && len(bytes.TrimSpace(exitErr.Stderr)) > 0 {
-			return "", "", fmt.Errorf("%w: %s", err, bytes.TrimSpace(exitErr.Stderr))
+		if len(bytes.TrimSpace(stderr.Bytes())) > 0 {
+			return "", "", fmt.Errorf("%w: %s", err, bytes.TrimSpace(stderr.Bytes()))
 		}
 		return "", "", err
 	}

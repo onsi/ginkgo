@@ -1,12 +1,18 @@
 package run
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/onsi/ginkgo/v2/formatter"
+	"github.com/onsi/ginkgo/v2/ginkgo/command"
+	"github.com/onsi/ginkgo/v2/ginkgo/internal"
+	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
@@ -71,5 +77,28 @@ var _ = Describe("selectPlan", func() {
 	It("lets a typed --dry-run=false keep the procs of a plan that sets --dry-run", func() {
 		plan := `{"plans": {"p": {"max-procs": 4, "flags": "--dry-run", "run": [{"packages": ["./a"], "procs": 3}]}}}`
 		Expect(procsOf(entriesFor(plan, "--dry-run=false"))).To(Equal([]int{3}))
+	})
+})
+
+var _ = Describe("ending an interrupted plan", func() {
+	It("writes the reports, and nothing to the terminal, once the panel has given up on the terminal", func() {
+		r, w, err := os.Pipe()
+		Expect(err).NotTo(HaveOccurred())
+		stdout, colorable := os.Stdout, formatter.ColorableStdOut
+		os.Stdout, formatter.ColorableStdOut = w, w
+		DeferCleanup(func() { os.Stdout, formatter.ColorableStdOut = stdout, colorable })
+
+		handler := interrupt_handler.NewInterruptHandler(nil)
+		DeferCleanup(handler.Stop)
+		report := filepath.Join(GinkgoT().TempDir(), "out.json")
+		runner := &planRunner{plan: &selectedPlan{name: "p"}, interruptHandler: handler, terminalAbandoned: true}
+		runner.plan.base.reporterConfig.JSONReport = report
+		suites := internal.TestSuites{{Path: "./a", PackageName: "a", State: internal.TestSuiteStateSkippedDueToInterrupt}}
+
+		Expect(func() { runner.endInterrupted(suites, suites, "summary", time.Second) }).To(PanicWith(BeAssignableToTypeOf(command.AbortDetails{})))
+		os.Stdout, formatter.ColorableStdOut = stdout, colorable
+		Expect(w.Close()).To(Succeed())
+		Expect(io.ReadAll(r)).To(BeEmpty())
+		Expect(report).To(BeAnExistingFile())
 	})
 })

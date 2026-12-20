@@ -172,6 +172,21 @@ var _ = Describe("Running a Plan with -plan", func() {
 			Ω(out).Should(MatchRegexp(`(?m)^  \./beta +2 +([\d.]+(µs|ms|s)|-) +passed$`))
 		})
 
+		It("compiles a package without Ginkgo specs, and runs none of its tests", func() {
+			marker := fm.AbsPathTo("plan", "marker", "ran")
+			fm.MkEmpty(filepath.Join("plan", "marker"))
+			fm.WriteFile("plan", "marker/marker_test.go", "package marker_test\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMarker(t *testing.T) {\n\tos.WriteFile(os.Getenv(\"MARKER\"), nil, 0o644)\n}\n")
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", fmt.Sprintf(`{"plans": {"a": {"max-procs": 2, "env": {"MARKER": %q}, "run": [{"packages": ["./alpha", "./marker"], "procs": 2}]}}}`, marker))
+
+			session := startGinkgo(fm.PathTo("plan"), "-plan=a", "--dry-run", "--no-color")
+			Eventually(session).Should(gexec.Exit(0))
+			Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?m)^  \./marker +1 +([\d.]+(µs|ms|s)|-) +passed$`))
+			Ω(marker).ShouldNot(BeAnExistingFile())
+
+			Eventually(startGinkgo(fm.PathTo("plan"), "-plan=a", "--no-color")).Should(gexec.Exit(0))
+			Ω(marker).Should(BeAnExistingFile())
+		})
+
 		It("still refuses an entry whose procs exceed max-procs", func() {
 			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "run": [{"packages": ["./alpha"], "procs": 2}]}}}`)
 			session := startGinkgo(fm.PathTo("plan"), "-plan=a", "--dry-run")
