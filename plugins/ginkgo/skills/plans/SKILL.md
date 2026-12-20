@@ -36,7 +36,8 @@ A realistic plan (`ci` shows some of `ginkgo:ci`'s flags):
     },
     // skip the race detector's 1s sleep at each process exit: our specs find our races
     "race": {"extends": "test", "flags": ["--race"], "env": {"GORACE": "atexit_sleep_ms=0"}},
-    "ci": {"extends": "race", "flags": ["--randomize-suites", "--fail-on-empty", "--json-report=report.json", "--timeout=40m"]}
+    // extends test, not race: CI keeps the race detector's full exit sleep
+    "ci": {"extends": "test", "flags": ["--race", "--randomize-suites", "--fail-on-empty", "--json-report=report.json", "--timeout=40m"]}
   }
 }
 ```
@@ -45,7 +46,7 @@ A realistic plan (`ci` shows some of `ginkgo:ci`'s flags):
 
 - **Env your Makefile computes**: suites inherit the CLI's environment; `env` adds or overrides, never removes.
 - **A lane that picks packages at run time**: a plan's packages are static.
-- **A trailing `go test ./...`**, if you also run suites under `go test`: a plan `go test`s only packages without Ginkgo specs.
+- **A trailing `go test ./...`**, if you also run suites under `go test`.
 
 ## Writing it
 
@@ -61,16 +62,18 @@ A realistic plan (`ci` shows some of `ginkgo:ci`'s flags):
 
 - **`procs`**: 1 for a suite that isn't parallel-safe (above 1 → `ginkgo:parallelism`), most of the budget for a heavy integration suite, 2-4 for the tail. Then read the summary's Time column: widen the suite that dominates, narrow one that gains nothing. Re-read it after scaling, which can leave an entry at 1 proc, in series.
 - **`max-procs`** is the core count of the **largest machine** that runs the plan, or less when that machine is shared or the repo already chose a cap. Elsewhere use `-plan-proc-scale=fit`, which scales `max-procs` and every `procs` by `min(1, cores / max-procs)`, rounded, never below 1 (`=0.5` is a factor; `=max-procs:8` makes the total 8, even above the plan's own). Don't shrink `max-procs` in a child plan unless the child also sets its own `run`: an entry's `procs` can't exceed it.
-- **`fit` reads the `GOMAXPROCS` the CLI sees**: one exported in `make` or CI lowers it, one in the plan's `env` doesn't. Scaling never touches `env`, and Ginkgo never sets `GOMAXPROCS` for the suites: a plan running many procs at once should set it there.
+- **`fit` reads the `GOMAXPROCS` the CLI sees**: one exported in `make` or CI lowers it, one in the plan's `env` doesn't. Ginkgo never sets `GOMAXPROCS` for the suites. For a plan running many procs at once, consider setting it in `env`, then measure: it isn't scaled with the plan, and programs a suite starts (`go build`, gexec sessions) inherit it.
 - **`alone`** runs the entry's suites with nothing else running: fixed ports or other unsharded global state, a shared database, a suite that reads or walks the source tree while another writes into it, benchmarks (`Serial` is the in-suite counterpart → `ginkgo:ordering-and-flakes`). A plan is the first time your suites overlap: run a new one a few times with `--randomize-suites` before trusting it.
 - **The queue is strictly ordered**: the head starts once it has compiled and fits under `max-procs`, and nothing behind it jumps ahead. List `alone` and big entries first.
 
 ## Running it
 
-- **Without `--keep-going`** the first failure (a compile failure too) stops new starts; running suites finish and the rest are reported **NOT RUN**.
+- **Without `--keep-going`** the first failure (a compile failure too) stops new starts; running suites finish and the rest are reported **NOT RUN**, more of the queue the further the plan is scaled down. Hence `--keep-going` in the everyday plan.
 - **`--timeout` is one deadline for the whole plan**; each suite gets the time left. Once it passes nothing starts: with `--keep-going` every waiting suite fails for the timeout, without it the first does and the rest are NOT RUN.
 - **`--randomize-suites`** shuffles the suites within each entry, never across entries.
 - **`--dry-run` previews a plan**: each suite runs in one proc, and packages without Ginkgo specs run no tests.
+- **Packages without Ginkgo specs run with `go test`**, ignoring `--focus`, `--label-filter` and `--fail-on-empty`.
+- **To compare a plan's timing with `ginkgo -r -p`**, use the same CLI: multi-suite runs compile in batches.
 - **Output** is never interleaved. Without the panel (output not a terminal, or `CLAUDECODE` or `CI` set, as for agents; or `GINKGO_NO_PANEL=1`), the earliest-listed running suite streams and the others print whole, the streamer's prefix reprinted after them:
 
   ```

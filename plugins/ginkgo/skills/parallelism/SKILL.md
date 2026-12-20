@@ -27,7 +27,8 @@ This is the one thing to internalize. Ginkgo compiles the suite once (`go test -
 
 ## What the N processes cost
 
-- **Compilation is once per *suite*, not once per process**: Ginkgo builds the test binary a single time and runs N copies of it. It is rarely the bottleneck it's assumed to be.
+- **Compilation is once per *suite*, not once per process**: Ginkgo builds the test binary a single time and runs N copies of it.
+- **Every process defaults `GOMAXPROCS` to all cores**, so many procs oversubscribe. Consider setting it, then measure: a plan doesn't scale it (→ `ginkgo:plans`), and programs a suite starts (`go build`, gexec sessions) inherit it.
 - **Teardown is once per process, but they overlap**, so a suite pays roughly *one* teardown, not N.
 - **Under `--race` that teardown is ~1s.** ThreadSanitizer sleeps for a second at process exit (`atexit_sleep_ms`) so races reported by goroutines still running at exit aren't lost. Every suite pays it, however trivial: a 2-spec package pays what a 2000-spec package pays. Under `-r` it lands *between* suites, where it looks like compilation; **that flatness across package size is the tell**. To audit, precompile with `ginkgo build -r` so compilation is excluded by construction.
 

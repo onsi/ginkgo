@@ -38,7 +38,7 @@ bin/ginkgo \
 
 ## Running a plan in CI
 
-If the repo has a plan (→ `ginkgo:plans`), CI and `make test` run what developers run. Put the CI-only flags from the table in a `ci` plan that `extends` the everyday plan (`"ci": {"extends": "race", "flags": ["--randomize-suites", …]}`, where `race` extends `test` and adds `--race`), and run it with the same binary:
+If the repo has a plan (→ `ginkgo:plans`), CI and `make test` run what developers run. Put the CI-only flags from the table in a `ci` plan that `extends` the everyday plan (`"ci": {"extends": "test", "flags": ["--race", "--randomize-suites", …]}`), and run it with the same binary. Don't extend a `race` plan that sets `GORACE=atexit_sleep_ms=0`: CI would inherit its shortened race-detector exit sleep.
 
 ```bash
 bin/ginkgo -plan=ci -plan-proc-scale=fit
@@ -74,12 +74,12 @@ Point reports and profiles at one directory and upload it as a build artifact:
 
 ## When CI signals the run
 
-A `SIGTERM` or `SIGINT` that reaches only the `ginkgo` CLI (a CI timeout, `docker stop`, a pod shutdown, `kill <pid>`) interrupts the running suites, as `^C` does. The CLI never forwards it: it tells each suite process, over a pipe on file descriptor 3, how many interrupts it has received, and each takes the larger of that and its own count, so a `^C` that reaches both counts once. If the CLI is `kill -9`'d the pipe closes and the suites are interrupted once, so cleanup runs.
+A `SIGTERM` or `SIGINT` that reaches only the `ginkgo` CLI (a CI timeout, `docker stop`, a pod shutdown, `kill <pid>`) interrupts the running suites, as `^C` does (a `^C` that reaches both counts once). If the CLI is `kill -9`'d, the suites are still interrupted once, so cleanup runs.
 
 - **Suites** run their cleanup and reporting nodes. No more suites start (`--repeat` and `--until-it-fails` stop too), and those unstarted are reported **not run**, a placeholder in every report format. Reports are written first, then profiles; a missing profile is a warning. The last line reads `Ginkgo ran 1 of 3 suites in 1.6s (interrupted by SIGTERM)`, and **`ginkgo` exits by the signal: 130 for `SIGINT`, 143 for `SIGTERM`**, as an interrupted `ginkgo watch` does. A third interrupt kills any suite process still running 5 seconds later.
 - **`go run` dies on `SIGTERM` without passing it on.** Run the built binary.
 - **The signal reaches the suites' processes, not the ones your specs start.** A server or `gexec` session outlives `ginkgo` unless the spec stops it in cleanup (`DeferCleanup(func() { session.Kill().Wait() })`). `^C` reaches them, as does signalling the process group (`kill -INT -<pgid>`).
-- **An `--exec` wrapper must keep file descriptor 3 open** (a suite reads it only once it has checked it is the CLI's pipe; `sudo` closes inherited descriptors by default) and `exec` the test binary rather than run it as a child: the CLI kills only the process it started.
+- **An `--exec` wrapper must keep file descriptor 3 open** (`sudo` closes inherited descriptors by default) and `exec` the test binary rather than run it as a child: the CLI kills only the process it started.
 - **Suites built with an older Ginkgo, and bare test binaries**, hear only signals that reach them directly; the CLI still reports and exits by the signal, on Windows too.
 
 → `ginkgo:timeouts-and-async` for what a suite does when interrupted.

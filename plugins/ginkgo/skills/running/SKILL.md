@@ -49,11 +49,16 @@ Randomization is only sound because **Ginkgo assumes specs are independent** (�
 
 ## Running multiple suites
 
-With `-r` or multiple package args, Ginkgo **compiles suites while it runs them but always runs them sequentially** (a plan runs them side by side → `ginkgo:plans`): it compiles the first suite alone, so it starts running right away, then each module's other suites together in batched `go test -c` calls (suites whose test binaries would share a name, such as `a/internal` and `b/internal`, go to separate calls). A suite that fails to compile in a batch is recompiled alone, so its error reads as usual. Without `--keep-going`, suites whose batch hadn't finished show as not run instead of with their compile errors; add `--keep-going` to see every compile error. A batched binary's `go version -m` records a placeholder `-ldflags`. Some flags and builds compile one suite at a time (the list is in the docs, under "Running Multiple Suites").
+With `-r` or multiple package args, Ginkgo **compiles suites while it runs them but always runs them sequentially** (a plan runs them side by side → `ginkgo:plans`): it compiles the first suite alone, so it starts running right away, then each module's other suites together in batched `go test -c` calls (suites whose test binaries share a name, like `a/internal` and `b/internal`, go to separate calls). A suite that fails to compile in a batch is recompiled alone, so its error reads as usual. Without `--keep-going`, suites whose batch hadn't finished show as not run instead of with their compile errors; add `--keep-going` to see every compile error.
 
 - `--compilers=N` — most `go test -c` processes at once (default: one per core).
 - `--skip-package=a,b,c` — comma-separated; skips any suite whose **path** contains a listed substring (not compiled, not run).
 - `-r`/`./...` **skip packages whose Go files are all excluded by build tags** (e.g. `//go:build e2e` without `--tags=e2e`; tags may also come from `GOFLAGS`), as `go test ./...` does; a package you name explicitly still fails to compile, and `ginkgo labels` doesn't skip them.
+- **One suite at a time, with no batching,** for:
+  - `ginkgo build -o` and `ginkgo watch`
+  - `GINKGO_GOBINARY` set, `GO111MODULE=off`, or `GINKGO_COMPILE_BATCH=0`
+  - a suite outside a module, or whose `go.work` differs from its module root's
+  - go flags, typed or in `GOFLAGS`, that depend on the directory `go test -c` runs in: `-x`, `-n`, `-work`, `-toolexec`, `-overlay`, a relative `-modfile`, `-pkgdir`, `-pgo` or `-coverpkg`; `-gcflags`/`-asmflags`/`-gccgoflags` without a package pattern; a relative package pattern such as `./...=` in any of these or `-ldflags`; relative paths in their values or in `CGO_*FLAGS`
 - `--keep-going` — run *all* suites even after one fails (default stops after the first failed suite), to collect every failure. (`--fail-fast` controls stopping *within* a suite.)
 
 You can also run several suites **within one process** by calling `RunSpecs` more than once, resetting Ginkgo's global state between calls with `extensions/globals.Reset()` (a niche escape hatch: only Ginkgo's state is reset, not your package-level state).
