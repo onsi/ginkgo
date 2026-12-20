@@ -113,19 +113,15 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 	}
 
 	selected := &selectedPlan{name: name, maxProcs: plan.MaxProcs, noPanel: plan.NoPanel, typed: typedFlags, base: layered(plan.Layers)}
-	planFlags := []string{}
-	for _, layer := range plan.Layers {
-		planFlags = append(planFlags, strings.Join(layer.Args, " "))
-	}
-	selected.flags = strings.TrimSpace(strings.Join(planFlags, " "))
+	selected.flags = describeFlags(flags, plan.Layers)
 	for i, entry := range plan.Entries {
 		layers := plan.Layers
 		flagsText := ""
 		if entry.Layer != nil {
 			layers = append(slices.Clone(layers), *entry.Layer)
-			flagsText = strings.Join(entry.Layer.Args, " ")
+			flagsText = describeFlags(flags, []planlayers.Layer{*entry.Layer})
 		}
-		e := &planEntry{number: i + 1, packages: entry.Packages, packagesPos: entry.PackagesPos, procs: entry.Procs, alone: entry.Alone, env: entry.Env, flags: strings.TrimSpace(flagsText), planConfig: layered(layers)}
+		e := &planEntry{number: i + 1, packages: entry.Packages, packagesPos: entry.PackagesPos, procs: entry.Procs, alone: entry.Alone, env: entry.Env, flags: flagsText, planConfig: layered(layers)}
 		e.procs = entryProcs(entry.Procs, e.suiteConfig.DryRun)
 		e.cliConfig.Procs = e.procs
 		selected.entries = append(selected.entries, e)
@@ -195,4 +191,15 @@ func planPackagesText(packages []string) string {
 		return text
 	}
 	return fmt.Sprintf("%s, %s, … (+%d)", packages[0], packages[1], len(packages)-2)
+}
+
+// describeFlags is the flags that layers set, as they stand once the layers are merged, each once and with a value that has spaces in quotes
+func describeFlags(flags types.GinkgoFlagSet, layers []planlayers.Layer) string {
+	described := planlayers.Describe(flags, layers)
+	if described == nil {
+		for _, layer := range layers {
+			described = append(described, layer.Args...)
+		}
+	}
+	return strings.Join(described, " ")
 }

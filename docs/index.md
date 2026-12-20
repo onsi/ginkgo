@@ -6270,7 +6270,7 @@ A plan draws no panel when stdout isn't a terminal, when `CI` or `CLAUDECODE` is
 
 When suites can run beside each other, their processes write to a pipe that Ginkgo reads rather than to the terminal itself.  In a plan where no two suites can ever run at once, because every entry is `alone` or uses all of `max-procs`, each suite writes straight to the terminal as it would without a plan.
 
-The run ends with one summary table listing each suite with its entry's flags, its procs, how long it took and its result, headed by the plan's own flags and the ones you typed, with a note under `--dry-run` that each suite ran in 1 proc, and a count of the suites that ran when some were not run (`Ginkgo ran 8 of 17 suites`), followed by one exit code: 1 if any suite failed, otherwise the usual exit code for programmatically focused specs (see [Focused Specs](#focused-specs)), otherwise 0.
+The run ends with one summary table listing each suite with its entry's flags, its procs, how long it took and its result, headed by the plan's own flags, each once at the value that wins after `extends`, and the ones you typed, with a value that has spaces in quotes, and with a note under `--dry-run` that each suite ran in 1 proc, and a count of the suites that ran when some were not run (`Ginkgo ran 8 of 17 suites`), followed by one exit code: 1 if any suite failed, otherwise the usual exit code for programmatically focused specs (see [Focused Specs](#focused-specs)), otherwise 0.
 
 #### Reports, Profiles and Interrupts
 

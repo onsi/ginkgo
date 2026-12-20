@@ -3,6 +3,7 @@ package types
 import (
 	"flag"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -23,6 +24,13 @@ func init() {
 			return nil
 		}
 		return f.typedFlags()
+	}
+	planlayers.Describe = func(flagSet any, layers []planlayers.Layer) []string {
+		f, ok := flagSet.(GinkgoFlagSet)
+		if !ok {
+			return nil
+		}
+		return f.describeLayers(layers)
 	}
 }
 
@@ -157,10 +165,49 @@ func dashed(name string) string {
 // A value that holds whitespace is quoted.
 func (f GinkgoFlagSet) typedFlags() []string {
 	typed := []string{}
-	f.flagSet.Visit(func(set *flag.Flag) {
-		if set.Name == "plan" || set.Name == "plan-proc-scale" {
-			return
+	for _, set := range f.setFlags() {
+		if set.name != "plan" && set.name != "plan-proc-scale" {
+			typed = append(typed, set.texts...)
 		}
+	}
+	return typed
+}
+
+// describeLayers lists the flags the layers set, each once, at the value that wins when the layers merge in order
+func (f GinkgoFlagSet) describeLayers(layers []planlayers.Layer) []string {
+	winning := map[string]setFlag{}
+	for _, layer := range layers {
+		layerFlags, err := bindFlagSet(GinkgoFlagSet{flags: f.flags, bindings: newPlanLayerBindings(), sections: f.sections}, nil)
+		if err != nil || layerFlags.flagSet.Parse(layer.Args) != nil {
+			return nil
+		}
+		for _, set := range layerFlags.setFlags() {
+			winning[set.keyPath] = set
+		}
+	}
+	sets := make([]setFlag, 0, len(winning))
+	for _, set := range winning {
+		sets = append(sets, set)
+	}
+	slices.SortFunc(sets, func(a, b setFlag) int { return strings.Compare(a.name, b.name) })
+	described := []string{}
+	for _, set := range sets {
+		described = append(described, set.texts...)
+	}
+	return described
+}
+
+// setFlag is a flag that was set, with its text as name=value, once for each value of a list
+type setFlag struct {
+	name    string
+	keyPath string
+	texts   []string
+}
+
+// setFlags lists the flags that were set, in name order
+func (f GinkgoFlagSet) setFlags() []setFlag {
+	sets := []setFlag{}
+	f.flagSet.Visit(func(set *flag.Flag) {
 		for _, gf := range f.flags {
 			if gf.Name != set.Name && gf.DeprecatedName != set.Name {
 				continue
@@ -169,24 +216,26 @@ func (f GinkgoFlagSet) typedFlags() []string {
 			if !ok {
 				return
 			}
+			flagSet := setFlag{name: set.Name, keyPath: gf.KeyPath}
 			switch v := value.Interface().(type) {
 			case bool:
 				if v {
-					typed = append(typed, dashed(set.Name))
+					flagSet.texts = append(flagSet.texts, dashed(set.Name))
 				} else {
-					typed = append(typed, dashed(set.Name)+"=false")
+					flagSet.texts = append(flagSet.texts, dashed(set.Name)+"=false")
 				}
 			case []string:
 				for _, elem := range v {
-					typed = append(typed, dashed(set.Name)+"="+quotedIfSpaced(elem))
+					flagSet.texts = append(flagSet.texts, dashed(set.Name)+"="+quotedIfSpaced(elem))
 				}
 			default:
-				typed = append(typed, dashed(set.Name)+"="+quotedIfSpaced(fmt.Sprint(v)))
+				flagSet.texts = append(flagSet.texts, dashed(set.Name)+"="+quotedIfSpaced(fmt.Sprint(v)))
 			}
+			sets = append(sets, flagSet)
 			return
 		}
 	})
-	return typed
+	return sets
 }
 
 func quotedIfSpaced(value string) string {

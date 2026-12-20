@@ -92,6 +92,17 @@ var _ = Describe("ApplyPlanLayers", func() {
 		Ω(planlayers.Typed(flags)).Should(BeEmpty())
 	})
 
+	It("describes the flags of layers once each, at the value that wins, with a value that holds a space in quotes", func() {
+		layers := []planlayers.Layer{
+			{Name: "parent", Args: []string{"--timeout=8m", "--json-report=a.json", "--label-filter", "!a && !b", "--focus=x", "--race"}},
+			{Name: "child", Args: []string{"--timeout=15m", "--json-report=b.json", "--focus=y y", "--race=false", "-v"}},
+		}
+		Ω(planlayers.Describe(flags, layers)).Should(Equal([]string{"--focus=\"y y\"", "--json-report=b.json", `--label-filter="!a && !b"`, "--race=false", "--timeout=15m0s", "-v"}))
+		Ω(planlayers.Describe(flags, layers[:1])).Should(Equal([]string{"--focus=x", "--json-report=a.json", `--label-filter="!a && !b"`, "--race", "--timeout=8m0s"}))
+		Ω(planlayers.Describe(flags, nil)).Should(BeEmpty())
+		Ω(planlayers.Describe(flags, []planlayers.Layer{{Name: "bad", Args: []string{"--nonesuch"}}})).Should(BeNil())
+	})
+
 	It("takes each element of a layer as one argument, a flag and its value as two", func() {
 		Ω(applyLayers([]planlayers.Layer{{Name: "plan", Args: []string{"--randomize-all", "--label-filter", "!slow && !flaky", "--repeat=2", "-v"}}})).Should(Succeed())
 		Ω(suiteConfig.RandomizeAllSpecs).Should(BeTrue())

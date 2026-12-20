@@ -416,6 +416,20 @@ var _ = Describe("Running a Plan with -plan", func() {
 				Ω(out).Should(MatchRegexp(`\n\nGinkgo ran 2 suites in .*\nTest Suite Passed\n$`))
 			})
 
+			It("shows each flag of the summary once, at the value that wins through extends, with a value that holds a space in quotes", func() {
+				fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {
+					"base": {"max-procs": 2, "flags": ["--no-color", "--timeout=8m", "--json-report=a.json", "--label-filter=!a && !b"], "run": [{"packages": ["./alpha"], "procs": 1, "flags": ["--focus=pass pass"]}]},
+					"child": {"extends": "base", "flags": ["--timeout=15m", "--json-report=b.json"]}
+				}}`)
+				session := startGinkgo(fm.PathTo("plan"), "-plan=child", "--dry-run", "--seed=1")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				out := string(session.Out.Contents())
+				Ω(out).Should(MatchRegexp(`\nPlan "child" · plan flags: --json-report=b.json --label-filter="!a && !b" --no-color --timeout=15m0s · typed: --compilers=\d+ --dry-run --seed=1\n`))
+				Ω(out).ShouldNot(ContainSubstring("8m"))
+				Ω(out).ShouldNot(ContainSubstring("a.json"))
+				Ω(out).Should(MatchRegexp(`(?m)^  \./alpha +--focus="pass pass" +1 +`))
+			})
+
 			Describe("the panel", func() {
 				var script string
 				BeforeEach(func() {

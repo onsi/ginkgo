@@ -118,6 +118,17 @@ var _ = Describe("selectPlan", func() {
 		Expect(aborted).To(MatchError(ContainSubstring(`entry 2 names "./nosuch/...", which doesn't exist`)))
 	})
 
+	It("describes the plan's flags once each at the value that wins through extends, and quotes values with spaces, in the plan's and the entries' flags", func() {
+		plan := `{"plans": {
+			"base": {"max-procs": 2, "flags": ["--timeout=8m", "--json-report=a.json", "--label-filter=!a && !b"], "run": [{"packages": ["./a"], "procs": 1, "flags": ["--focus=x y"]}]},
+			"p": {"extends": "base", "flags": ["--timeout=15m", "--json-report=b.json"]}
+		}}`
+		selected, _, aborted := selectOutcome(plan)
+		Expect(aborted).NotTo(HaveOccurred())
+		Expect(selected.flags).To(Equal(`--json-report=b.json --label-filter="!a && !b" --timeout=15m0s`))
+		Expect(selected.entries[0].flags).To(Equal(`--focus="x y"`))
+	})
+
 	It("warns of nothing when each selector adds a package", func() {
 		_, printed := selectIn(entries)
 		Expect(printed).NotTo(ContainSubstring("warning"))
