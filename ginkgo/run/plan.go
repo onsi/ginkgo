@@ -1,6 +1,7 @@
 package run
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
+	"github.com/onsi/ginkgo/v2/ginkgo/internal"
 	"github.com/onsi/ginkgo/v2/ginkgo/internal/planfile"
 	"github.com/onsi/ginkgo/v2/internal/planlayers"
 	"github.com/onsi/ginkgo/v2/types"
@@ -36,11 +38,15 @@ type planConfig struct {
 type planEntry struct {
 	number   int
 	packages []string
-	procs    int
-	alone    bool
-	env      []string
+	// packagesPos is the file:line:col of each of packages
+	packagesPos []string
+	procs       int
+	alone       bool
+	env         []string
 	// flags are the entry's own flags, as written
 	flags string
+	// suites are the suites the entry's packages select, and skipped the ones a filter skips
+	suites, skipped internal.TestSuites
 	planConfig
 }
 
@@ -114,13 +120,26 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 				flagsText = strings.Join(entry.Layer.Args, " ")
 			}
 		}
-		e := &planEntry{number: i + 1, packages: entry.Packages, procs: entry.Procs, alone: entry.Alone, env: entry.Env, flags: strings.TrimSpace(flagsText), planConfig: layered(layers)}
+		e := &planEntry{number: i + 1, packages: entry.Packages, packagesPos: entry.PackagesPos, procs: entry.Procs, alone: entry.Alone, env: entry.Env, flags: strings.TrimSpace(flagsText), planConfig: layered(layers)}
 		e.procs = entryProcs(entry.Procs, e.suiteConfig.DryRun)
 		e.cliConfig.Procs = e.procs
 		selected.entries = append(selected.entries, e)
 	}
 
 	command.AbortIfError("Could not change to the plan's directory:", os.Chdir(plan.Dir))
+
+	selection := internal.NewPlanSelection()
+	filter := internal.NewBuildConstraintFilter(selected.base.goFlagsConfig.Tags)
+	for _, e := range selected.entries {
+		suites, err := selection.Select(e.number, e.packages, e.cliConfig, filter)
+		var overlap *internal.PlanOverlapError
+		if errors.As(err, &overlap) {
+			command.AbortWith("-plan=%s: %s: %s", name, e.packagesPos[overlap.Selector], err)
+		}
+		command.AbortIfError("Could not select the plan's packages:", err)
+		e.skipped = suites.WithState(internal.TestSuiteStateSkippedByFilter)
+		e.suites = suites.WithoutState(internal.TestSuiteStateSkippedByFilter)
+	}
 
 	banner := fmt.Sprintf("Running plan %q from %s: max-procs %d", name, plan.Dir, plan.MaxProcs)
 	if scale.Fit {

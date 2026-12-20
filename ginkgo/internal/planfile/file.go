@@ -54,13 +54,14 @@ type plan struct {
 }
 
 type entry struct {
-	pos      string
-	packages []string
-	procs    int
-	procsPos string
-	flags    *flagSpec
-	env      map[string]string
-	alone    bool
+	pos         string
+	packages    []string
+	packagesPos []string
+	procs       int
+	procsPos    string
+	flags       *flagSpec
+	env         map[string]string
+	alone       bool
 }
 
 // Find returns the plan file closest to dir, looking in dir and then each parent up to the root of the Go module, or of the go.work workspace when one is in use
@@ -361,7 +362,7 @@ func (p parser) entry(n *node) (entry, error) {
 		var err error
 		switch m.key {
 		case "packages":
-			e.packages, err = p.packages(m.val)
+			e.packages, e.packagesPos, err = p.packages(m.val)
 		case "procs":
 			e.procs, err = p.procs(m.val, "procs")
 			e.procsPos = p.pos(m.val.pos)
@@ -390,21 +391,22 @@ func (p parser) entry(n *node) (entry, error) {
 	return e, nil
 }
 
-func (p parser) packages(n *node) ([]string, error) {
+func (p parser) packages(n *node) ([]string, []string, error) {
 	if n.kind != kindArray || len(n.elems) == 0 {
-		return nil, p.errorf(n.pos, "packages must be a non-empty array of package paths")
+		return nil, nil, p.errorf(n.pos, "packages must be a non-empty array of package paths")
 	}
-	var packages []string
+	var packages, positions []string
 	for _, elem := range n.elems {
 		if elem.kind != kindString || elem.str == "" {
-			return nil, p.errorf(elem.pos, "packages must be a non-empty array of package paths")
+			return nil, nil, p.errorf(elem.pos, "packages must be a non-empty array of package paths")
 		}
 		if strings.HasSuffix(elem.str, ".test") {
-			return nil, p.errorf(elem.pos, "%q is a precompiled test binary: plans run packages, not .test files", elem.str)
+			return nil, nil, p.errorf(elem.pos, "%q is a precompiled test binary: plans run packages, not .test files", elem.str)
 		}
 		packages = append(packages, elem.str)
+		positions = append(positions, p.pos(elem.pos))
 	}
-	return packages, nil
+	return packages, positions, nil
 }
 
 // Names lists the plans the file defines, sorted

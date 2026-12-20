@@ -70,7 +70,7 @@ func (f GinkgoFlagSet) applyPlanLayers(layers []planlayers.Layer) error {
 			case flag.planScope == scopeRun:
 				return fmt.Errorf("%s: %s applies to the whole run, so it cannot be set in an entry's flags", layer.Name, dashed(spelled))
 			default:
-				return fmt.Errorf("%s: %s cannot be used with -plan", layer.Name, dashed(spelled))
+				return fmt.Errorf("%s: %s cannot be used with -plan%s", layer.Name, dashed(spelled), procsHint(flag))
 			}
 		})
 		if err != nil {
@@ -80,7 +80,7 @@ func (f GinkgoFlagSet) applyPlanLayers(layers []planlayers.Layer) error {
 
 	err := f.mergeSetFlags(merged, touched, names, func(flag GinkgoFlag, spelled string) error {
 		if flag.planScope == scopeRefused || flag.planScope == scopeUnclassified {
-			return fmt.Errorf("%s cannot be used with -plan", dashed(spelled))
+			return fmt.Errorf("%s cannot be used with -plan%s", dashed(spelled), procsHint(flag))
 		}
 		return nil
 	})
@@ -153,6 +153,13 @@ func wordsHaveStrayQuote(words []string) bool {
 		}
 	}
 	return false
+}
+
+func procsHint(flag GinkgoFlag) string {
+	if flag.Name == "p" {
+		return "; the plan sets each suite's procs: scale them with -plan-proc-scale"
+	}
+	return ""
 }
 
 func dashed(name string) string {

@@ -1,6 +1,7 @@
 package internal_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -85,6 +86,13 @@ var _ = Describe("PlanSelection", func() {
 		suites, err := selection.Select(2, []string{"./..."}, cliConf, nil)
 		Ω(err).ShouldNot(HaveOccurred())
 		Ω(paths(suites)).Should(Equal([]string{"./alpha", "./alpha/nested", "./beta"}))
+	})
+
+	It("names the selector that is at fault by its index in the entry", func() {
+		_, err := NewPlanSelection().Select(1, []string{"./beta", "./alpha", "./alpha"}, cliConf, nil)
+		var overlap *PlanOverlapError
+		Ω(errors.As(err, &overlap)).Should(BeTrue())
+		Ω(overlap.Selector).Should(Equal(2))
 	})
 
 	It("still refuses a package named outright after its /... root", func() {

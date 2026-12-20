@@ -29,12 +29,21 @@ func packageIdentity(path string) (string, error) {
 	return abs, nil
 }
 
+// PlanOverlapError is a package named outright that an earlier selector already selected
+type PlanOverlapError struct {
+	// Selector is the index, in the entry's packages, of the offending selector
+	Selector int
+	Message  string
+}
+
+func (e *PlanOverlapError) Error() string { return e.Message }
+
 // Select returns the suites that the packages of one entry select, in order.
 // A package named outright that an earlier selector already selected is an error: it would be a mistake in the plan.
 // A /... selector skips, without a word, every package it reaches that was already selected, its own root included, so that "./alpha" followed by "./..." means alpha, then everything else.
 func (p *PlanSelection) Select(entry int, packages []string, cliConfig types.CLIConfig, excluded BuildConstraintFilter) (TestSuites, error) {
 	suites := TestSuites{}
-	for _, selector := range packages {
+	for i, selector := range packages {
 		description := fmt.Sprintf("entry %d through %q", entry, selector)
 		root, recursive := strings.CutSuffix(selector, "/...")
 		if recursive && selector == "/..." {
@@ -45,7 +54,7 @@ func (p *PlanSelection) Select(entry int, packages []string, cliConfig types.CLI
 			return nil, err
 		}
 		if earlier, taken := p.selectedBy[rootDir]; taken && !recursive {
-			return nil, fmt.Errorf("entry %d selects %q, but %s already selected it: a package runs once per plan", entry, selector, earlier)
+			return nil, &PlanOverlapError{Selector: i, Message: fmt.Sprintf("entry %d selects %q, but %s already selected it: a package runs once per plan", entry, selector, earlier)}
 		}
 
 		for _, suite := range FindSuites([]string{selector}, cliConfig, excluded, false) {

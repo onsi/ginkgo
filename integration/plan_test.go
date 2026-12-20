@@ -851,7 +851,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 			It("refuses a package that a later entry names again", func() {
 				writePlan(map[string]any{"max-procs": 1, "run": []any{entry(1, "./alpha"), entry(1, "./alpha")}})
 				output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=p"))
-				Ω(output).Should(ContainSubstring(`plan "p": entry 2 selects "./alpha", but entry 1 through "./alpha" already selected it: a package runs once per plan`))
+				Ω(output).Should(ContainSubstring(`entry 2 selects "./alpha", but entry 1 through "./alpha" already selected it: a package runs once per plan`))
 			})
 
 			It("scales every entry to fit the machine, keeping suites side by side", func() {
@@ -892,7 +892,26 @@ var _ = Describe("Running a Plan with -plan", func() {
 	Describe("a package runs once per plan", func() {
 		It("refuses a package named after a /... selector that reaches it", func() {
 			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=overlap"))
-			Ω(output).Should(ContainSubstring(`plan "overlap": entry 1 selects "./alpha", but entry 1 through "./..." already selected it: a package runs once per plan`))
+			Ω(output).Should(ContainSubstring(`entry 1 selects "./alpha", but entry 1 through "./..." already selected it: a package runs once per plan`))
+		})
+
+		It("names the line and column of the package, and refuses before the run starts", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\n  \"plans\": {\"a\": {\"max-procs\": 1, \"run\": [\n    {\"packages\": [\"./...\"], \"procs\": 1},\n    {\"packages\": [\"./alpha\"], \"procs\": 1}\n  ]}}\n}")
+			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
+			Ω(output).Should(ContainSubstring(filepath.Join(".ginkgo", "plans.jsonc") + `:4:19: entry 2 selects "./alpha", but entry 1 through "./..." already selected it`))
+			Ω(output).ShouldNot(ContainSubstring("Running plan"))
+		})
+
+		It("skips the root of a later /... selector that an earlier entry selected", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "flags": ["--no-color"], "run": [
+				{"packages": ["./alpha"], "procs": 1},
+				{"packages": ["./alpha/...", "./beta"], "procs": 1}
+			]}}}`)
+			session := startGinkgo(fm.PathTo("plan"), "-plan=a")
+			Eventually(session).Should(gexec.Exit(0))
+			out := string(session.Out.Contents())
+			Ω(out).Should(ContainSubstring("Ginkgo ran 2 suites"))
+			Ω(out).Should(MatchRegexp(`\n  \./alpha .*\n  \./beta `))
 		})
 
 		It("runs a package named first once, skipping it where a later /... selector reaches it", func() {
@@ -1064,6 +1083,11 @@ var _ = Describe("Running a Plan with -plan", func() {
 			Entry("--fd", "--fd", "--fd"),
 			Entry("--execution-trace", "--execution-trace=trace.out", "--execution-trace"),
 		)
+
+		It("points -p at -plan-proc-scale", func() {
+			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=one", "-p"))
+			Ω(output).Should(ContainSubstring("-p cannot be used with -plan; the plan sets each suite's procs: scale them with -plan-proc-scale"))
+		})
 
 		It("refuses package arguments", func() {
 			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=one", "./alpha"))

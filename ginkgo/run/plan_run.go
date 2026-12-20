@@ -107,16 +107,10 @@ func (r *planRunner) run() {
 
 	queue := []*planSuite{}
 	skippedSuites := internal.TestSuites{}
-	selection := internal.NewPlanSelection()
-	filter := internal.NewBuildConstraintFilter(base.goFlagsConfig.Tags)
 	for _, entry := range r.plan.entries {
 		internal.VerifyPackagePathsExist(entry.packages)
-		suites, err := selection.Select(entry.number, entry.packages, entry.cliConfig, filter)
-		if err != nil {
-			command.AbortWith("plan %q: %s", r.plan.name, err)
-		}
-		skippedSuites = append(skippedSuites, suites.WithState(internal.TestSuiteStateSkippedByFilter)...)
-		for _, suite := range suites.WithoutState(internal.TestSuiteStateSkippedByFilter) {
+		skippedSuites = append(skippedSuites, entry.skipped...)
+		for _, suite := range entry.suites {
 			suite.SuiteConfig = &entry.suiteConfig
 			queue = append(queue, &planSuite{suite: suite, entry: entry})
 		}

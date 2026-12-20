@@ -44,6 +44,11 @@ var _ = Describe("Resolve", func() {
 		Ω(entry.Env).Should(Equal([]string{"A=override", "B=2", "C=3"}))
 	})
 
+	It("reports where each package is written, as file:line:col", func() {
+		resolved := mustResolve("a", "{\"plans\": {\"a\": {\"max-procs\": 1, \"run\": [\n  {\"packages\": [\"./x\",\n    \"./y/...\"], \"procs\": 1}\n]}}}")
+		Ω(resolved.Entries[0].PackagesPos).Should(Equal([]string{path + ":2:17", path + ":3:5"}))
+	})
+
 	Describe("panel", func() {
 		const src = `{"plans": {
 			"base": {"max-procs": 1, "run": [{"packages": ["./one"], "procs": 1}]},

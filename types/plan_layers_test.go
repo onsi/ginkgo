@@ -224,6 +224,13 @@ var _ = Describe("ApplyPlanLayers", func() {
 			Entry("--fd", "--fd", "--fd"),
 		)
 
+		It("points -p at -plan-proc-scale, in a layer and when typed", func() {
+			err := applyLayers([]planlayers.Layer{{Name: "plan \"x\"", Args: []string{"-p"}}})
+			Ω(err).Should(MatchError(ContainSubstring("-p cannot be used with -plan; the plan sets each suite's procs: scale them with -plan-proc-scale")))
+			typing("-p")
+			Ω(applyLayers(nil)).Should(MatchError(ContainSubstring("-p cannot be used with -plan; the plan sets each suite's procs: scale them with -plan-proc-scale")))
+		})
+
 		DescribeTable("refuses the flags a plan cannot use, when typed",
 			func(typed string, named string) {
 				typing(typed)
