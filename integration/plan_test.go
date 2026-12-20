@@ -396,7 +396,10 @@ var _ = Describe("Running a Plan with -plan", func() {
 					Eventually(session, time.Minute).Should(gexec.Exit(0))
 					summary := strings.Index(out(), `Plan "p":`)
 					Ω(summary).Should(BeNumerically(">", 0))
-					Ω(out()[:summary]).Should(MatchRegexp(`\x1b\[\d+A\x1b\[J\s*$`), "the panel is cleared just before the summary")
+					cleared := strings.LastIndex(out()[:summary], "\x1b[J")
+					Ω(cleared).Should(BeNumerically(">", 0))
+					Ω(out()[cleared:summary]).ShouldNot(ContainSubstring("●"), "the panel is cleared before the summary")
+					Ω(out()[cleared:summary]).ShouldNot(ContainSubstring("running ·"), "the panel is cleared before the summary")
 					Ω(panelLine.MatchString(out()[summary:])).Should(BeFalse())
 				})
 

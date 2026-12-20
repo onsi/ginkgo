@@ -262,6 +262,7 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 	cliStdout := r.terminal.Stdout()
 	if r.panelWanted {
 		panel = newPlanPanel(r.plan.name, r.plan.maxProcs, len(queue), formatter.ColorableStdOut, formatter.ColorableStdErr, terminalPanelSize, time.Now)
+		_, _, panel.sharedStderr = terminalSize(os.Stderr)
 		cliStdout = panel.cliStdout()
 		defer panel.close()
 	}
@@ -274,7 +275,7 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 	for i, ps := range queue {
 		scheduled[i] = internal.PlanScheduleSuite{Procs: ps.entry.procs, Alone: ps.entry.alone}
 		if panel != nil {
-			ps.output, ps.panel = nil, panel.newSuite(i, ps.suite.Path, ps.entry.procs)
+			ps.output, ps.panel = nil, panel.newSuite(i, ps.suite.Path, ps.entry.procs, ps.entry.env...)
 		} else {
 			ps.output, ps.panel = r.terminal.NewSuiteOutput(), nil
 		}
@@ -328,7 +329,8 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 		schedule.Interrupt()
 		interrupted = nil
 		interruptPanel()
-	} else if panel != nil {
+	}
+	if panel != nil {
 		panel.start()
 	}
 	live := -1

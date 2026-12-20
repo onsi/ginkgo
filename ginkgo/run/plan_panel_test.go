@@ -2,11 +2,15 @@ package run
 
 import (
 	"bytes"
+	"fmt"
 	"math/rand"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -18,17 +22,71 @@ import (
 	"github.com/onsi/ginkgo/v2/types"
 )
 
-// virtualScreen is a terminal that keeps every line it was given and understands the escapes the panel uses, so specs can look at what a
-// person would see
+// virtualScreen is a terminal of a fixed size, with scrollback, that understands the escapes the panel uses, so specs can look at what a person
+// would see.  It wraps at the last column, moves to tab stops, scrolls at the bottom row, and keeps the cursor from moving above the top row.  A
+// terminal that is resized keeps its rows as they are, cut to the new width.
 type virtualScreen struct {
-	lines    [][]rune
-	row, col int
-	pending  string
+	lock sync.Mutex
+	// size is the screen's width and height; 80x24 when it is nil
+	size       func() (int, int)
+	width      int
+	scrollback []string
+	rows       [][]rune
+	row, col   int
+	wrapNext   bool
+	pending    string
 }
 
-var screenEscape = regexp.MustCompile(`^\x1b\[([0-9;]*)([A-Za-z])`)
+var screenEscape = regexp.MustCompile(`^\x1b\[([0-9;?]*)([A-Za-z])`)
+
+// wideCell marks the column a wide rune spills into
+const wideCell = rune(-1)
+
+// screenRuneWidth is how many columns the virtual screen draws a rune in.  It is the screen's own, so that the panel's arithmetic is checked
+// against it.
+func screenRuneWidth(r rune) int {
+	switch {
+	case r >= 0x1100 && r <= 0x115F, r >= 0x231A && r <= 0x231B, r >= 0x2E80 && r <= 0xA4CF, r >= 0xAC00 && r <= 0xD7A3, r >= 0xF900 && r <= 0xFAFF,
+		r >= 0xFF00 && r <= 0xFF60, r >= 0x1F300 && r <= 0x1FAFF, r >= 0x20000:
+		return 2
+	}
+	return 1
+}
+
+func (s *virtualScreen) dimensions() (int, int) {
+	if s.size == nil {
+		return 80, 24
+	}
+	return s.size()
+}
+
+func (s *virtualScreen) fit() {
+	width, height := s.dimensions()
+	for len(s.rows) < height {
+		s.rows = append(s.rows, []rune{})
+	}
+	if width < s.width {
+		for i, row := range s.rows {
+			s.rows[i] = row[:min(len(row), width)]
+		}
+		s.col = min(s.col, width-1)
+	}
+	s.width = width
+}
+
+func (s *virtualScreen) lineFeed() {
+	if s.row == len(s.rows)-1 {
+		s.scrollback = append(s.scrollback, cellsString(s.rows[0]))
+		s.rows = append(s.rows[1:], []rune{})
+	} else {
+		s.row += 1
+	}
+}
 
 func (s *virtualScreen) Write(data []byte) (int, error) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.fit()
 	text := s.pending + string(data)
 	s.pending = ""
 	for len(text) > 0 {
@@ -45,53 +103,99 @@ func (s *virtualScreen) Write(data []byte) (int, error) {
 			}
 			switch match[2] {
 			case "A":
-				s.row = max(0, s.row-n)
+				s.row, s.wrapNext = max(0, s.row-n), false
 			case "K":
-				s.ensure()
-				s.lines[s.row] = s.lines[s.row][:min(s.col, len(s.lines[s.row]))]
+				s.rows[s.row] = s.rows[s.row][:min(s.col, len(s.rows[s.row]))]
 			case "J":
-				s.ensure()
-				s.lines[s.row] = s.lines[s.row][:min(s.col, len(s.lines[s.row]))]
-				s.lines = s.lines[:s.row+1]
+				s.rows[s.row] = s.rows[s.row][:min(s.col, len(s.rows[s.row]))]
+				for i := s.row + 1; i < len(s.rows); i++ {
+					s.rows[i] = []rune{}
+				}
 			}
 			continue
 		}
 		r, size := utf8.DecodeRuneInString(text)
 		text = text[size:]
-		switch r {
-		case '\r':
-			s.col = 0
-		case '\n':
-			s.row, s.col = s.row+1, 0
+		switch {
+		case r == '\r':
+			s.col, s.wrapNext = 0, false
+		case r == '\n':
+			s.lineFeed()
+			s.col, s.wrapNext = 0, false
+		case r == '\t':
+			s.col, s.wrapNext = min(s.width-1, (s.col/8+1)*8), false
+		case r < 0x20:
 		default:
-			s.ensure()
-			for len(s.lines[s.row]) < s.col {
-				s.lines[s.row] = append(s.lines[s.row], ' ')
+			w := screenRuneWidth(r)
+			if s.wrapNext || s.col+w > s.width {
+				s.lineFeed()
+				s.col, s.wrapNext = 0, false
 			}
-			if s.col < len(s.lines[s.row]) {
-				s.lines[s.row][s.col] = r
-			} else {
-				s.lines[s.row] = append(s.lines[s.row], r)
+			s.put(r)
+			if w == 2 {
+				s.put(wideCell)
 			}
-			s.col += 1
+			if s.col >= s.width {
+				s.col, s.wrapNext = s.width-1, true
+			}
 		}
 	}
 	return len(data), nil
 }
 
-func (s *virtualScreen) ensure() {
-	for len(s.lines) <= s.row {
-		s.lines = append(s.lines, []rune{})
+func (s *virtualScreen) put(r rune) {
+	row := s.rows[s.row]
+	for len(row) <= s.col {
+		row = append(row, ' ')
 	}
+	row[s.col] = r
+	s.rows[s.row] = row
+	s.col += 1
 }
 
-// Screen is every line on the screen, the panel's last
+func cellsString(row []rune) string {
+	out := []rune{}
+	for _, r := range row {
+		if r != wideCell {
+			out = append(out, r)
+		}
+	}
+	return strings.TrimRight(string(out), " ")
+}
+
+// Screen is every row of the scrollback and the screen, the panel's last
 func (s *virtualScreen) Screen() string {
-	lines := []string{}
-	for _, line := range s.lines {
-		lines = append(lines, string(line))
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	lines := slices.Clone(s.scrollback)
+	for _, row := range s.rows {
+		lines = append(lines, cellsString(row))
 	}
 	return strings.TrimRight(strings.Join(lines, "\n"), "\n")
+}
+
+// blockingTerminal is a terminal that stops reading until it is released, as one does after ^S
+type blockingTerminal struct {
+	screen   *virtualScreen
+	released chan struct{}
+	blocked  atomic.Bool
+}
+
+func (t *blockingTerminal) Write(data []byte) (int, error) {
+	t.blocked.Store(true)
+	<-t.released
+	return t.screen.Write(data)
+}
+
+// countingTerminal counts the writes that reach it
+type countingTerminal struct {
+	screen *virtualScreen
+	writes atomic.Int64
+}
+
+func (t *countingTerminal) Write(data []byte) (int, error) {
+	t.writes.Add(1)
+	return t.screen.Write(data)
 }
 
 var _ = Describe("The plan panel", func() {
@@ -229,6 +333,45 @@ var _ = Describe("The plan panel", func() {
 				Ω(progress.marks).Should(BeEmpty())
 			})
 
+			It("reads the header of a suite run with a negative seed", func() {
+				feed("[-1] \x1b[1mAlpha Suite\x1b[0m - 3/4 specs ", colored("green", "•"))
+				Ω(progress.total).Should(Equal(3))
+				Ω(progress.passed).Should(Equal(1))
+			})
+
+			It("reads the header after a line the suite left unfinished before it", func() {
+				feed("init says hi [1] \x1b[1mAlpha Suite\x1b[0m - 3/4 specs ", colored("green", "•"), colored("green", "•"))
+				Ω(progress.total).Should(Equal(3))
+				Ω(progress.passed).Should(Equal(2))
+			})
+
+			It("counts a denoter after spec output that closes its own colour without a full reset", func() {
+				feed("[1] \x1b[1mAlpha Suite\x1b[0m - 3/3 specs ", colored("green", "•"), "\x1b[31mlog line\x1b[39m\n", colored("green", "•"),
+					"\x1b[1;4mbold\x1b[22;24m ", colored("green", "•"), "\x1b[1mstill bold ", colored("green", "•"))
+				Ω(progress.passed).Should(Equal(3), "the last denoter is printed while bold is in effect")
+			})
+
+			It("follows the colours the suite's own env gives the reporter", func() {
+				progress = newSpecProgress("GINKGO_CLI_COLOR_GREEN=42")
+				feed("[1] \x1b[1mAlpha Suite\x1b[0m - 3/4 specs ", "\x1b[38;5;42m•\x1b[0m", "\x1b[38;5;42m•\x1b[0m", "\x1b[38;5;10m•\x1b[0m")
+				Ω(progress.passed).Should(Equal(2))
+			})
+
+			It("chooses the colours as the formatter does", func() {
+				DeferCleanup(os.Unsetenv, "GINKGO_CLI_COLOR_GREEN")
+				DeferCleanup(os.Unsetenv, "GINKGO_CLI_COLOR_CORAL")
+				for _, value := range []string{"", "42", "bright-green", "blue", "256", "-1", "nope"} {
+					os.Setenv("GINKGO_CLI_COLOR_GREEN", value)
+					os.Setenv("GINKGO_CLI_COLOR_CORAL", value)
+					f := formatter.New(formatter.ColorModeTerminal)
+					colors := reporterColors(os.Getenv, nil)
+					for color, escape := range colors {
+						Ω(escape).Should(Equal(f.F("{{"+color+"}}")), "%s with %q", color, value)
+					}
+					Ω(reporterColors(func(string) string { return "" }, []string{"GINKGO_CLI_COLOR_GREEN=" + value})["green"]).Should(Equal(f.F("{{green}}")), value)
+				}
+			})
+
 			It("follows the colours the environment gives the reporter", func() {
 				os.Setenv("GINKGO_CLI_COLOR_GREEN", "33")
 				DeferCleanup(os.Unsetenv, "GINKGO_CLI_COLOR_GREEN")
@@ -254,13 +397,19 @@ var _ = Describe("The plan panel", func() {
 		var panel *planPanel
 		var now time.Time
 		var width, height int
+		size := func() (int, int) { return width, height }
 
 		BeforeEach(func() {
-			screen = &virtualScreen{}
-			now = time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 			width, height = 80, 24
-			panel = newPlanPanel("test", 8, 3, screen, screen, func() (int, int) { return width, height }, func() time.Time { return now })
+			screen = &virtualScreen{size: size}
+			now = time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+			panel = newPlanPanel("test", 8, 3, screen, screen, size, func() time.Time { return now })
 		})
+
+		// panelRows is how many of the screen's rows hold a line of the panel
+		panelRows := func() int {
+			return len(regexp.MustCompile(`(?m)^  (●|plan test)`).FindAllString(screen.Screen(), -1))
+		}
 
 		It("draws a line per running suite, in queue order, with a footer", func() {
 			web := panel.newSuite(2, "./web", 4)
@@ -299,6 +448,15 @@ var _ = Describe("The plan panel", func() {
 			Ω(screen.Screen()).Should(HavePrefix("  ● ./a   2 procs    0:00   •SFP   (2 of 4)\n"))
 		})
 
+		It("reads a serial suite's progress in the colours its env gives the reporter", func() {
+			s := panel.newSuite(0, "./a", 1, "GINKGO_CLI_COLOR_GREEN=42", "GINKGO_CLI_COLOR_RED=1")
+			s.begin()
+			s.suiteOutput().Stdout.Write([]byte("[1] \x1b[1mA Suite\x1b[0m - 3/3 specs \x1b[38;5;42m•\x1b[0m" + colored("green", "•") +
+				"\n\x1b[38;5;1m• [FAILED] [0.010 seconds]\x1b[0m\n"))
+			panel.redraw()
+			Ω(screen.Screen()).Should(HavePrefix("  ● ./a   1 proc     0:00   •F   (2 of 3)\n"))
+		})
+
 		It("prints a finished suite's output whole above the panel, never mixed with another suite's", func() {
 			a, b := panel.newSuite(0, "./a", 1), panel.newSuite(1, "./b", 1)
 			a.begin()
@@ -311,6 +469,7 @@ var _ = Describe("The plan panel", func() {
 			Ω(strings.Split(screen.Screen(), "\n")).Should(HaveLen(3), "the panel alone")
 
 			b.finish(true)
+			panel.redraw()
 			Ω(screen.Screen()).Should(Equal(strings.Join([]string{
 				"b one",
 				"b two",
@@ -319,12 +478,33 @@ var _ = Describe("The plan panel", func() {
 			}, "\n")))
 
 			a.finish(false)
+			panel.redraw()
 			Ω(screen.Screen()).Should(HavePrefix("b one\nb two\na one\na two\n  plan test   0 running · 1 queued · 2 done"))
+		})
+
+		It("keeps a line a suite leaves unfinished on stderr, and draws the panel below it", func() {
+			a, b := panel.newSuite(0, "./a", 1), panel.newSuite(1, "./b", 1)
+			a.begin()
+			b.begin()
+			a.suiteOutput().Stderr.Write([]byte(`Found no test suites, did you forget to run "ginkgo bootstrap"?`))
+			a.finish(true)
+			panel.redraw()
+			now = now.Add(2 * time.Second)
+			panel.redraw()
+			b.suiteOutput().Stdout.Write([]byte("b one\n"))
+			b.finish(false)
+			panel.redraw()
+			Ω(screen.Screen()).Should(Equal(strings.Join([]string{
+				`Found no test suites, did you forget to run "ginkgo bootstrap"?`,
+				"b one",
+				"  plan test   0 running · 1 queued · 2 done · 1 failed · 0/8 procs",
+			}, "\n")))
 		})
 
 		It("writes the CLI's own output above the panel, on a line of its own", func() {
 			panel.newSuite(0, "./a", 1).begin()
 			panel.cliStdout().Write([]byte("Failed to compile b:"))
+			panel.redraw()
 			Ω(screen.Screen()).Should(Equal("Failed to compile b:\n  ● ./a   1 proc     0:00\n  plan test   1 running · 2 queued · 0 done · 0 failed · 1/8 procs"))
 		})
 
@@ -345,14 +525,12 @@ var _ = Describe("The plan panel", func() {
 			})
 
 			It("cuts every line short of the terminal's last column, with an ellipsis", func() {
-				for _, width = range []int{60, 40, 24, 12, 3, 1} {
-					screen = &virtualScreen{}
+				for _, width = range []int{60, 40, 24, 12, 3} {
+					screen = &virtualScreen{size: size}
 					panel.stdout, panel.drawn, panel.frame = screen, 0, ""
 					panel.redraw()
 					lines := strings.Split(screen.Screen(), "\n")
-					if width > 1 {
-						Ω(lines).Should(HaveLen(3), "width %d", width)
-					}
+					Ω(lines).Should(HaveLen(3), "width %d", width)
 					for _, line := range lines {
 						Ω(utf8.RuneCountInString(line)).Should(BeNumerically("<=", max(0, width-1)), "width %d: %q", width, line)
 					}
@@ -364,11 +542,54 @@ var _ = Describe("The plan panel", func() {
 			})
 		})
 
+		Describe("lines whose columns are not their runes", func() {
+			var s *panelSuite
+			BeforeEach(func() {
+				s = panel.newSuite(0, "./a", 1)
+				s.begin()
+			})
+
+			// redrawsCleanly redraws the panel as its clock moves, and checks that it is drawn once, with nothing of an earlier frame left over
+			redrawsCleanly := func() {
+				GinkgoHelper()
+				for range 5 {
+					now = now.Add(time.Second)
+					panel.redraw()
+				}
+				Ω(panelRows()).Should(Equal(2), screen.Screen())
+				Ω(strings.Split(screen.Screen(), "\n")).Should(HaveLen(2), screen.Screen())
+			}
+
+			It("draws a tab as a space", func() {
+				s.suiteOutput().Stdout.Write([]byte(strings.Repeat("column\t", 12) + "end\n"))
+				redrawsCleanly()
+				Ω(screen.Screen()).Should(ContainSubstring("column column column"))
+			})
+
+			It("allows a wide rune two columns", func() {
+				s.suiteOutput().Stdout.Write([]byte(strings.Repeat("⌚", 40) + "\n"))
+				redrawsCleanly()
+				s.suiteOutput().Stdout.Write([]byte(strings.Repeat("漢字", 40) + "\n"))
+				redrawsCleanly()
+			})
+
+			It("redraws after the terminal narrows", func() {
+				s.suiteOutput().Stdout.Write([]byte(strings.Repeat("⌚\t", 20) + "\n"))
+				width = 100
+				redrawsCleanly()
+				width = 50
+				redrawsCleanly()
+				width = 30
+				redrawsCleanly()
+			})
+		})
+
 		It("never draws more lines than the terminal has rows", func() {
 			height = 4
 			for i := range 3 {
 				panel.newSuite(i, "./s"+strconv.Itoa(i), 1).begin()
 			}
+			panel.redraw()
 			Ω(screen.Screen()).Should(Equal(strings.Join([]string{
 				"  ● ./s0   1 proc     0:00",
 				"  … and 2 more",
@@ -376,13 +597,71 @@ var _ = Describe("The plan panel", func() {
 			}, "\n")))
 		})
 
+		It("draws nothing on a terminal of two rows or fewer, and still prints each suite whole", func() {
+			height = 2
+			a, b := panel.newSuite(0, "./a", 1), panel.newSuite(1, "./b", 1)
+			a.begin()
+			b.begin()
+			a.suiteOutput().Stdout.Write([]byte("a one\n"))
+			panel.redraw()
+			Ω(screen.Screen()).Should(BeEmpty())
+			a.finish(false)
+			panel.redraw()
+			Ω(screen.Screen()).Should(Equal("a one"))
+		})
+
 		It("writes nothing when the frame has not changed", func() {
 			panel.newSuite(0, "./a", 1).begin()
+			panel.redraw()
 			before := screen.Screen()
-			lines := len(screen.lines)
+			lines := len(screen.rows)
 			panel.redraw()
 			Ω(screen.Screen()).Should(Equal(before))
-			Ω(screen.lines).Should(HaveLen(lines))
+			Ω(screen.rows).Should(HaveLen(lines))
+		})
+
+		It("leaves the terminal to the renderer: what a suite prints reaches it only when the renderer runs", func() {
+			terminal := &countingTerminal{screen: screen}
+			panel.stdout, panel.stderr = terminal, terminal
+			s := panel.newSuite(0, "./a", 1)
+			s.begin()
+			panel.redraw()
+			writes := terminal.writes.Load()
+			for i := range 10 {
+				now = now.Add(time.Second)
+				s.suiteOutput().Stdout.Write([]byte(fmt.Sprintf("line %d\n", i)))
+			}
+			Ω(terminal.writes.Load()).Should(Equal(writes))
+			panel.redraw()
+			Ω(terminal.writes.Load()).Should(Equal(writes + 1))
+		})
+
+		It("never holds up a suite, a reporter or the scheduler while the terminal stops reading, and prints everything in order once it reads again", func() {
+			terminal := &blockingTerminal{screen: screen, released: make(chan struct{})}
+			panel.stdout, panel.stderr = terminal, terminal
+			panel.start()
+			done := make(chan struct{})
+			go func() {
+				defer GinkgoRecover()
+				defer close(done)
+				a, b := panel.newSuite(0, "./a", 1), panel.newSuite(1, "./b", 2)
+				a.begin()
+				Eventually(terminal.blocked.Load).Should(BeTrue())
+				a.suiteOutput().Stdout.Write([]byte("a one\n"))
+				panel.cliStdout().Write([]byte("compiled b\n"))
+				b.begin()
+				b.reporter().SuiteWillBegin(types.Report{PreRunStats: types.PreRunStats{SpecsThatWillRun: 1}})
+				b.reporter().DidRun(types.SpecReport{LeafNodeType: types.NodeTypeIt, State: types.SpecStatePassed})
+				b.suiteOutput().Stdout.Write([]byte(strings.Repeat("b says a lot\n", 1000)))
+				a.suiteOutput().Stderr.Write([]byte("a two\n"))
+				a.finish(false)
+				panel.interrupt()
+				b.finish(false)
+			}()
+			Eventually(done).Should(BeClosed())
+			close(terminal.released)
+			panel.close()
+			Ω(screen.Screen()).Should(Equal("compiled b\na one\na two\n" + strings.TrimSuffix(strings.Repeat("b says a lot\n", 1000), "\n")))
 		})
 
 		It("clears itself at once on interrupt, draws nothing after, and still prints each suite whole when it finishes", func() {
@@ -391,17 +670,18 @@ var _ = Describe("The plan panel", func() {
 			s := panel.newSuite(0, "./a", 1)
 			s.begin()
 			s.suiteOutput().Stdout.Write([]byte("a one\n"))
-			Ω(screen.Screen()).Should(ContainSubstring("plan test"))
+			Eventually(screen.Screen).Should(ContainSubstring("plan test"))
 			panel.interrupt()
-			Ω(screen.Screen()).Should(BeEmpty())
+			Eventually(screen.Screen).Should(BeEmpty())
 
 			now = now.Add(time.Minute)
 			panel.newSuite(1, "./b", 1).begin()
 			s.suiteOutput().Stdout.Write([]byte("a two\n"))
 			panel.cliStdout().Write([]byte("from the CLI\n"))
+			Eventually(screen.Screen).Should(Equal("from the CLI"))
 			Consistently(screen.Screen, 3*planPanelRedrawInterval).Should(Equal("from the CLI"))
 			s.finish(false)
-			Ω(screen.Screen()).Should(Equal("from the CLI\na one\na two"))
+			Eventually(screen.Screen).Should(Equal("from the CLI\na one\na two"))
 		})
 
 		It("clears itself when it closes, and prints what a suite still holds", func() {
@@ -409,6 +689,7 @@ var _ = Describe("The plan panel", func() {
 			s := panel.newSuite(0, "./a", 1)
 			s.begin()
 			s.suiteOutput().Stdout.Write([]byte("a one\n"))
+			Eventually(screen.Screen).Should(ContainSubstring("plan test"))
 			panel.close()
 			Ω(screen.Screen()).Should(Equal("a one"))
 		})

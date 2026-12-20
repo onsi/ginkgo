@@ -56,32 +56,51 @@ func planPanelWanted(plan *selectedPlan, lookupEnv func(string) (string, bool), 
 
 // planPanel is the block of lines a plan redraws at the bottom of the terminal while its queue runs: one line per running suite, and a footer.
 // Every suite holds what it prints, and prints it whole above the panel when it finishes.
+//
+// Suites, reporters and the scheduler only change the panel's state, under a lock they hold briefly.  One renderer writes everything to the
+// terminal, never under that lock, so a terminal that stops reading holds up nothing but the renderer.
 type planPanel struct {
-	lock           sync.Mutex
 	stdout, stderr io.Writer
-	size           func() (int, int)
-	now            func() time.Time
-	f              formatter.Formatter
-	name           string
-	maxProcs       int
-	total          int
-	suites         []*panelSuite
+	// sharedStderr is set when stderr writes to the terminal stdout does, so that what it prints moves the same cursor
+	sharedStderr bool
+	size         func() (int, int)
+	now          func() time.Time
+	f            formatter.Formatter
+	name         string
+	maxProcs     int
+	total        int
+
+	lock   sync.Mutex
+	suites []*panelSuite
 	// running is in queue order
-	running        []*panelSuite
-	done, failed   int
-	drawn          int
-	frame          string
-	lastDraw       time.Time
-	midLine        bool
-	off            bool
-	stop, finished chan struct{}
+	running      []*panelSuite
+	done, failed int
+	// outbox is what waits to print above the panel, in order
+	outbox        []panelWrite
+	off, closing  bool
+	wake          chan struct{}
+	finished      chan struct{}
+	started, shut bool
+
+	// the renderer's own: how many rows the panel takes, what they show, and whether the cursor is in the middle of a line
+	drawn   int
+	frame   string
+	midLine bool
+}
+
+type panelWrite struct {
+	stderr bool
+	data   []byte
+	// ownLine starts the write on a line of its own
+	ownLine bool
 }
 
 func newPlanPanel(name string, maxProcs, total int, stdout, stderr io.Writer, size func() (int, int), now func() time.Time) *planPanel {
 	return &planPanel{
-		stdout: stdout, stderr: stderr, size: size, now: now,
+		stdout: stdout, stderr: stderr, sharedStderr: true, size: size, now: now,
 		f:    formatter.NewWithNoColorBool(false),
 		name: name, maxProcs: maxProcs, total: total,
+		wake: make(chan struct{}, 1), finished: make(chan struct{}),
 	}
 }
 
@@ -97,52 +116,69 @@ func terminalPanelSize() (int, int) {
 	return width, height
 }
 
-// start redraws the panel on a ticker, so that the clocks move while no suite prints
+// start runs the renderer, which redraws the panel on a ticker, so that the clocks move while no suite prints, and as soon as there is output
+// to print or the panel is to clear
 func (p *planPanel) start() {
-	p.stop, p.finished = make(chan struct{}), make(chan struct{})
+	p.lock.Lock()
+	p.started = true
+	p.lock.Unlock()
 	go func() {
 		defer close(p.finished)
 		ticker := time.NewTicker(planPanelRedrawInterval)
 		defer ticker.Stop()
-		for {
+		for !p.redraw() {
 			select {
+			case <-p.wake:
 			case <-ticker.C:
-				p.redraw()
-			case <-p.stop:
-				return
 			}
 		}
 	}()
-	p.redraw()
 }
 
-func (p *planPanel) redraw() {
-	p.lock.Lock()
-	defer p.lock.Unlock()
-	p.draw()
-}
-
-// close takes the panel off the terminal for good, and prints anything a suite still holds
-func (p *planPanel) close() {
-	if p.stop != nil {
-		close(p.stop)
-		<-p.finished
-		p.stop = nil
+func (p *planPanel) wakeRenderer() {
+	select {
+	case p.wake <- struct{}{}:
+	default:
 	}
-	p.interrupt()
+}
+
+// close prints what is still to print, then anything a suite still holds, and takes the panel off the terminal for good
+func (p *planPanel) close() {
 	p.lock.Lock()
-	defer p.lock.Unlock()
+	if p.shut {
+		p.lock.Unlock()
+		return
+	}
+	p.shut, p.closing = true, true
 	for _, s := range p.suites {
-		s.printHeld()
+		p.post(s.held, true)
+		s.held = nil
+	}
+	started := p.started
+	p.lock.Unlock()
+	if started {
+		p.wakeRenderer()
+		<-p.finished
+		return
+	}
+	for !p.redraw() {
 	}
 }
 
 // interrupt takes the panel off the terminal.  Suites still hold their output and print it whole when they finish.
 func (p *planPanel) interrupt() {
 	p.lock.Lock()
-	defer p.lock.Unlock()
-	p.erase()
 	p.off = true
+	p.lock.Unlock()
+	p.wakeRenderer()
+}
+
+// post queues writes to print above the panel, the first on a line of its own when ownLine is set.  The caller holds the lock.
+func (p *planPanel) post(writes []panelWrite, ownLine bool) {
+	for i, w := range writes {
+		w.ownLine = ownLine && i == 0
+		p.outbox = append(p.outbox, w)
+	}
 }
 
 // cliStdout writes the CLI's own output above the panel, on a line of its own
@@ -156,28 +192,63 @@ type panelCLIWriter struct {
 
 func (w panelCLIWriter) Write(data []byte) (int, error) {
 	p := w.panel
+	if len(data) == 0 {
+		return 0, nil
+	}
+	p.lock.Lock()
+	p.post([]panelWrite{{data: bytes.Clone(data)}}, true)
+	p.lock.Unlock()
+	p.wakeRenderer()
+	return len(data), nil
+}
+
+// redraw is one pass of the renderer: it prints what waits to print, and draws the panel below it, or clears it.  It reports whether the panel
+// has closed and has nothing left to print.
+func (p *planPanel) redraw() bool {
+	p.lock.Lock()
+	outbox := p.outbox
+	p.outbox = nil
+	var lines []string
+	if !p.off && !p.closing {
+		lines = p.render()
+	}
+	closing := p.closing
+	p.lock.Unlock()
+
+	frame := strings.Join(lines, "\n")
+	if len(outbox) > 0 || len(lines) == 0 {
+		p.erase()
+	}
+	for _, w := range outbox {
+		p.emit(w)
+	}
+	if len(lines) > 0 && frame != p.frame {
+		p.draw(lines, frame)
+	}
+	if !closing {
+		return false
+	}
 	p.lock.Lock()
 	defer p.lock.Unlock()
-	p.erase()
-	if p.midLine && len(data) > 0 {
-		p.write(false, []byte("\n"))
-	}
-	n, err := p.write(false, data)
-	p.draw()
-	return n, err
+	return len(p.outbox) == 0
 }
 
-func (p *planPanel) write(stderr bool, data []byte) (int, error) {
-	if stderr {
-		return p.stderr.Write(data)
+func (p *planPanel) emit(w panelWrite) {
+	if w.ownLine && p.midLine && len(w.data) > 0 {
+		p.stdout.Write([]byte("\n"))
+		p.midLine = false
 	}
-	if len(data) > 0 {
-		p.midLine = data[len(data)-1] != '\n'
+	if w.stderr {
+		p.stderr.Write(w.data)
+	} else {
+		p.stdout.Write(w.data)
 	}
-	return p.stdout.Write(data)
+	if len(w.data) > 0 && (!w.stderr || p.sharedStderr) {
+		p.midLine = w.data[len(w.data)-1] != '\n'
+	}
 }
 
-// erase moves to where the panel starts and clears from there down.  The cursor rests at the start of the line below the panel.
+// erase moves to where the panel starts and clears from there down.  The cursor rests at the start of the line below what was printed.
 func (p *planPanel) erase() {
 	if p.drawn > 0 {
 		fmt.Fprintf(p.stdout, "\r\x1b[%dA\x1b[J", p.drawn)
@@ -185,16 +256,9 @@ func (p *planPanel) erase() {
 	}
 }
 
-// draw redraws the panel over itself, line by line, writing nothing when the frame has not changed
-func (p *planPanel) draw() {
-	if p.off {
-		return
-	}
-	lines := p.render()
-	frame := strings.Join(lines, "\n")
-	if frame == p.frame {
-		return
-	}
+// draw draws the panel over itself, line by line, or below what was printed, on a line of its own.  No line reaches the terminal's last
+// column, so each takes one row.
+func (p *planPanel) draw(lines []string, frame string) {
 	out := &strings.Builder{}
 	if p.midLine {
 		out.WriteString("\n")
@@ -208,13 +272,16 @@ func (p *planPanel) draw() {
 	}
 	out.WriteString("\x1b[J")
 	p.stdout.Write([]byte(out.String()))
-	p.drawn, p.frame, p.lastDraw = len(lines), frame, p.now()
+	p.drawn, p.frame = len(lines), frame
 }
 
-// render is the panel's lines.  None reaches the terminal's last column, where some terminals wrap, and there are never more lines than the
-// terminal has rows, because the cursor can't move above the top of the screen.
+// render is the panel's lines, or none on a terminal too short to hold a suite's line and the footer above the cursor.  There are never more
+// lines than the terminal has rows, because the cursor can't move above the top of the screen.  The caller holds the lock.
 func (p *planPanel) render() []string {
 	width, height := p.size()
+	if height <= 2 {
+		return nil
+	}
 	width -= 1
 	now := p.now()
 	labelWidth := 0
@@ -222,7 +289,7 @@ func (p *planPanel) render() []string {
 		labelWidth = max(labelWidth, displayWidth(s.label))
 	}
 	shown, hidden := p.running, 0
-	if limit := max(1, height-2); len(shown) > limit {
+	if limit := height - 2; len(shown) > limit {
 		shown, hidden = shown[:limit-1], len(shown)-(limit-1)
 	}
 	lines := []string{}
@@ -272,13 +339,9 @@ type panelSuite struct {
 	progress specProgress
 }
 
-type panelWrite struct {
-	stderr bool
-	data   []byte
-}
-
-func (p *planPanel) newSuite(idx int, label string, procs int) *panelSuite {
-	s := &panelSuite{panel: p, idx: idx, label: label, procs: procs, progress: newSpecProgress()}
+// newSuite adds a suite to the panel.  env is what the suite's processes add to the CLI's environment.
+func (p *planPanel) newSuite(idx int, label string, procs int, env ...string) *panelSuite {
+	s := &panelSuite{panel: p, idx: idx, label: label, procs: procs, progress: newSpecProgress(env...)}
 	p.lock.Lock()
 	p.suites = append(p.suites, s)
 	p.lock.Unlock()
@@ -299,7 +362,6 @@ func (s *panelSuite) reporter() reporters.Reporter {
 func (s *panelSuite) begin() {
 	p := s.panel
 	p.lock.Lock()
-	defer p.lock.Unlock()
 	s.started = p.now()
 	at := len(p.running)
 	for i, other := range p.running {
@@ -309,14 +371,14 @@ func (s *panelSuite) begin() {
 		}
 	}
 	p.running = append(p.running[:at], append([]*panelSuite{s}, p.running[at:]...)...)
-	p.draw()
+	p.lock.Unlock()
+	p.wakeRenderer()
 }
 
-// finish takes the suite's line out of the panel and prints what the suite held, whole, above the panel
+// finish takes the suite's line out of the panel and has what the suite held print whole, above the panel
 func (s *panelSuite) finish(failed bool) {
 	p := s.panel
 	p.lock.Lock()
-	defer p.lock.Unlock()
 	for i, other := range p.running {
 		if other == s {
 			p.running = append(p.running[:i], p.running[i+1:]...)
@@ -327,20 +389,10 @@ func (s *panelSuite) finish(failed bool) {
 	if failed {
 		p.failed += 1
 	}
-	p.erase()
-	s.printHeld()
-	p.draw()
-}
-
-func (s *panelSuite) printHeld() {
-	p := s.panel
-	if len(s.held) > 0 && p.midLine {
-		p.write(false, []byte("\n"))
-	}
-	for _, w := range s.held {
-		p.write(w.stderr, w.data)
-	}
+	p.post(s.held, true)
 	s.held = nil
+	p.lock.Unlock()
+	p.wakeRenderer()
 }
 
 func (s *panelSuite) render(f formatter.Formatter, width, labelWidth int, now time.Time) string {
@@ -410,9 +462,6 @@ func (w panelSuiteStream) Write(data []byte) (int, error) {
 	if !w.stderr {
 		s.progress.feed(data)
 	}
-	if p.now().Sub(p.lastDraw) >= planPanelRedrawInterval {
-		p.draw()
-	}
 	return len(data), nil
 }
 
@@ -464,11 +513,11 @@ func (l *panelLine) add(color, text string) {
 	if displayWidth(text) > l.room {
 		cut, width := 0, 0
 		for i, r := range text {
-			if width+runeWidth(r) > l.room-1 {
+			if width+cells(r) > l.room-1 {
 				cut = i
 				break
 			}
-			width += runeWidth(r)
+			width += cells(r)
 		}
 		text = text[:cut] + "…"
 	}
@@ -484,20 +533,51 @@ func (l *panelLine) String() string {
 	return l.out.String()
 }
 
+// displayWidth is how many columns s may take: the columns the panel allows each of its runes
 func displayWidth(s string) int {
 	width := 0
 	for _, r := range s {
-		width += runeWidth(r)
+		width += cells(r)
 	}
 	return width
 }
 
-// runeWidth is how many columns a rune takes: two for the wide East Asian and emoji ranges, and one for everything else
-func runeWidth(r rune) int {
+// cells is how many columns the panel allows a rune.  It is never fewer than a terminal draws: a rune whose width varies between terminals is
+// allowed two, so that no line of the panel can wrap.
+func cells(r rune) int {
 	switch {
-	case r >= 0x1100 && r <= 0x115F, r >= 0x2E80 && r <= 0xA4CF, r >= 0xAC00 && r <= 0xD7A3, r >= 0xF900 && r <= 0xFAFF,
-		r >= 0xFE30 && r <= 0xFE4F, r >= 0xFF00 && r <= 0xFF60, r >= 0xFFE0 && r <= 0xFFE6, r >= 0x1F300 && r <= 0x1FAFF, r >= 0x20000:
+	case r < 0x80, r == '●', r == '•', r == '…', r == '·':
+		return 1
+	case runeWidth(r) == 2:
 		return 2
+	case r < 0x0300, r >= 0x0370 && r < 0x0530:
+		return 1
+	}
+	return 2
+}
+
+// wideRunes are the East Asian Wide and Fullwidth ranges, and the emoji that are drawn wide by default
+var wideRunes = [][2]rune{
+	{0x1100, 0x115F}, {0x231A, 0x231B}, {0x2329, 0x232A}, {0x23E9, 0x23EC}, {0x23F0, 0x23F0}, {0x23F3, 0x23F3}, {0x25FD, 0x25FE},
+	{0x2614, 0x2615}, {0x2648, 0x2653}, {0x267F, 0x267F}, {0x2693, 0x2693}, {0x26A1, 0x26A1}, {0x26AA, 0x26AB}, {0x26BD, 0x26BE},
+	{0x26C4, 0x26C5}, {0x26CE, 0x26CE}, {0x26D4, 0x26D4}, {0x26EA, 0x26EA}, {0x26F2, 0x26F3}, {0x26F5, 0x26F5}, {0x26FA, 0x26FA},
+	{0x26FD, 0x26FD}, {0x2705, 0x2705}, {0x270A, 0x270B}, {0x2728, 0x2728}, {0x274C, 0x274C}, {0x274E, 0x274E}, {0x2753, 0x2755},
+	{0x2757, 0x2757}, {0x2795, 0x2797}, {0x27B0, 0x27B0}, {0x27BF, 0x27BF}, {0x2B1B, 0x2B1C}, {0x2B50, 0x2B50}, {0x2B55, 0x2B55},
+	{0x2E80, 0x303E}, {0x3041, 0x33FF}, {0x3400, 0x4DBF}, {0x4E00, 0x9FFF}, {0xA000, 0xA4CF}, {0xA960, 0xA97F}, {0xAC00, 0xD7A3},
+	{0xF900, 0xFAFF}, {0xFE10, 0xFE19}, {0xFE30, 0xFE6F}, {0xFF00, 0xFF60}, {0xFFE0, 0xFFE6}, {0x16FE0, 0x16FE4}, {0x17000, 0x18AFF},
+	{0x1B000, 0x1B2FF}, {0x1F004, 0x1F004}, {0x1F0CF, 0x1F0CF}, {0x1F18E, 0x1F18E}, {0x1F191, 0x1F19A}, {0x1F200, 0x1F2FF},
+	{0x1F300, 0x1F64F}, {0x1F680, 0x1F6FF}, {0x1F7E0, 0x1F7EB}, {0x1F90C, 0x1F9FF}, {0x1FA70, 0x1FAFF}, {0x20000, 0x3FFFD},
+}
+
+// runeWidth is how many columns a terminal draws a rune in: two for the wide ranges, and one for everything else
+func runeWidth(r rune) int {
+	for _, wide := range wideRunes {
+		if r < wide[0] {
+			return 1
+		}
+		if r <= wide[1] {
+			return 2
+		}
 	}
 	return 1
 }
@@ -533,8 +613,8 @@ type specProgress struct {
 	last          string
 	escape        []byte
 	afterCR       bool
-	// styled is set while any style is in effect, and inToken while the one style in effect is a lone colour, whose text is token
-	styled     bool
+	// style is what is in effect, and inToken is set while that is a lone colour, set with nothing else in effect, whose text is token
+	style      sgrStyle
 	inToken    bool
 	tokenColor string
 	token      []byte
@@ -549,7 +629,7 @@ const (
 )
 
 var (
-	succinctHeader = regexp.MustCompile(`^\[\d+\] \x1b\[1m.*?\x1b\[0m (?:.* )?- (\d+)/\d+ specs $`)
+	succinctHeader = regexp.MustCompile(`\[-?\d+\] \x1b\[1m.*?\x1b\[0m (?:.* )?- (\d+)/\d+ specs $`)
 	verboseHeader  = regexp.MustCompile(`^Will run \x1b\[1m(\d+)\x1b\[0m of \x1b\[1m(\d+)\x1b\[0m specs$`)
 	loneColor      = regexp.MustCompile(`^38;5;\d+$`)
 
@@ -561,14 +641,41 @@ var (
 	failedHeaderColor = map[string]string{"FAILED": "red", "TIMEDOUT": "orange", "PANICKED": "magenta", "INTERRUPTED": "orange", "ABORTED": "coral"}
 )
 
-func newSpecProgress() specProgress {
-	// the escapes the reporter prints for each colour, which the environment can change
-	f := formatter.New(formatter.ColorModeTerminal)
-	colors := map[string]string{}
-	for _, color := range []string{"green", "yellow", "cyan", "red", "orange", "magenta", "coral"} {
-		colors[color] = f.F("{{" + color + "}}")
+// newSpecProgress follows a suite whose processes add env to the CLI's environment
+func newSpecProgress(env ...string) specProgress {
+	return specProgress{total: -1, colors: reporterColors(os.Getenv, env)}
+}
+
+// reporterColorDefaults are the formatter's escapes for the colours a reporter prints a spec's outcome in
+var reporterColorDefaults = map[string]string{
+	"green": "\x1b[38;5;10m", "yellow": "\x1b[38;5;11m", "cyan": "\x1b[38;5;14m", "red": "\x1b[38;5;9m",
+	"orange": "\x1b[38;5;214m", "magenta": "\x1b[38;5;13m", "coral": "\x1b[38;5;204m",
+}
+
+// reporterColors are the escapes a suite's reporter prints for each colour, as the formatter chooses them from the suite's environment: the CLI's,
+// with env added
+func reporterColors(getenv func(string) string, env []string) map[string]string {
+	aliases := map[string]int{"black": 0, "red": 1, "green": 2, "yellow": 3, "blue": 4, "magenta": 5, "cyan": 6, "white": 7}
+	for alias, n := range aliases {
+		aliases["bright-"+alias] = n + 8
 	}
-	return specProgress{total: -1, colors: colors}
+	colors := map[string]string{}
+	for color, escape := range reporterColorDefaults {
+		key := "GINKGO_CLI_COLOR_" + strings.ToUpper(color)
+		value := getenv(key)
+		for _, kv := range env {
+			if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+				value = v
+			}
+		}
+		if n, ok := aliases[value]; ok {
+			escape = fmt.Sprintf("\x1b[38;5;%dm", n)
+		} else if n, err := strconv.Atoi(value); value != "" && err == nil && n >= 0 && n <= 255 {
+			escape = fmt.Sprintf("\x1b[38;5;%dm", n)
+		}
+		colors[color] = escape
+	}
+	return colors
 }
 
 // ran is how many specs have run to an end, passing or failing
@@ -642,7 +749,11 @@ func (p *specProgress) byte(b byte) {
 			}
 			p.plain = append(p.plain[:0], p.plain[cut:]...)
 		}
-		p.plain = append(p.plain, b)
+		if b == '\t' {
+			p.plain = append(p.plain, ' ')
+		} else {
+			p.plain = append(p.plain, b)
+		}
 		if p.inToken {
 			if len(p.token) >= specProgressTokenMax {
 				p.inToken = false
@@ -682,11 +793,67 @@ func (p *specProgress) sequence(seq []byte) {
 		if p.inToken {
 			p.countToken(p.tokenColor, string(p.token))
 		}
-		p.styled, p.inToken = false, false
-	case !p.styled && loneColor.MatchString(params):
-		p.styled, p.inToken, p.tokenColor, p.token = true, true, string(seq), p.token[:0]
+		p.inToken = false
+	case p.style.plain() && loneColor.MatchString(params):
+		p.inToken, p.tokenColor, p.token = true, string(seq), p.token[:0]
 	default:
-		p.styled, p.inToken = true, false
+		p.inToken = false
+	}
+	p.style.apply(params)
+}
+
+// sgrStyle is the style that SGR escapes leave in effect: whether a foreground or background colour is set, and which attributes
+type sgrStyle struct {
+	fg, bg     bool
+	attributes uint16
+}
+
+func (s sgrStyle) plain() bool {
+	return !s.fg && !s.bg && s.attributes == 0
+}
+
+func (s *sgrStyle) apply(params string) {
+	codes := strings.Split(params, ";")
+	for i := 0; i < len(codes); i++ {
+		code, err := strconv.Atoi(codes[i])
+		if codes[i] == "" {
+			code, err = 0, nil
+		}
+		if err != nil {
+			continue
+		}
+		switch {
+		case code == 0:
+			*s = sgrStyle{}
+		case code >= 1 && code <= 9:
+			s.attributes |= 1 << code
+		case code == 21 || code == 22:
+			s.attributes &^= 1<<1 | 1<<2
+		case code >= 23 && code <= 29:
+			s.attributes &^= 1 << (code - 20)
+			if code == 25 {
+				s.attributes &^= 1 << 6
+			}
+		case code >= 30 && code <= 37, code >= 90 && code <= 97:
+			s.fg = true
+		case code == 39:
+			s.fg = false
+		case code >= 40 && code <= 47, code >= 100 && code <= 107:
+			s.bg = true
+		case code == 49:
+			s.bg = false
+		case code == 38 || code == 48:
+			if code == 38 {
+				s.fg = true
+			} else {
+				s.bg = true
+			}
+			if i+1 < len(codes) && codes[i+1] == "5" {
+				i += 2
+			} else if i+1 < len(codes) && codes[i+1] == "2" {
+				i += 4
+			}
+		}
 	}
 }
 
