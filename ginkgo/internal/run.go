@@ -21,11 +21,56 @@ import (
 var goTestTimingRegexp = regexp.MustCompile(`\(\d+(\.\d+)?s\)`)
 
 func RunCompiledSuite(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string) TestSuite {
-	return RunCompiledSuiteWithEnv(suite, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs, nil)
+	return runCompiledSuite(suite, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs, suiteRun{out: StandardSuiteOutput()})
 }
 
-// RunCompiledSuiteWithEnv runs the suite with env added to the environment of its processes
-func RunCompiledSuiteWithEnv(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string, env []string) TestSuite {
+// RunCompiledSuiteInPlan runs one suite of a plan, beside the plan's other suites.  env is added to the environment of its processes, and out is where it prints.
+// An error that would abort a run without a plan fails just this suite, with the error as its RunError.
+// launchFailed, which may be nil, is called as soon as a parallel suite fails to start all of its processes, before the ones it started have exited.
+func RunCompiledSuiteInPlan(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string, env []string, out SuiteOutput, launchFailed func()) (result TestSuite) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		details, ok := r.(command.AbortDetails)
+		if !ok || details.Error == nil {
+			panic(r)
+		}
+		result = suite
+		result.State = TestSuiteStateFailed
+		result.HasProgrammaticFocus = false
+		result.ReportOfVanishedPrimaryProc = nil
+		result.RunError = details.Error
+		fmt.Fprintln(out.ColorStderr, formatter.F("{{red}}{{bold}}Ginkgo could not run %s:{{/}}", suite.Path))
+		fmt.Fprintln(out.ColorStderr, formatter.Fi(1, "%s", details.Error.Error()))
+	}()
+	return runCompiledSuite(suite, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs, suiteRun{env: env, out: out, inPlan: true, launchFailed: launchFailed})
+}
+
+// SuiteOutput is where running a suite prints
+type SuiteOutput struct {
+	Stdout, Stderr io.Writer
+	// ColorStdout and ColorStderr are for output that may hold color escapes
+	ColorStdout, ColorStderr io.Writer
+}
+
+// StandardSuiteOutput is the CLI's own stdout and stderr
+func StandardSuiteOutput() SuiteOutput {
+	return SuiteOutput{Stdout: os.Stdout, Stderr: os.Stderr, ColorStdout: formatter.ColorableStdOut, ColorStderr: formatter.ColorableStdErr}
+}
+
+// suiteRun is how one suite runs
+type suiteRun struct {
+	// env is added to the environment of the suite's processes, and only theirs.  Compilation runs elsewhere, so it never sees it.
+	env []string
+	out SuiteOutput
+	// inPlan marks a suite that runs beside the other suites of a plan
+	inPlan       bool
+	launchFailed func()
+}
+
+func runCompiledSuite(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string, run suiteRun) TestSuite {
 	suite.State = TestSuiteStateFailed
 	suite.HasProgrammaticFocus = false
 	suite.ReportOfVanishedPrimaryProc = nil
@@ -37,18 +82,18 @@ func RunCompiledSuiteWithEnv(suite TestSuite, ginkgoConfig types.SuiteConfig, re
 	execPrefix := cliConfig.ExecPrefix()
 
 	if suite.IsGinkgo && cliConfig.ComputedProcs() > 1 {
-		suite = runParallel(suite, execPrefix, env, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs)
+		suite = runParallel(suite, execPrefix, run, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs)
 	} else if suite.IsGinkgo {
-		suite = runSerial(suite, execPrefix, env, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs)
+		suite = runSerial(suite, execPrefix, run, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs)
 	} else {
-		suite = runGoTest(suite, execPrefix, env, ginkgoConfig, cliConfig, goFlagsConfig)
+		suite = runGoTest(suite, execPrefix, run, ginkgoConfig, cliConfig, goFlagsConfig)
 	}
-	runAfterRunHook(cliConfig.AfterRunHook, reporterConfig.NoColor, suite)
+	runAfterRunHook(cliConfig.AfterRunHook, reporterConfig.NoColor, suite, run.out.ColorStdout)
 	return suite
 }
 
-func buildAndStartCommand(suite TestSuite, execPrefix []string, env []string, args []string, pipeToStdout bool, outputCaptureLimit int) (*exec.Cmd, *internal.BoundedBuffer) {
-	cmd, buf := buildCommand(suite, execPrefix, env, args, pipeToStdout, outputCaptureLimit)
+func buildAndStartCommand(suite TestSuite, execPrefix []string, run suiteRun, args []string, pipeToStdout bool, outputCaptureLimit int) (*exec.Cmd, *internal.BoundedBuffer) {
+	cmd, buf := buildCommand(suite, execPrefix, run, args, pipeToStdout, outputCaptureLimit)
 	startCommand(cmd, execPrefix)
 
 	return cmd, buf
@@ -62,8 +107,7 @@ func startCommand(cmd *exec.Cmd, execPrefix []string) {
 	command.AbortIfError(preamble, cmd.Start())
 }
 
-// env is added to the environment of the suite's processes, and only theirs.  Compilation runs elsewhere, so it never sees it.
-func buildCommand(suite TestSuite, execPrefix []string, env []string, args []string, pipeToStdout bool, outputCaptureLimit int) (*exec.Cmd, *internal.BoundedBuffer) {
+func buildCommand(suite TestSuite, execPrefix []string, run suiteRun, args []string, pipeToStdout bool, outputCaptureLimit int) (*exec.Cmd, *internal.BoundedBuffer) {
 	buf := internal.NewBoundedBuffer(outputCaptureLimit)
 	name := suite.PathToCompiledTest
 	if len(execPrefix) > 0 {
@@ -72,13 +116,17 @@ func buildCommand(suite TestSuite, execPrefix []string, env []string, args []str
 	}
 	cmd := exec.Command(name, args...)
 	cmd.Dir = suite.Path
-	if len(env) > 0 {
+	if len(run.env) > 0 {
 		// cmd.Environ keeps PWD in step with cmd.Dir
-		cmd.Env = append(cmd.Environ(), env...)
+		cmd.Env = append(cmd.Environ(), run.env...)
 	}
 	if pipeToStdout {
-		cmd.Stderr = io.MultiWriter(os.Stdout, buf)
-		cmd.Stdout = os.Stdout
+		cmd.Stderr = io.MultiWriter(run.out.Stdout, buf)
+		cmd.Stdout = run.out.Stdout
+		if run.inPlan {
+			// a plan's suite prints into a pipe, which a process the suite leaves behind could hold open
+			cmd.WaitDelay = parallelProcWaitDelay
+		}
 	} else {
 		cmd.Stderr = buf
 		cmd.Stdout = buf
@@ -94,15 +142,15 @@ func cliOutputCaptureLimit(ginkgoConfig types.SuiteConfig) int {
 	return limit
 }
 
-func checkForNoTestsWarning(buf *internal.BoundedBuffer) bool {
+func checkForNoTestsWarning(buf *internal.BoundedBuffer, stderr io.Writer) bool {
 	if strings.Contains(buf.String(), "warning: no tests to run") {
-		fmt.Fprintf(os.Stderr, `Found no test suites, did you forget to run "ginkgo bootstrap"?`)
+		fmt.Fprintf(stderr, `Found no test suites, did you forget to run "ginkgo bootstrap"?`)
 		return true
 	}
 	return false
 }
 
-func runGoTest(suite TestSuite, execPrefix []string, env []string, ginkgoConfig types.SuiteConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig) TestSuite {
+func runGoTest(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfig types.SuiteConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig) TestSuite {
 	// As we run the go test from the suite directory, make sure the cover profile is absolute
 	// and placed into the expected output directory when one is configured.
 	if goFlagsConfig.Cover && !filepath.IsAbs(goFlagsConfig.CoverProfile) {
@@ -114,14 +162,14 @@ func runGoTest(suite TestSuite, execPrefix []string, env []string, ginkgoConfig 
 
 	args, err := types.GenerateGoTestRunArgs(goFlagsConfig)
 	command.AbortIfError("Failed to generate test run arguments", err)
-	cmd, buf := buildAndStartCommand(suite, execPrefix, env, args, true, cliOutputCaptureLimit(ginkgoConfig))
+	cmd, buf := buildAndStartCommand(suite, execPrefix, run, args, true, cliOutputCaptureLimit(ginkgoConfig))
 
 	cmd.Wait()
 	command.AbortIfError("Failed to collect Go coverage data", collectGoCoverData(sharedGoCoverDir, goFlagsConfig.GoCoverDir))
 
 	exitStatus := cmd.ProcessState.Sys().(syscall.WaitStatus).ExitStatus()
 	passed := (exitStatus == 0) || (exitStatus == types.GINKGO_FOCUS_EXIT_CODE)
-	passed = !(checkForNoTestsWarning(buf) && cliConfig.RequireSuite) && passed
+	passed = !(checkForNoTestsWarning(buf, run.out.Stderr) && cliConfig.RequireSuite) && passed
 	if passed {
 		suite.State = TestSuiteStatePassed
 	} else {
@@ -131,7 +179,7 @@ func runGoTest(suite TestSuite, execPrefix []string, env []string, ginkgoConfig 
 	return suite
 }
 
-func runSerial(suite TestSuite, execPrefix []string, env []string, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string) TestSuite {
+func runSerial(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string) TestSuite {
 	if goFlagsConfig.Cover {
 		goFlagsConfig.CoverProfile = AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, suite, cliConfig, 0)
 	}
@@ -168,7 +216,7 @@ func runSerial(suite TestSuite, execPrefix []string, env []string, ginkgoConfig 
 	args = append([]string{"--test.timeout=0"}, args...)
 	args = append(args, additionalArgs...)
 
-	cmd, buf := buildAndStartCommand(suite, execPrefix, env, args, true, cliOutputCaptureLimit(ginkgoConfig))
+	cmd, buf := buildAndStartCommand(suite, execPrefix, run, args, true, cliOutputCaptureLimit(ginkgoConfig))
 
 	cmd.Wait()
 	command.AbortIfError("Failed to collect Go coverage data", collectGoCoverData(sharedGoCoverDir, goFlagsConfig.GoCoverDir))
@@ -176,7 +224,7 @@ func runSerial(suite TestSuite, execPrefix []string, env []string, ginkgoConfig 
 	exitStatus := cmd.ProcessState.Sys().(syscall.WaitStatus).ExitStatus()
 	suite.HasProgrammaticFocus = (exitStatus == types.GINKGO_FOCUS_EXIT_CODE)
 	passed := (exitStatus == 0) || (exitStatus == types.GINKGO_FOCUS_EXIT_CODE)
-	passed = !(checkForNoTestsWarning(buf) && cliConfig.RequireSuite) && passed
+	passed = !(checkForNoTestsWarning(buf, run.out.Stderr) && cliConfig.RequireSuite) && passed
 	if passed {
 		suite.State = TestSuiteStatePassed
 	} else {
@@ -185,19 +233,19 @@ func runSerial(suite TestSuite, execPrefix []string, env []string, ginkgoConfig 
 
 	if suite.HasProgrammaticFocus {
 		if goFlagsConfig.Cover {
-			fmt.Fprintln(os.Stdout, "coverage: no coverfile was generated because specs are programmatically focused")
+			fmt.Fprintln(run.out.Stdout, "coverage: no coverfile was generated because specs are programmatically focused")
 		}
 		if goFlagsConfig.BlockProfile != "" {
-			fmt.Fprintln(os.Stdout, "no block profile was generated because specs are programmatically focused")
+			fmt.Fprintln(run.out.Stdout, "no block profile was generated because specs are programmatically focused")
 		}
 		if goFlagsConfig.CPUProfile != "" {
-			fmt.Fprintln(os.Stdout, "no cpu profile was generated because specs are programmatically focused")
+			fmt.Fprintln(run.out.Stdout, "no cpu profile was generated because specs are programmatically focused")
 		}
 		if goFlagsConfig.MemProfile != "" {
-			fmt.Fprintln(os.Stdout, "no mem profile was generated because specs are programmatically focused")
+			fmt.Fprintln(run.out.Stdout, "no mem profile was generated because specs are programmatically focused")
 		}
 		if goFlagsConfig.MutexProfile != "" {
-			fmt.Fprintln(os.Stdout, "no mutex profile was generated because specs are programmatically focused")
+			fmt.Fprintln(run.out.Stdout, "no mutex profile was generated because specs are programmatically focused")
 		}
 	}
 
@@ -216,7 +264,7 @@ func (reporter *parallelSuiteReporter) SuiteDidEnd(report types.Report) {
 	reporter.Reporter.SuiteDidEnd(report)
 }
 
-func runParallel(suite TestSuite, execPrefix []string, env []string, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string) TestSuite {
+func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfig types.SuiteConfig, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig, additionalArgs []string) TestSuite {
 	numProcs := cliConfig.ComputedProcs()
 	procs := make([]*parallelProc, numProcs)
 	privateGoCoverDirs := make([]string, numProcs)
@@ -233,11 +281,41 @@ func runParallel(suite TestSuite, execPrefix []string, env []string, ginkgoConfi
 	}
 	goTestFilterArgs := GoTestFilterArgs(entrypoint, additionalArgs)
 
-	reporter := &parallelSuiteReporter{Reporter: reporters.NewDefaultReporter(reporterConfig, formatter.ColorableStdOut)}
+	reporter := &parallelSuiteReporter{Reporter: reporters.NewDefaultReporter(reporterConfig, run.out.ColorStdout)}
 	server, err := parallel_support.NewServer(numProcs, reporter)
 	command.AbortIfError("Failed to start parallel spec server", err)
 	server.Start()
 	defer server.Close()
+
+	started := 0
+	defer func() {
+		// A plan's suite that fails to start all its processes fails alone.  The processes it did start are told the others will never come, and are
+		// waited for: until they exit they still use the suite's procs.
+		if !run.inPlan || started == numProcs {
+			return
+		}
+		r := recover()
+		if r == nil {
+			return
+		}
+		if run.launchFailed != nil {
+			run.launchFailed()
+		}
+		for proc := started + 1; proc <= numProcs; proc++ {
+			server.ProcExited(proc, "never started", nil)
+		}
+		for _, proc := range procs[:started] {
+			<-proc.exited
+		}
+		for _, files := range [][]string{privateGoCoverDirs, coverProfiles, blockProfiles, cpuProfiles, memProfiles, mutexProfiles} {
+			for _, file := range files {
+				if file != "" {
+					os.RemoveAll(file)
+				}
+			}
+		}
+		panic(r)
+	}()
 
 	if reporterConfig.JSONReport != "" {
 		reporterConfig.JSONReport = AbsPathForGeneratedReport(reporterConfig.JSONReport, suite, cliConfig)
@@ -289,7 +367,8 @@ func runParallel(suite TestSuite, execPrefix []string, env []string, ginkgoConfi
 		}
 		args = append(args, additionalArgs...)
 
-		procs[proc-1] = startParallelProc(suite, execPrefix, env, proc, args, server, outputCaptureLimit)
+		procs[proc-1] = startParallelProc(suite, execPrefix, run, proc, args, server, outputCaptureLimit)
+		started = proc
 	}
 
 	passed := true
@@ -316,7 +395,7 @@ func runParallel(suite TestSuite, execPrefix []string, env []string, ginkgoConfi
 	case <-server.GetSuiteDone():
 		// SuiteDidEnd records the result before the server closes this channel.
 		reportProcessFailures = reporter.suiteSucceeded && !passed
-		fmt.Println("")
+		fmt.Fprintln(run.out.Stdout, "")
 	default:
 		// every process has exited, so any process that was going to report back already has
 		if missing := server.FinishWithMissingProcs(); missing != nil {
@@ -327,21 +406,21 @@ func runParallel(suite TestSuite, execPrefix []string, env []string, ginkgoConfi
 				}
 				procNeverReachedRunSpecs = procNeverReachedRunSpecs || (m.Proc > 1 && !m.Began)
 			}
-			reportMissingProcs(formatter.ColorableStdErr, formatter.NewWithNoColorBool(reporterConfig.NoColor), procs, missing)
+			reportMissingProcs(run.out.ColorStderr, formatter.NewWithNoColorBool(reporterConfig.NoColor), procs, missing)
 		} else {
 			// a suite may legitimately skip (e.g. t.Skip) before calling RunSpecs, in which case no process ever reaches the server
-			reportProcOutput(os.Stderr, procs)
+			reportProcOutput(run.out.Stderr, procs)
 		}
 	}
 
 	if diagnostic := server.TreeMismatch(); diagnostic != "" {
-		reportTreeMismatch(formatter.ColorableStdErr, formatter.NewWithNoColorBool(reporterConfig.NoColor), diagnostic)
+		reportTreeMismatch(run.out.ColorStderr, formatter.NewWithNoColorBool(reporterConfig.NoColor), diagnostic)
 	}
 
 	// a parallel run does not show what its processes print, so surface the --focus-failures messages process 1 printed, as a serial run would
 	for line := range strings.SplitSeq(procs[0].output.String(), "\n") {
 		if strings.HasPrefix(line, "--focus-failures:") {
-			fmt.Println(line)
+			fmt.Fprintln(run.out.Stdout, line)
 		}
 	}
 
@@ -353,7 +432,7 @@ func runParallel(suite TestSuite, execPrefix []string, env []string, ginkgoConfi
 		if proc > 1 && strings.Contains(output, "testing: warning: no tests to run") {
 			filterRanNothing = true
 		}
-		if proc == 1 && checkForNoTestsWarning(procs[0].output) && cliConfig.RequireSuite {
+		if proc == 1 && checkForNoTestsWarning(procs[0].output, run.out.Stderr) && cliConfig.RequireSuite {
 			suite.State = TestSuiteStateFailed
 		}
 		if reportProcessFailures && !procs[proc-1].passed {
@@ -364,33 +443,33 @@ func runParallel(suite TestSuite, execPrefix []string, env []string, ginkgoConfi
 				collapsedProcs += 1
 				continue
 			}
-			fmt.Fprintf(os.Stderr, "Parallel process %d returned %s after Ginkgo reported a successful suite.\n%s", proc, procs[proc-1].exitResult, output)
+			fmt.Fprintf(run.out.Stderr, "Parallel process %d returned %s after Ginkgo reported a successful suite.\n%s", proc, procs[proc-1].exitResult, output)
 			continue
 		}
 		if strings.Contains(output, "deprecated Ginkgo functionality") {
-			fmt.Fprintln(os.Stderr, output)
+			fmt.Fprintln(run.out.Stderr, output)
 		}
 	}
 	if collapsedProcs == 1 {
-		fmt.Fprintln(os.Stderr, "1 other parallel process exited unsuccessfully with the same output as a process shown above.")
+		fmt.Fprintln(run.out.Stderr, "1 other parallel process exited unsuccessfully with the same output as a process shown above.")
 	} else if collapsedProcs > 1 {
-		fmt.Fprintf(os.Stderr, "%d other parallel processes exited unsuccessfully with the same output as a process shown above.\n", collapsedProcs)
+		fmt.Fprintf(run.out.Stderr, "%d other parallel processes exited unsuccessfully with the same output as a process shown above.\n", collapsedProcs)
 	}
 	if collapsedProcs > 0 {
-		fmt.Fprintln(os.Stderr, "Plain Go tests, examples, and benchmarks run outside of Ginkgo, on every parallel process.  Run with --procs=1 to see their output once.")
+		fmt.Fprintln(run.out.Stderr, "Plain Go tests, examples, and benchmarks run outside of Ginkgo, on every parallel process.  Run with --procs=1 to see their output once.")
 	}
 
 	if len(goTestFilterArgs) > 0 && (procNeverReachedRunSpecs || filterRanNothing) {
 		suite.State = TestSuiteStateFailed
-		fmt.Fprint(formatter.ColorableStdErr, formatter.F("\n{{bold}}{{red}}Ginkgo told parallel processes 2..N to run only %s, and the suite did not complete.{{/}}\n", entrypoint))
-		fmt.Fprint(formatter.ColorableStdErr, formatter.Fiw(0, formatter.COLS, "The CLI passed {{light-gray}}--test.run=^%s${{/}} to those processes because it believes %s is the Test function that calls RunSpecs.  If it is not, processes 2..N ran no specs.  Set {{light-gray}}%s=1{{/}} to run without this filtering.\n\n", entrypoint, entrypoint, GoTestEntrypointEscapeHatchEnvVar))
+		fmt.Fprint(run.out.ColorStderr, formatter.F("\n{{bold}}{{red}}Ginkgo told parallel processes 2..N to run only %s, and the suite did not complete.{{/}}\n", entrypoint))
+		fmt.Fprint(run.out.ColorStderr, formatter.Fiw(0, formatter.COLS, "The CLI passed {{light-gray}}--test.run=^%s${{/}} to those processes because it believes %s is the Test function that calls RunSpecs.  If it is not, processes 2..N ran no specs.  Set {{light-gray}}%s=1{{/}} to run without this filtering.\n\n", entrypoint, entrypoint, GoTestEntrypointEscapeHatchEnvVar))
 	}
 
 	command.AbortIfError("Failed to collect Go coverage data", goCoverDataErr)
 
 	if len(coverProfiles) > 0 {
 		if suite.HasProgrammaticFocus {
-			fmt.Fprintln(os.Stdout, "coverage: no coverfile was generated because specs are programmatically focused")
+			fmt.Fprintln(run.out.Stdout, "coverage: no coverfile was generated because specs are programmatically focused")
 		} else {
 			coverProfile := AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, suite, cliConfig, 0)
 			err := MergeAndCleanupCoverProfiles(coverProfiles, coverProfile)
@@ -399,15 +478,15 @@ func runParallel(suite TestSuite, execPrefix []string, env []string, ginkgoConfi
 			coverage, err := GetCoverageFromCoverProfile(coverProfile)
 			command.AbortIfError("Failed to compute coverage", err)
 			if coverage == 0 {
-				fmt.Fprintln(os.Stdout, "coverage: [no statements]")
+				fmt.Fprintln(run.out.Stdout, "coverage: [no statements]")
 			} else {
-				fmt.Fprintf(os.Stdout, "coverage: %.1f%% of statements\n", coverage)
+				fmt.Fprintf(run.out.Stdout, "coverage: %.1f%% of statements\n", coverage)
 			}
 		}
 	}
 	if len(blockProfiles) > 0 {
 		if suite.HasProgrammaticFocus {
-			fmt.Fprintln(os.Stdout, "no block profile was generated because specs are programmatically focused")
+			fmt.Fprintln(run.out.Stdout, "no block profile was generated because specs are programmatically focused")
 		} else {
 			blockProfile := AbsPathForGeneratedAsset(goFlagsConfig.BlockProfile, suite, cliConfig, 0)
 			err := MergeProfiles(blockProfiles, blockProfile)
@@ -416,7 +495,7 @@ func runParallel(suite TestSuite, execPrefix []string, env []string, ginkgoConfi
 	}
 	if len(cpuProfiles) > 0 {
 		if suite.HasProgrammaticFocus {
-			fmt.Fprintln(os.Stdout, "no cpu profile was generated because specs are programmatically focused")
+			fmt.Fprintln(run.out.Stdout, "no cpu profile was generated because specs are programmatically focused")
 		} else {
 			cpuProfile := AbsPathForGeneratedAsset(goFlagsConfig.CPUProfile, suite, cliConfig, 0)
 			err := MergeProfiles(cpuProfiles, cpuProfile)
@@ -425,7 +504,7 @@ func runParallel(suite TestSuite, execPrefix []string, env []string, ginkgoConfi
 	}
 	if len(memProfiles) > 0 {
 		if suite.HasProgrammaticFocus {
-			fmt.Fprintln(os.Stdout, "no mem profile was generated because specs are programmatically focused")
+			fmt.Fprintln(run.out.Stdout, "no mem profile was generated because specs are programmatically focused")
 		} else {
 			memProfile := AbsPathForGeneratedAsset(goFlagsConfig.MemProfile, suite, cliConfig, 0)
 			err := MergeProfiles(memProfiles, memProfile)
@@ -434,7 +513,7 @@ func runParallel(suite TestSuite, execPrefix []string, env []string, ginkgoConfi
 	}
 	if len(mutexProfiles) > 0 {
 		if suite.HasProgrammaticFocus {
-			fmt.Fprintln(os.Stdout, "no mutex profile was generated because specs are programmatically focused")
+			fmt.Fprintln(run.out.Stdout, "no mutex profile was generated because specs are programmatically focused")
 		} else {
 			mutexProfile := AbsPathForGeneratedAsset(goFlagsConfig.MutexProfile, suite, cliConfig, 0)
 			err := MergeProfiles(mutexProfiles, mutexProfile)
@@ -480,7 +559,7 @@ func collectGoCoverData(sharedDir string, privateDir string) error {
 	return firstErr
 }
 
-func runAfterRunHook(command string, noColor bool, suite TestSuite) {
+func runAfterRunHook(command string, noColor bool, suite TestSuite, out io.Writer) {
 	if command == "" {
 		return
 	}
@@ -500,10 +579,10 @@ func runAfterRunHook(command string, noColor bool, suite TestSuite) {
 
 	output, err := exec.Command(parts[0], parts[1:]...).CombinedOutput()
 	if err != nil {
-		fmt.Fprintln(formatter.ColorableStdOut, f.Fi(0, "{{red}}{{bold}}After-run-hook failed:{{/}}"))
-		fmt.Fprintln(formatter.ColorableStdOut, f.Fi(1, "{{red}}%s{{/}}", output))
+		fmt.Fprintln(out, f.Fi(0, "{{red}}{{bold}}After-run-hook failed:{{/}}"))
+		fmt.Fprintln(out, f.Fi(1, "{{red}}%s{{/}}", output))
 	} else {
-		fmt.Fprintln(formatter.ColorableStdOut, f.Fi(0, "{{green}}{{bold}}After-run-hook succeeded:{{/}}"))
-		fmt.Fprintln(formatter.ColorableStdOut, f.Fi(1, "{{green}}%s{{/}}", output))
+		fmt.Fprintln(out, f.Fi(0, "{{green}}{{bold}}After-run-hook succeeded:{{/}}"))
+		fmt.Fprintln(out, f.Fi(1, "{{green}}%s{{/}}", output))
 	}
 }

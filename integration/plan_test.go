@@ -3,10 +3,12 @@ package integration_test
 import (
 	"encoding/json"
 	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -18,9 +20,10 @@ var _ = Describe("Running a Plan with -plan", func() {
 		fm.MountFixture("plan")
 	})
 
-	// the output of a run, without what differs between two runs of the same specs
+	// the output of a run, without what differs between two runs of the same specs, and without a plan's banner and summary
 	normalized := func(session *gexec.Session) string {
 		out := regexp.MustCompile(`(?m)^Running plan .*\n`).ReplaceAllString(string(session.Out.Contents()), "")
+		out = regexp.MustCompile(`\nPlan ".*":\n(  .*\n)+`).ReplaceAllString(out, "")
 		for _, pattern := range []string{`[\d.]+ seconds`, `Random Seed: \d+`, `\[\d{10}\]`, `[\d.]+(µs|ms|s)\b`} {
 			out = regexp.MustCompile(pattern).ReplaceAllString(out, "<>")
 		}
@@ -97,12 +100,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 		})
 	})
 
-	Describe("running one suite at a time", func() {
-		It("refuses an entry that would run several suites side by side", func() {
-			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=side-by-side"))
-			Ω(output).Should(ContainSubstring(`plan "side-by-side": entry 1 selects 2 suites at procs 1 under max-procs 2; running suites side by side is not supported yet`))
-		})
-
+	Describe("suites that run one at a time", func() {
 		It("allows several suites when the entry's procs use all of max-procs", func() {
 			session := startGinkgo(fm.PathTo("plan"), "-plan=one", "-plan-proc-scale=2")
 			Eventually(session).Should(gexec.Exit(0))
@@ -122,6 +120,339 @@ var _ = Describe("Running a Plan with -plan", func() {
 
 			session = startGinkgo(fm.PathTo("plan"), "-plan=a", "-plan-proc-scale=0.1")
 			Eventually(session).Should(gexec.Exit(0))
+		})
+	})
+
+	Describe("a plan with several entries", func() {
+		// writePlan writes the plan "p".  Its probes log to probe.log, and it runs with --no-color unless it sets flags of its own.
+		writePlan := func(plan map[string]any) {
+			GinkgoHelper()
+			env, _ := plan["env"].(map[string]string)
+			if env == nil {
+				env = map[string]string{}
+			}
+			env["PROBE_LOG"] = fm.AbsPathTo("plan", "probe.log")
+			plan["env"] = env
+			if _, ok := plan["flags"]; !ok {
+				plan["flags"] = "--no-color"
+			}
+			content, err := json.Marshal(map[string]any{"plans": map[string]any{"p": plan}})
+			Ω(err).ShouldNot(HaveOccurred())
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", string(content))
+		}
+		entry := func(procs int, packages ...string) map[string]any {
+			return map[string]any{"packages": packages, "procs": procs}
+		}
+		alone := func(procs int, packages ...string) map[string]any {
+			e := entry(procs, packages...)
+			e["alone"] = true
+			return e
+		}
+		probe := func(name string) string { return "./probes/" + name }
+		probeLog := func() []string {
+			content, err := os.ReadFile(fm.PathTo("plan", "probe.log"))
+			if err != nil || strings.TrimSpace(string(content)) == "" {
+				return []string{}
+			}
+			return strings.Split(strings.TrimSpace(string(content)), "\n")
+		}
+		sentinel := func(name string) string { return fm.AbsPathTo("plan", name+".sentinel") }
+		release := func(name string) { fm.WriteFile("plan", name+".sentinel", "") }
+		// the binary a probe compiles to: once it exists, the probe is ready to start as soon as the plan lets it
+		compiled := func(name string) string { return fm.PathTo("plan", "probes", name, name+".test") }
+		stdout := func(session *gexec.Session) func() string {
+			return func() string { return string(session.Out.Contents()) }
+		}
+		summaryRow := func(suite string, procs int, result string) string {
+			return fmt.Sprintf(`(?m)^  %s +(\S.*\S +)?%d +([\d.]+(µs|ms|s)|-) +%s$`, regexp.QuoteMeta(suite), procs, regexp.QuoteMeta(result))
+		}
+
+		Describe("scheduling", func() {
+			It("runs suites side by side when their procs fit under max-procs", func() {
+				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_AWAIT": "start two", "PROBE_TWO_AWAIT": "start one"},
+					"run": []any{entry(1, probe("one"), probe("two"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(session, time.Minute).Should(gexec.Exit(0), "each probe waits for the other to start")
+				Ω(probeLog()).Should(ConsistOf("start one", "start two", "end one", "end two"))
+			})
+
+			It("starts nothing behind the head before the head starts, even a suite that would fit", func() {
+				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one")},
+					"run": []any{entry(1, probe("one")), entry(2, probe("two")), entry(1, probe("three"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(probeLog, time.Minute).Should(Equal([]string{"start one"}))
+				Eventually(compiled("three"), time.Minute).Should(BeAnExistingFile())
+				Consistently(probeLog, time.Second).Should(Equal([]string{"start one"}), "three fits beside one, but two is ahead of it and does not")
+				release("one")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(probeLog()).Should(Equal([]string{"start one", "end one", "start two", "end two", "start three", "end three"}))
+			})
+
+			It("starts an alone entry once nothing is running, and nothing beside it", func() {
+				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one"), "PROBE_TWO_HOLD": sentinel("two")},
+					"run": []any{entry(1, probe("one")), alone(1, probe("two")), entry(1, probe("three"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(probeLog, time.Minute).Should(Equal([]string{"start one"}))
+				Eventually(compiled("three"), time.Minute).Should(BeAnExistingFile())
+				Consistently(probeLog, time.Second).Should(Equal([]string{"start one"}), "two fits beside one, but is alone")
+				release("one")
+				Eventually(probeLog, time.Minute).Should(Equal([]string{"start one", "end one", "start two"}))
+				Consistently(probeLog, time.Second).Should(Equal([]string{"start one", "end one", "start two"}), "three fits beside two, but two is alone")
+				release("two")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(probeLog()).Should(Equal([]string{"start one", "end one", "start two", "end two", "start three", "end three"}))
+			})
+
+			It("runs the suites of an alone entry one after another", func() {
+				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one")},
+					"run": []any{alone(1, probe("one"), probe("two"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(probeLog, time.Minute).Should(Equal([]string{"start one"}))
+				Eventually(compiled("two"), time.Minute).Should(BeAnExistingFile())
+				Consistently(probeLog, time.Second).Should(Equal([]string{"start one"}))
+				release("one")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(probeLog()).Should(Equal([]string{"start one", "end one", "start two", "end two"}))
+			})
+
+			It("repeats the whole queue with --repeat", func() {
+				writePlan(map[string]any{"max-procs": 1, "run": []any{entry(1, probe("one")), entry(1, probe("two"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--repeat=1")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(probeLog()).Should(Equal([]string{"start one", "end one", "start two", "end two", "start one", "end one", "start two", "end two"}))
+				Ω(string(session.Out.Contents())).Should(ContainSubstring("This was attempt 1 of 2."))
+			})
+
+			It("shuffles suites only within their entries with --randomize-suites", func() {
+				writePlan(map[string]any{"max-procs": 1, "run": []any{entry(1, "./alpha", "./beta"), entry(1, probe("one"), probe("two"))}})
+				// the seed that swaps a pair
+				seed := int64(1)
+				for rand.New(rand.NewSource(seed)).Perm(2)[0] != 1 {
+					seed++
+				}
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--randomize-suites", fmt.Sprintf("--seed=%d", seed))
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?s)\n  \./beta .*\n  \./alpha .*\n  \./probes/two .*\n  \./probes/one `))
+			})
+		})
+
+		Describe("output", func() {
+			It("streams the earliest running suite, and holds the others' output until they stream", func() {
+				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one"), "PROBE_TWO_HOLD": sentinel("two")},
+					"run": []any{entry(1, probe("one"), probe("two"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(probeLog, time.Minute).Should(ConsistOf("start one", "start two"))
+				Eventually(stdout(session)).Should(ContainSubstring("one: started"))
+				Consistently(stdout(session), time.Second).ShouldNot(ContainSubstring("two: started"), "two is not the earliest running suite")
+				release("one")
+				Eventually(stdout(session), time.Minute).Should(ContainSubstring("two: started"))
+				Ω(probeLog()).ShouldNot(ContainElement("end two"), "two prints what it held as soon as it is the earliest running suite")
+				release("two")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				out := string(session.Out.Contents())
+				Ω(strings.Index(out, "one: finished")).Should(BeNumerically("<", strings.Index(out, "two: started")))
+			})
+
+			It("prints a suite that finishes while another streams whole, when it finishes", func() {
+				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one")},
+					"run": []any{entry(1, probe("one"), probe("two"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(probeLog, time.Minute).Should(ContainElement("end two"))
+				Eventually(stdout(session), time.Minute).Should(MatchRegexp(`\n\S+ Two Suite - 1/1 specs two: started\ntwo: finished\n`))
+				Ω(stdout(session)()).ShouldNot(ContainSubstring("one: finished"))
+				release("one")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?s)one: started\n.*Two Suite.*two: finished\n.*one: finished`))
+			})
+
+			It("closes with a summary of every suite: its flags, procs, time and result", func() {
+				writePlan(map[string]any{"max-procs": 2, "run": []any{
+					map[string]any{"packages": []string{"./alpha"}, "procs": 2, "flags": "--focus=pass"},
+					entry(1, "./beta"),
+				}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				out := string(session.Out.Contents())
+				Ω(out).Should(MatchRegexp(`\n\nPlan "p":\n  Suite +Flags +Procs +Time +Result\n`))
+				Ω(out).Should(MatchRegexp(`(?m)^  \./alpha +--focus=pass +2 +[\d.]+(µs|ms|s) +passed$`))
+				Ω(out).Should(MatchRegexp(summaryRow("./beta", 1, "passed")))
+				Ω(out).Should(MatchRegexp(`\n\nGinkgo ran 2 suites in .*\nTest Suite Passed\n$`))
+			})
+
+			It("merges every suite's report into one", func() {
+				writePlan(map[string]any{"max-procs": 2, "run": []any{entry(1, "./alpha"), entry(1, "./beta")}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--json-report=out.json", "--output-dir=reports")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(fm.ListDir("plan", "reports")).Should(Equal([]string{"out.json"}))
+				reports := fm.LoadJSONReports("plan", "reports/out.json")
+				Ω(reports).Should(HaveLen(2))
+				Ω([]string{reports[0].SuiteDescription, reports[1].SuiteDescription}).Should(Equal([]string{"Alpha Suite", "Beta Suite"}))
+			})
+		})
+
+		Describe("failure", func() {
+			// one fails once two is running, and two finishes once one has
+			failingPlan := map[string]any{"max-procs": 2,
+				"env": map[string]string{"PROBE_ONE_AWAIT": "start two", "PROBE_ONE_FAIL": "1", "PROBE_TWO_AWAIT": "end one"},
+				"run": []any{entry(1, probe("one"), probe("two")), entry(1, probe("three"))}}
+
+			It("stops starting suites at the first failure, lets running suites finish, and reports the rest as not run", func() {
+				writePlan(failingPlan)
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--json-report=out.json")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				Ω(probeLog()).Should(ConsistOf("start one", "start two", "end one", "end two"))
+				out := string(session.Out.Contents())
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/one", 1, "FAILED")))
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/two", 1, "passed")))
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/three", 1, "NOT RUN")))
+				Ω(out).Should(HaveSuffix("Test Suite Failed\n"))
+
+				reports := fm.LoadJSONReports("plan", "out.json")
+				Ω(reports).Should(HaveLen(3))
+				Ω(reports[2].SpecialSuiteFailureReasons).Should(ContainElement(ContainSubstring("prior suites failed")))
+			})
+
+			It("runs everything with --keep-going", func() {
+				writePlan(failingPlan)
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--keep-going")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				Ω(probeLog()).Should(ContainElements("start three", "end three"))
+				out := string(session.Out.Contents())
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/one", 1, "FAILED")))
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/three", 1, "passed")))
+			})
+
+			It("counts a compile failure as a failure", func() {
+				fm.WriteFile("plan", "probes/one/broken_test.go", "package one_test\n\nthis does not compile\n")
+				writePlan(map[string]any{"max-procs": 1, "run": []any{entry(1, probe("one")), entry(1, probe("two"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				out := string(session.Out.Contents())
+				Ω(out).Should(ContainSubstring("Failed to compile one"))
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/one", 1, "FAILED TO COMPILE")))
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/two", 1, "NOT RUN")))
+				Ω(probeLog()).Should(BeEmpty())
+
+				session = startGinkgo(fm.PathTo("plan"), "-plan=p", "--keep-going")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				Ω(string(session.Out.Contents())).Should(MatchRegexp(summaryRow("./probes/two", 1, "passed")))
+			})
+
+			It("fails just the suite that cannot start, and reports why", func() {
+				writePlan(map[string]any{"max-procs": 2, "run": []any{
+					map[string]any{"packages": []string{probe("one")}, "procs": 2, "flags": []string{"--exec=" + fm.AbsPathTo("plan", "no-such-program")}},
+					entry(1, probe("two")),
+				}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--keep-going", "--json-report=out.json")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				Ω(string(session.Err.Contents())).Should(ContainSubstring("Ginkgo could not run ./probes/one:"))
+				Ω(string(session.Err.Contents())).Should(ContainSubstring("Failed to start test suite through --exec program"))
+				out := string(session.Out.Contents())
+				Ω(out).Should(MatchRegexp(`(?m)^  \./probes/one +--exec=\S+ +2 +[\d.]+(µs|ms|s) +FAILED$`))
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/two", 1, "passed")))
+
+				reports := fm.LoadJSONReports("plan", "out.json")
+				Ω(reports).Should(HaveLen(2))
+				Ω(reports[0].SpecialSuiteFailureReasons).Should(ContainElement(ContainSubstring("Failed to start test suite")))
+			})
+		})
+
+		Describe("the deadline", func() {
+			It("fails the suites still queued once the --timeout deadline passes", func() {
+				writePlan(map[string]any{"max-procs": 1, "run": []any{entry(1, probe("one")), entry(1, probe("two"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--timeout=1ns", "--keep-going")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				out := string(session.Out.Contents())
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/one", 1, "NOT RUN: timeout elapsed")))
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/two", 1, "NOT RUN: timeout elapsed")))
+
+				session = startGinkgo(fm.PathTo("plan"), "-plan=p", "--timeout=1ns")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				out = string(session.Out.Contents())
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/one", 1, "NOT RUN: timeout elapsed")))
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/two", 1, "NOT RUN")), "the first suite to time out is a failure, which stops the rest")
+				Ω(probeLog()).Should(BeEmpty())
+			})
+
+			It("gives each suite that starts the time left", func() {
+				writePlan(map[string]any{"max-procs": 1, "env": map[string]string{"PROBE_ONE_TIMEOUT": "1", "PROBE_TWO_TIMEOUT": "1"},
+					"run": []any{entry(1, probe("one")), entry(1, probe("two"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--timeout=1h")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				timeouts := []time.Duration{}
+				for _, match := range regexp.MustCompile(`(one|two): timeout (\S+)`).FindAllStringSubmatch(string(session.Out.Contents()), -1) {
+					timeout, err := time.ParseDuration(match[2])
+					Ω(err).ShouldNot(HaveOccurred())
+					timeouts = append(timeouts, timeout)
+				}
+				Ω(timeouts).Should(HaveLen(2))
+				Ω(timeouts[0]).Should(BeNumerically("<", time.Hour))
+				Ω(timeouts[0]).Should(BeNumerically(">", 50*time.Minute))
+				Ω(timeouts[1]).Should(BeNumerically("<", timeouts[0]), "two starts after one has run, with less time left")
+			})
+		})
+
+		Describe("entries", func() {
+			It("runs each suite with its entry's env and flags, over the plan's", func() {
+				writePlan(map[string]any{"max-procs": 2, "flags": "--no-color -v", "env": map[string]string{"PLAN_FIXTURE_SHAPE": "circle"}, "run": []any{
+					map[string]any{"packages": []string{"./alpha"}, "procs": 1, "flags": "--focus=environment", "env": map[string]string{"PLAN_FIXTURE_COLOR": "red"}},
+					entry(1, "./beta"),
+				}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				out := string(session.Out.Contents())
+				Ω(out).Should(ContainSubstring(`environment: color="red" shape="circle"`))
+				Ω(out).Should(MatchRegexp(`(?s)Alpha Suite.*Ran 1 of 3 Specs`))
+				Ω(out).Should(MatchRegexp(`(?s)Beta Suite.*Ran 3 of 3 Specs`))
+			})
+
+			It("runs a package once, at the first entry that selects it", func() {
+				writePlan(map[string]any{"max-procs": 1, "flags": "--no-color --skip-package=everyproc,tagged,probes", "run": []any{entry(1, "./beta"), entry(1, "./...")}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				out := string(session.Out.Contents())
+				Ω(out).Should(ContainSubstring("Ginkgo ran 2 suites"))
+				Ω(out).Should(MatchRegexp(`\n  \./beta .*\n  \./alpha `))
+			})
+
+			It("refuses a package that a later entry names again", func() {
+				writePlan(map[string]any{"max-procs": 1, "run": []any{entry(1, "./alpha"), entry(1, "./alpha")}})
+				output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=p"))
+				Ω(output).Should(ContainSubstring(`plan "p": entry 2 selects "./alpha", but entry 1 through "./alpha" already selected it: a package runs once per plan`))
+			})
+
+			It("scales every entry to fit the machine, keeping suites side by side", func() {
+				writePlan(map[string]any{"max-procs": 4, "env": map[string]string{"PROBE_ONE_AWAIT": "start two", "PROBE_TWO_AWAIT": "start one"},
+					"run": []any{entry(2, probe("one"), probe("two"))}})
+				session := startWith(fm.PathTo("plan"), []string{"GOMAXPROCS=2"}, "-plan=p", "-plan-proc-scale=fit")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				out := string(session.Out.Contents())
+				Ω(out).Should(ContainSubstring("max-procs 2, scaled by 0.5 to fit this machine"))
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/one", 1, "passed")))
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/two", 1, "passed")))
+			})
+		})
+
+		Describe("the exit code", func() {
+			It("is 197 when a suite is programmatically focused, unless GINKGO_EDITOR_INTEGRATION is set", func() {
+				writePlan(map[string]any{"max-procs": 2, "run": []any{entry(1, "./alpha", probe("focused"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(session, time.Minute).Should(gexec.Exit(197))
+				Ω(string(session.Out.Contents())).Should(MatchRegexp(summaryRow("./probes/focused", 1, "passed, programmatically focused")))
+
+				session = startWith(fm.PathTo("plan"), []string{"GINKGO_EDITOR_INTEGRATION=true"}, "-plan=p")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+			})
+
+			It("is 1 when any suite fails, whatever else is focused", func() {
+				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_FAIL": "1"}, "run": []any{entry(1, probe("focused")), entry(1, probe("one"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--keep-going")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				out := string(session.Out.Contents())
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/focused", 1, "passed, programmatically focused")))
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/one", 1, "FAILED")))
+				Ω(out).ShouldNot(ContainSubstring("Detected Programmatic Focus"))
+			})
 		})
 	})
 
@@ -305,11 +636,6 @@ var _ = Describe("Running a Plan with -plan", func() {
 			Ω(output).Should(ContainSubstring("-plan=one chooses the packages itself, so it does not take package arguments (found ./alpha)"))
 		})
 
-		It("refuses a plan with more than one entry", func() {
-			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=two-entries"))
-			Ω(output).Should(ContainSubstring("plans with more than one entry are not supported yet"))
-		})
-
 		It("refuses refused flags in a plan's flags, at the line and column", func() {
 			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\n  \"a\": {\"max-procs\": 2, \"flags\": \"--race --procs=2\", \"run\": [{\"packages\": [\"./alpha\"], \"procs\": 1}]}\n}}")
 			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
@@ -397,14 +723,14 @@ var _ = Describe("Running a Plan with -plan", func() {
 
 	Describe("without -plan", func() {
 		It("ignores a .ginkgo/plans.jsonc, running exactly as it would without one", func() {
-			withFile := startGinkgo(fm.PathTo("plan"), "--no-color", "-r", "--skip-package=everyproc,tagged")
+			withFile := startGinkgo(fm.PathTo("plan"), "--no-color", "-r", "--skip-package=everyproc,tagged,probes")
 			Eventually(withFile).Should(gexec.Exit(0))
 			Ω(string(withFile.Out.Contents())).Should(ContainSubstring("Ginkgo ran 2 suites"))
 			Ω(string(withFile.Out.Contents())).ShouldNot(ContainSubstring("Running plan"))
 			Ω(string(withFile.Out.Contents())).ShouldNot(ContainSubstring("environment: color=\"green\""))
 
 			Ω(os.RemoveAll(fm.PathTo("plan", ".ginkgo"))).Should(Succeed())
-			withoutFile := startGinkgo(fm.PathTo("plan"), "--no-color", "-r", "--skip-package=everyproc,tagged")
+			withoutFile := startGinkgo(fm.PathTo("plan"), "--no-color", "-r", "--skip-package=everyproc,tagged,probes")
 			Eventually(withoutFile).Should(gexec.Exit(0))
 
 			Ω(normalized(withFile)).Should(Equal(normalized(withoutFile)))

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
+	"strings"
 
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
 	"github.com/onsi/ginkgo/v2/ginkgo/internal/planfile"
@@ -13,24 +15,36 @@ import (
 
 type selectedPlan struct {
 	name     string
-	entry    int
+	maxProcs int
+	// base is the run's configuration: the plan's flags under the typed ones.  The flags that apply to the whole run come from it.
+	base    planConfig
+	entries []*planEntry
+}
+
+// planConfig is the configuration that one set of layered flags makes
+type planConfig struct {
+	suiteConfig    types.SuiteConfig
+	reporterConfig types.ReporterConfig
+	cliConfig      types.CLIConfig
+	goFlagsConfig  types.GoFlagsConfig
+	seedWasSet     bool
+	succinctWasSet bool
+}
+
+type planEntry struct {
+	number   int
 	packages []string
 	procs    int
-	maxProcs int
+	alone    bool
 	env      []string
+	// flags are the entry's own flags, as written
+	flags string
+	planConfig
 }
 
-// checkRunsOneAtATime refuses an entry that would run suites side by side, which plans cannot do yet: the entry's suites run one after another,
-// so it needs either a single suite, or procs that use all of max-procs.
-func (p *selectedPlan) checkRunsOneAtATime(suites int) {
-	if suites > 1 && p.procs != p.maxProcs {
-		command.AbortWith("plan %q: entry %d selects %d suites at procs %d under max-procs %d; running suites side by side is not supported yet", p.name, p.entry, suites, p.procs, p.maxProcs)
-	}
-}
-
-// selectPlan carries out -plan: it layers the plan's flags under the typed ones, makes the plan's directory the working directory, and sets the entry's procs.
+// selectPlan carries out -plan: it layers the plan's flags under the typed ones, once for the run and once for each entry, and makes the plan's directory the working directory.
 // It returns nil when -plan was not typed.
-func selectPlan(flags types.GinkgoFlagSet, args []string, cliConfig *types.CLIConfig) *selectedPlan {
+func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.SuiteConfig, reporterConfig *types.ReporterConfig, cliConfig *types.CLIConfig, goFlagsConfig *types.GoFlagsConfig) *selectedPlan {
 	name := flags.Lookup("plan").Value.String()
 	scaleText := flags.Lookup("plan-proc-scale").Value.String()
 	if flags.WasSet("plan-proc-scale") && scaleText == "" {
@@ -67,22 +81,32 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, cliConfig *types.CLICo
 	if err != nil {
 		command.AbortWith("-plan=%s: %s", name, err)
 	}
-	if len(plan.Entries) > 1 {
-		command.AbortWith("-plan=%s: %s has %d run entries, but plans with more than one entry are not supported yet", name, path, len(plan.Entries))
-	}
-	entry := plan.Entries[0]
-
-	layers := plan.Layers
-	if entry.Layer != nil {
-		layers = append(layers, *entry.Layer)
-	}
-	if err := planlayers.Apply(flags, layers); err != nil {
-		command.AbortWith("-plan=%s: %s", name, err)
-	}
-
 	factor := plan.Apply(scale, runtime.GOMAXPROCS(0))
-	entry = plan.Entries[0]
-	cliConfig.Procs = entry.Procs
+
+	typed := planConfig{suiteConfig: *suiteConfig, reporterConfig: *reporterConfig, cliConfig: *cliConfig, goFlagsConfig: *goFlagsConfig}
+	layered := func(layers []planlayers.Layer) planConfig {
+		*suiteConfig, *reporterConfig, *cliConfig, *goFlagsConfig = typed.suiteConfig, typed.reporterConfig, typed.cliConfig, typed.goFlagsConfig
+		if err := planlayers.Apply(flags, layers); err != nil {
+			command.AbortWith("-plan=%s: %s", name, err)
+		}
+		return planConfig{suiteConfig: *suiteConfig, reporterConfig: *reporterConfig, cliConfig: *cliConfig, goFlagsConfig: *goFlagsConfig, seedWasSet: flags.WasSet("seed"), succinctWasSet: flags.WasSet("succinct")}
+	}
+
+	selected := &selectedPlan{name: name, maxProcs: plan.MaxProcs, base: layered(plan.Layers)}
+	for i, entry := range plan.Entries {
+		layers := plan.Layers
+		flagsText := ""
+		if entry.Layer != nil {
+			layers = append(slices.Clone(layers), *entry.Layer)
+			flagsText = entry.Layer.Flags
+			if entry.Layer.Args != nil {
+				flagsText = strings.Join(entry.Layer.Args, " ")
+			}
+		}
+		e := &planEntry{number: i + 1, packages: entry.Packages, procs: entry.Procs, alone: entry.Alone, env: entry.Env, flags: strings.TrimSpace(flagsText), planConfig: layered(layers)}
+		e.cliConfig.Procs = entry.Procs
+		selected.entries = append(selected.entries, e)
+	}
 
 	command.AbortIfError("Could not change to the plan's directory:", os.Chdir(plan.Dir))
 
@@ -94,5 +118,5 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, cliConfig *types.CLICo
 	}
 	fmt.Println(banner)
 
-	return &selectedPlan{name: name, entry: 1, packages: entry.Packages, procs: entry.Procs, maxProcs: plan.MaxProcs, env: entry.Env}
+	return selected
 }

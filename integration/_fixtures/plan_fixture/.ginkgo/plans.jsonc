@@ -29,6 +29,7 @@
       "flags": "--no-color",
       "run": [{"packages": ["./alpha"], "procs": 2}]
     },
+    // Two entries, one after the other.
     "two-entries": {
       "max-procs": 2,
       "run": [
@@ -36,6 +37,7 @@
         {"packages": ["./beta"], "procs": 1}
       ]
     },
+    // Two suites at once.
     "side-by-side": {
       "max-procs": 2,
       "run": [{"packages": ["./alpha", "./beta"], "procs": 1}]
@@ -46,7 +48,7 @@
     },
     "explicit-first": {
       "max-procs": 1,
-      "flags": "--no-color --skip-package=everyproc,tagged",
+      "flags": "--no-color --skip-package=everyproc,tagged,probes",
       "run": [{"packages": ["./alpha", "./..."], "procs": 1}]
     },
     "everyproc": {

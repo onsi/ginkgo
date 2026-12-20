@@ -1,0 +1,106 @@
+package internal
+
+import (
+	"bytes"
+	"io"
+	"sync"
+)
+
+// PlanOutput is the terminal that the suites of a plan share.  One suite at a time streams to it; the others hold what they print
+// until they finish or begin to stream, and then print it whole.
+type PlanOutput struct {
+	lock           sync.Mutex
+	stdout, stderr io.Writer
+	// midLine is set when what was last written to stdout did not end a line
+	midLine bool
+}
+
+func NewPlanOutput(stdout, stderr io.Writer) *PlanOutput {
+	return &PlanOutput{stdout: stdout, stderr: stderr}
+}
+
+// Stdout writes straight to the terminal's stdout, never in the middle of a suite's held output
+func (p *PlanOutput) Stdout() io.Writer {
+	return planTerminalWriter{plan: p}
+}
+
+func (p *PlanOutput) write(stderr bool, data []byte) (int, error) {
+	if stderr {
+		return p.stderr.Write(data)
+	}
+	if len(data) > 0 {
+		p.midLine = data[len(data)-1] != '\n'
+	}
+	return p.stdout.Write(data)
+}
+
+type planTerminalWriter struct {
+	plan *PlanOutput
+}
+
+func (w planTerminalWriter) Write(data []byte) (int, error) {
+	w.plan.lock.Lock()
+	defer w.plan.lock.Unlock()
+	return w.plan.write(false, data)
+}
+
+// PlanSuiteOutput is what one suite of a plan prints, held in order, stdout and stderr apart, until the suite streams
+type PlanSuiteOutput struct {
+	plan      *PlanOutput
+	lock      sync.Mutex
+	streaming bool
+	held      []heldWrite
+}
+
+type heldWrite struct {
+	stderr bool
+	data   []byte
+}
+
+func (p *PlanOutput) NewSuiteOutput() *PlanSuiteOutput {
+	return &PlanSuiteOutput{plan: p}
+}
+
+// SuiteOutput is where the suite prints everything: its processes' output, the CLI's report of it, and the CLI's diagnostics
+func (o *PlanSuiteOutput) SuiteOutput() SuiteOutput {
+	stdout, stderr := planSuiteStream{output: o}, planSuiteStream{output: o, stderr: true}
+	return SuiteOutput{Stdout: stdout, Stderr: stderr, ColorStdout: stdout, ColorStderr: stderr}
+}
+
+// Stream prints what the suite has held, once, starting on a line of its own, and passes everything it prints from then on straight through
+func (o *PlanSuiteOutput) Stream() {
+	o.lock.Lock()
+	defer o.lock.Unlock()
+	o.plan.lock.Lock()
+	defer o.plan.lock.Unlock()
+	if len(o.held) > 0 && o.plan.midLine {
+		o.plan.write(false, []byte("\n"))
+	}
+	for _, w := range o.held {
+		o.plan.write(w.stderr, w.data)
+	}
+	o.held = nil
+	o.streaming = true
+}
+
+type planSuiteStream struct {
+	output *PlanSuiteOutput
+	stderr bool
+}
+
+func (s planSuiteStream) Write(data []byte) (int, error) {
+	o := s.output
+	o.lock.Lock()
+	defer o.lock.Unlock()
+	if o.streaming {
+		o.plan.lock.Lock()
+		defer o.plan.lock.Unlock()
+		return o.plan.write(s.stderr, data)
+	}
+	if n := len(o.held); n > 0 && o.held[n-1].stderr == s.stderr {
+		o.held[n-1].data = append(o.held[n-1].data, data...)
+	} else {
+		o.held = append(o.held, heldWrite{stderr: s.stderr, data: bytes.Clone(data)})
+	}
+	return len(data), nil
+}

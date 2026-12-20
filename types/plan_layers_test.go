@@ -137,6 +137,15 @@ var _ = Describe("ApplyPlanLayers", func() {
 		Ω(flags.WasSet("focus")).Should(BeFalse())
 	})
 
+	It("layers afresh each time, forgetting what earlier layers set", func() {
+		typing("--focus=typed")
+		Ω(applyLayers([]planlayers.Layer{{Name: "entry 1", Flags: "--seed=17"}})).Should(Succeed())
+		Ω(applyLayers([]planlayers.Layer{{Name: "entry 2", Flags: "--succinct"}})).Should(Succeed())
+		Ω(flags.WasSet("seed")).Should(BeFalse())
+		Ω(flags.WasSet("succinct")).Should(BeTrue())
+		Ω(flags.WasSet("focus")).Should(BeTrue())
+	})
+
 	DescribeTable("refuses deprecated spellings in a plan, naming the replacement where there is one",
 		func(words string, message string) {
 			err := applyLayers([]planlayers.Layer{{Name: "plan", Flags: words}})

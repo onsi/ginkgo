@@ -27,7 +27,9 @@ type planSelection struct {
 // applyPlanLayers merges the layers, in order, and then the flags already parsed into f, which are the typed ones.
 // A flag a layer sets (as WasSet reports it) replaces the earlier layers' value: a list flag is replaced whole, and --x=false counts as setting x.
 // The merged values are written to f's bindings, and WasSet reports every flag that any layer set.
+// Each call layers afresh: WasSet forgets the flags that earlier calls' layers set.
 func (f GinkgoFlagSet) applyPlanLayers(layers []planlayers.Layer) error {
+	clear(f.layeredSet)
 	merged := newPlanLayerBindings()
 	touched := map[string]GinkgoFlag{}
 	names := map[string]bool{}

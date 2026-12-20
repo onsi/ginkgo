@@ -1,0 +1,364 @@
+package run
+
+import (
+	"fmt"
+	"math/rand"
+	"os"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/onsi/ginkgo/v2/formatter"
+	"github.com/onsi/ginkgo/v2/ginkgo/command"
+	"github.com/onsi/ginkgo/v2/ginkgo/internal"
+	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
+	"github.com/onsi/ginkgo/v2/types"
+)
+
+// planSuite is one suite in a plan's queue
+type planSuite struct {
+	suite    internal.TestSuite
+	entry    *planEntry
+	output   *internal.PlanSuiteOutput
+	started  time.Time
+	duration time.Duration
+}
+
+type planRunner struct {
+	plan             *selectedPlan
+	interruptHandler *interrupt_handler.InterruptHandler
+	additionalArgs   []string
+	terminal         *internal.PlanOutput
+}
+
+type planEventKind int
+
+const (
+	planEventCompiled planEventKind = iota
+	planEventCompilesDone
+	planEventFailing
+	planEventExited
+)
+
+type planEvent struct {
+	kind  planEventKind
+	idx   int
+	suite internal.TestSuite
+}
+
+func runPlan(plan *selectedPlan, flags types.GinkgoFlagSet, interruptHandler *interrupt_handler.InterruptHandler, additionalArgs []string) {
+	formatter.ApplyNoColor(plan.base.reporterConfig.NoColor)
+	r := &planRunner{
+		plan:             plan,
+		interruptHandler: interruptHandler,
+		additionalArgs:   additionalArgs,
+		terminal:         internal.NewPlanOutput(formatter.ColorableStdOut, formatter.ColorableStdErr),
+	}
+	r.vet()
+	r.run()
+}
+
+// vet checks and completes the run's configuration and each entry's, naming the entry for a problem only its flags have
+func (r *planRunner) vet() {
+	var errors []error
+	seen := map[string]bool{}
+	note := func(prefix string, errs ...error) {
+		for _, err := range errs {
+			if err != nil && !seen[err.Error()] {
+				seen[err.Error()] = true
+				errors = append(errors, fmt.Errorf("%s%w", prefix, err))
+			}
+		}
+	}
+	vet := func(prefix string, config *planConfig) {
+		var errs []error
+		config.cliConfig, config.goFlagsConfig, errs = types.VetAndInitializeCLIAndGoConfig(config.cliConfig, config.goFlagsConfig)
+		note(prefix, errs...)
+		note(prefix, internal.ResolveFocusFailures(&config.suiteConfig))
+	}
+	vet("", &r.plan.base)
+	for _, entry := range r.plan.entries {
+		vet(fmt.Sprintf("plan %q run entry %d: ", r.plan.name, entry.number), &entry.planConfig)
+	}
+	command.AbortIfErrors("Ginkgo detected configuration issues:", errors)
+}
+
+func (r *planRunner) run() {
+	defer internal.CleanupReportScratchDir()
+	base := &r.plan.base
+
+	queue := []*planSuite{}
+	skippedSuites := internal.TestSuites{}
+	selection := internal.NewPlanSelection()
+	filter := internal.NewBuildConstraintFilter(base.goFlagsConfig.Tags)
+	for _, entry := range r.plan.entries {
+		internal.VerifyPackagePathsExist(entry.packages)
+		suites, err := selection.Select(entry.number, entry.packages, entry.cliConfig, filter)
+		if err != nil {
+			command.AbortWith("plan %q: %s", r.plan.name, err)
+		}
+		skippedSuites = append(skippedSuites, suites.WithState(internal.TestSuiteStateSkippedByFilter)...)
+		for _, suite := range suites.WithoutState(internal.TestSuiteStateSkippedByFilter) {
+			queue = append(queue, &planSuite{suite: suite, entry: entry})
+		}
+	}
+	suites := planSuites(queue)
+	internal.AssignReportPrefixes(suites)
+	for i := range queue {
+		queue[i].suite = suites[i]
+	}
+
+	internal.VerifyCLIAndFrameworkVersion(suites)
+
+	if len(skippedSuites) > 0 {
+		fmt.Println("Will skip:")
+		for _, skippedSuite := range skippedSuites {
+			fmt.Println("  " + skippedSuite.Path)
+		}
+	}
+
+	if len(skippedSuites) > 0 && len(suites) == 0 {
+		command.AbortGracefullyWith("All tests skipped! Exiting...")
+	}
+
+	if len(suites) == 0 {
+		command.AbortWith("Found no test suites")
+	}
+
+	for _, entry := range r.plan.entries {
+		if len(suites) > 1 && !entry.succinctWasSet && entry.reporterConfig.Verbosity().LT(types.VerbosityLevelVerbose) {
+			entry.reporterConfig.Succinct = true
+		}
+	}
+
+	t := time.Now()
+	var endTime time.Time
+	if base.suiteConfig.Timeout > 0 {
+		endTime = t.Add(base.suiteConfig.Timeout)
+	}
+
+	iteration := 0
+	for {
+		seed := base.suiteConfig.RandomSeed
+		if !base.seedWasSet {
+			seed = time.Now().Unix()
+		}
+		for _, entry := range r.plan.entries {
+			if !entry.seedWasSet {
+				entry.suiteConfig.RandomSeed = seed
+			}
+		}
+		if base.cliConfig.RandomizeSuites {
+			queue = shuffledWithinEntries(queue, seed)
+		}
+
+		r.runQueue(queue, endTime)
+
+		if r.interruptHandler.Status().Interrupted() {
+			break
+		}
+		if planSuites(queue).CountWithState(internal.TestSuiteStateFailureStates...) > 0 {
+			if iteration > 0 {
+				fmt.Printf("\nTests failed on attempt #%d\n\n", iteration+1)
+			}
+			break
+		}
+
+		if base.cliConfig.UntilItFails {
+			fmt.Printf("\nAll tests passed...\nWill keep running them until they fail.\nThis was attempt #%d\n%s\n", iteration+1, orcMessage(iteration+1))
+		} else if base.cliConfig.Repeat > 0 && iteration < base.cliConfig.Repeat {
+			fmt.Printf("\nAll tests passed...\nThis was attempt %d of %d.\n", iteration+1, base.cliConfig.Repeat+1)
+		} else {
+			break
+		}
+		iteration += 1
+	}
+
+	suites = planSuites(queue)
+	internal.Cleanup(base.goFlagsConfig, suites...)
+
+	messages, err := internal.FinalizeProfilesAndReportsForSuites(suites, base.cliConfig, base.suiteConfig, base.reporterConfig, base.goFlagsConfig)
+	command.AbortIfError("could not finalize profiles:", err)
+	for _, message := range messages {
+		fmt.Println(message)
+	}
+
+	fmt.Fprint(formatter.ColorableStdOut, "\n"+planSummary(r.plan.name, queue, formatter.NewWithNoColorBool(base.reporterConfig.NoColor)))
+
+	fmt.Printf("\nGinkgo ran %d %s in %s\n", len(suites), internal.PluralizedWord("suite", "suites", len(suites)), time.Since(t))
+
+	if suites.CountWithState(internal.TestSuiteStateFailureStates...) == 0 {
+		if suites.AnyHaveProgrammaticFocus() && strings.TrimSpace(os.Getenv("GINKGO_EDITOR_INTEGRATION")) == "" {
+			fmt.Printf("Test Suite Passed\n")
+			fmt.Printf("Detected Programmatic Focus - setting exit status to %d\n", types.GINKGO_FOCUS_EXIT_CODE)
+			command.Abort(command.AbortDetails{ExitCode: types.GINKGO_FOCUS_EXIT_CODE})
+		} else {
+			fmt.Printf("Test Suite Passed\n")
+			command.Abort(command.AbortDetails{})
+		}
+	} else {
+		fmt.Printf("Test Suite Failed\n")
+		command.Abort(command.AbortDetails{ExitCode: 1})
+	}
+}
+
+// runQueue runs every suite in the queue once, as the plan's schedule says
+func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
+	base := &r.plan.base
+	suites := planSuites(queue)
+	scheduled := make([]internal.PlanScheduleSuite, len(queue))
+	for i, ps := range queue {
+		scheduled[i] = internal.PlanScheduleSuite{Procs: ps.entry.procs, Alone: ps.entry.alone}
+		ps.output = r.terminal.NewSuiteOutput()
+		ps.duration = 0
+	}
+	expired := func() bool { return !endTime.IsZero() && time.Until(endTime) <= 0 }
+	schedule := internal.NewPlanSchedule(r.plan.maxProcs, base.cliConfig.KeepGoing, expired, scheduled)
+
+	events := make(chan planEvent)
+	opc := internal.NewOrderedParallelCompiler(base.cliConfig.ComputedNumCompilers())
+	compiling := make(chan struct{})
+	var stopRequested atomic.Bool
+	stopped := false
+	stopCompiling := func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		stopRequested.Store(true)
+		select {
+		case <-compiling:
+			opc.StopAndDrain()
+		default:
+		}
+	}
+
+	// This goroutine makes every call to StartCompiling and Next.  The two must not run at once, and Next waits for the next suite to compile,
+	// which must never keep the loop below from handling a suite that exits.  After a stop it still takes every result, so that the binaries
+	// compiled before the stop are recorded and cleaned up.
+	go func() {
+		opc.StartCompiling(suites, base.goFlagsConfig, false, r.terminal.Stdout())
+		close(compiling)
+		if stopRequested.Load() {
+			opc.StopAndDrain()
+		}
+		for {
+			idx, suite := opc.Next()
+			if idx >= len(suites) {
+				events <- planEvent{kind: planEventCompilesDone}
+				return
+			}
+			events <- planEvent{kind: planEventCompiled, idx: idx, suite: suite}
+		}
+	}()
+
+	interrupted := r.interruptHandler.Status().Channel
+	if r.interruptHandler.Status().Interrupted() {
+		schedule.Interrupt()
+		interrupted = nil
+	}
+	live := -1
+	compilesDone := false
+	for !compilesDone || schedule.Running() > 0 {
+		var actions []internal.PlanAction
+		select {
+		case event := <-events:
+			switch event.kind {
+			case planEventCompilesDone:
+				compilesDone = true
+			case planEventCompiled:
+				queue[event.idx].suite = event.suite
+				actions = schedule.Compiled(event.idx, event.suite.State)
+			case planEventFailing:
+				actions = schedule.Failing(event.idx)
+			case planEventExited:
+				ps := queue[event.idx]
+				ps.suite = event.suite
+				ps.duration = time.Since(ps.started)
+				actions = schedule.Exited(event.idx, event.suite.State.Is(internal.TestSuiteStateFailureStates...))
+				if event.idx == live {
+					live = -1
+				} else {
+					ps.output.Stream()
+				}
+			}
+		case <-interrupted:
+			interrupted = nil
+			schedule.Interrupt()
+		}
+
+		for _, action := range actions {
+			if action.Start {
+				r.start(action.Suite, queue[action.Suite], endTime, events)
+			} else {
+				r.settle(queue[action.Suite], action.State)
+			}
+		}
+		if schedule.Stopped() {
+			stopCompiling()
+		}
+		if live == -1 {
+			for idx := range queue {
+				if schedule.IsRunning(idx) {
+					live = idx
+					queue[idx].output.Stream()
+					break
+				}
+			}
+		}
+	}
+}
+
+func (r *planRunner) start(idx int, ps *planSuite, endTime time.Time, events chan<- planEvent) {
+	entry := ps.entry
+	suiteConfig := entry.suiteConfig
+	if !endTime.IsZero() {
+		suiteConfig.Timeout = max(time.Until(endTime), time.Nanosecond)
+	}
+	suite, out := ps.suite, ps.output.SuiteOutput()
+	reporterConfig, cliConfig, goFlagsConfig := entry.reporterConfig, entry.cliConfig, r.plan.base.goFlagsConfig
+	ps.started = time.Now()
+	go func() {
+		failing := func() { events <- planEvent{kind: planEventFailing, idx: idx} }
+		suite = internal.RunCompiledSuiteInPlan(suite, suiteConfig, reporterConfig, cliConfig, goFlagsConfig, r.additionalArgs, entry.env, out, failing)
+		events <- planEvent{kind: planEventExited, idx: idx, suite: suite}
+	}()
+}
+
+// settle ends a suite that will not run, printing what the default run loop prints for it
+func (r *planRunner) settle(ps *planSuite, state internal.TestSuiteState) {
+	ps.suite.State = state
+	out := ps.output.SuiteOutput()
+	switch state {
+	case internal.TestSuiteStateSkippedDueToEmptyCompilation:
+		fmt.Fprintf(out.Stdout, "Skipping %s (no test files)\n", ps.suite.Path)
+	case internal.TestSuiteStateFailedToCompile:
+		fmt.Fprintln(out.Stdout, ps.suite.CompilationError.Error())
+	}
+	ps.output.Stream()
+}
+
+func planSuites(queue []*planSuite) internal.TestSuites {
+	suites := make(internal.TestSuites, len(queue))
+	for i, ps := range queue {
+		suites[i] = ps.suite
+	}
+	return suites
+}
+
+// shuffledWithinEntries shuffles the suites of each entry among themselves.  The entries keep their order.
+func shuffledWithinEntries(queue []*planSuite, seed int64) []*planSuite {
+	out := make([]*planSuite, 0, len(queue))
+	for start := 0; start < len(queue); {
+		end := start
+		for end < len(queue) && queue[end].entry == queue[start].entry {
+			end += 1
+		}
+		group := queue[start:end]
+		for _, i := range rand.New(rand.NewSource(seed)).Perm(len(group)) {
+			out = append(out, group[i])
+		}
+		start = end
+	}
+	return out
+}

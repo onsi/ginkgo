@@ -36,10 +36,10 @@ func BuildRunCommand() command.Command {
 		DocLink:       "running-specs",
 		Command: func(args []string, additionalArgs []string) {
 			formatter.ApplyNoColor(reporterConfig.NoColor)
-			selectedPlan := selectPlan(flags, args, &cliConfig)
-			if selectedPlan != nil {
-				args = selectedPlan.packages
-				formatter.ApplyNoColor(reporterConfig.NoColor)
+			// a plan runs in a loop of its own, so that a run without one stays exactly as it was
+			if plan := selectPlan(flags, args, &suiteConfig, &reporterConfig, &cliConfig, &goFlagsConfig); plan != nil {
+				runPlan(plan, flags, interruptHandler, additionalArgs)
+				return
 			}
 			var errors []error
 			cliConfig, goFlagsConfig, errors = types.VetAndInitializeCLIAndGoConfig(cliConfig, goFlagsConfig)
@@ -61,10 +61,6 @@ func BuildRunCommand() command.Command {
 
 				interruptHandler: interruptHandler,
 			}
-			if selectedPlan != nil {
-				runner.plan = selectedPlan
-				runner.suiteEnv = selectedPlan.env
-			}
 
 			runner.RunSpecs(args, additionalArgs)
 		},
@@ -78,27 +74,13 @@ type SpecRunner struct {
 	goFlagsConfig  types.GoFlagsConfig
 	flags          types.GinkgoFlagSet
 
-	plan *selectedPlan
-
-	// suiteEnv is added to the environment of each suite's processes, and only theirs: compilation does not see it
-	suiteEnv []string
-
 	interruptHandler *interrupt_handler.InterruptHandler
 }
 
 func (r *SpecRunner) RunSpecs(args []string, additionalArgs []string) {
 	defer internal.CleanupReportScratchDir()
 	internal.VerifyPackagePathsExist(args)
-	var suites internal.TestSuites
-	if r.plan == nil {
-		suites = internal.FindSuites(args, r.cliConfig, internal.NewBuildConstraintFilter(r.goFlagsConfig.Tags), true)
-	} else {
-		var err error
-		suites, err = internal.NewPlanSelection().Select(r.plan.entry, args, r.cliConfig, internal.NewBuildConstraintFilter(r.goFlagsConfig.Tags))
-		if err != nil {
-			command.AbortWith("plan %q: %s", r.plan.name, err)
-		}
-	}
+	suites := internal.FindSuites(args, r.cliConfig, internal.NewBuildConstraintFilter(r.goFlagsConfig.Tags), true)
 	skippedSuites := suites.WithState(internal.TestSuiteStateSkippedByFilter)
 	suites = suites.WithoutState(internal.TestSuiteStateSkippedByFilter)
 	internal.AssignReportPrefixes(suites)
@@ -118,10 +100,6 @@ func (r *SpecRunner) RunSpecs(args []string, additionalArgs []string) {
 
 	if len(suites) == 0 {
 		command.AbortWith("Found no test suites")
-	}
-
-	if r.plan != nil {
-		r.plan.checkRunsOneAtATime(len(suites))
 	}
 
 	if len(suites) > 1 && !r.flags.WasSet("succinct") && r.reporterConfig.Verbosity().LT(types.VerbosityLevelVerbose) {
@@ -188,7 +166,7 @@ OUTER_LOOP:
 				}
 			}
 
-			suites[suiteIdx] = internal.RunCompiledSuiteWithEnv(suites[suiteIdx], r.suiteConfig, r.reporterConfig, r.cliConfig, r.goFlagsConfig, additionalArgs, r.suiteEnv)
+			suites[suiteIdx] = internal.RunCompiledSuite(suites[suiteIdx], r.suiteConfig, r.reporterConfig, r.cliConfig, r.goFlagsConfig, additionalArgs)
 		}
 
 		if suites.CountWithState(internal.TestSuiteStateFailureStates...) > 0 {

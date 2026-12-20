@@ -5,7 +5,7 @@ import "github.com/onsi/ginkgo/v2/internal/parallel_support"
 type ParallelProc = parallelProc
 
 func StartParallelProc(suite TestSuite, execPrefix []string, number int, args []string, server parallel_support.Server, outputCaptureLimit int) *ParallelProc {
-	return startParallelProc(suite, execPrefix, nil, number, args, server, outputCaptureLimit)
+	return startParallelProc(suite, execPrefix, suiteRun{out: StandardSuiteOutput()}, number, args, server, outputCaptureLimit)
 }
 
 func (proc *parallelProc) Exited() chan struct{} { return proc.exited }

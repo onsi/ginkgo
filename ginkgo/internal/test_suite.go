@@ -66,6 +66,9 @@ type TestSuite struct {
 
 	// ReportOfVanishedPrimaryProc is the report of a parallel run in which process 1 exited without reporting the end of its suite, and so wrote no report
 	ReportOfVanishedPrimaryProc *types.Report
+
+	// RunError is why a plan's suite could not run to the end.  Such a suite has failed, and contributes no profiles.
+	RunError error
 }
 
 func (ts TestSuite) AbsPath() string {
@@ -159,6 +162,16 @@ func (ts TestSuites) WithoutState(states ...TestSuiteState) TestSuites {
 		}
 	}
 
+	return out
+}
+
+func (ts TestSuites) withoutRunErrors() TestSuites {
+	out := TestSuites{}
+	for _, suite := range ts {
+		if suite.RunError == nil {
+			out = append(out, suite)
+		}
+	}
 	return out
 }
 

@@ -83,7 +83,7 @@ func PathForMergedReport(reportName string, cliConfig types.CLIConfig) string {
 func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIConfig, suiteConfig types.SuiteConfig, reporterConfig types.ReporterConfig, goFlagsConfig types.GoFlagsConfig) ([]string, error) {
 	defer CleanupReportScratchDir()
 	messages := []string{}
-	suitesWithProfiles := suites.WithState(TestSuiteStatePassed, TestSuiteStateFailed) //anything else won't have actually run and generated a profile
+	suitesWithProfiles := suites.WithState(TestSuiteStatePassed, TestSuiteStateFailed).withoutRunErrors() //anything else won't have actually run and generated a profile
 
 	// merge cover profiles if need be
 	if goFlagsConfig.Cover && !cliConfig.KeepSeparateCoverprofiles {
@@ -177,6 +177,23 @@ func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIC
 
 		for _, format := range reportFormats {
 			format.GenerateFunc(report, AbsPathForGeneratedReport(format.ReportName, suite, cliConfig))
+		}
+	}
+
+	// A suite that could not run to the end may have written no report
+	for _, suite := range reportableSuites.WithState(TestSuiteStateFailed) {
+		if suite.RunError == nil {
+			continue
+		}
+		report := types.Report{
+			SuitePath:                  suite.AbsPath(),
+			SuiteConfig:                suiteConfig,
+			SpecialSuiteFailureReasons: []string{suite.RunError.Error()},
+		}
+		for _, format := range reportFormats {
+			if path := AbsPathForGeneratedReport(format.ReportName, suite, cliConfig); !FileExists(path) {
+				format.GenerateFunc(report, path)
+			}
 		}
 	}
 
