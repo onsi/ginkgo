@@ -31,10 +31,25 @@ func main() {
 		hangCommand = "test"
 	}
 	if hangOn := os.Getenv("CUSTOM_GO_HANG_ON"); hangOn != "" && args[0] == hangCommand && strings.Contains(strings.Join(args, " "), hangOn) {
+		if os.Getenv("CUSTOM_GO_HOLD_STDOUT") != "" {
+			holder := exec.Command("sleep", "3600")
+			holder.Stdout = os.Stdout
+			if err := holder.Start(); err != nil {
+				log.Fatal(err)
+			}
+		}
 		if err := os.WriteFile(os.Getenv("CUSTOM_GO_PID_FILE"), []byte(fmt.Sprint(os.Getpid())), 0666); err != nil {
 			log.Fatal(err)
 		}
-		time.Sleep(time.Minute)
+		if release := os.Getenv("CUSTOM_GO_HANG_UNTIL"); release != "" {
+			for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+				if _, err := os.Stat(release); err == nil {
+					break
+				}
+			}
+		} else {
+			time.Sleep(time.Minute)
+		}
 	}
 
 	goBinary := os.Getenv("CUSTOM_GO_REAL")

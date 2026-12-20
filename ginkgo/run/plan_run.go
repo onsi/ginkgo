@@ -100,6 +100,7 @@ func (r *planRunner) run() {
 		}
 		skippedSuites = append(skippedSuites, suites.WithState(internal.TestSuiteStateSkippedByFilter)...)
 		for _, suite := range suites.WithoutState(internal.TestSuiteStateSkippedByFilter) {
+			suite.SuiteConfig = &entry.suiteConfig
 			queue = append(queue, &planSuite{suite: suite, entry: entry})
 		}
 	}
@@ -271,9 +272,9 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 	// This goroutine makes every call to StartCompiling and Next.  The two must not run at once, and Next waits for the next suite to compile,
 	// which must never keep the loop below from handling a suite that exits.  After a stop it still takes every result, so that the binaries
 	// compiled before the stop are recorded and cleaned up.
+	opc.StopOnClose(interrupted(r.interruptHandler))
 	go func() {
 		opc.StartCompiling(suites, base.goFlagsConfig, false, r.terminal.Stdout())
-		opc.StopOnClose(r.interruptHandler.Status().Channel)
 		close(compiling)
 		if stopRequested.Load() {
 			opc.Stop()

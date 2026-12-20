@@ -384,6 +384,24 @@ var _ = Describe("Running a Plan with -plan", func() {
 				Ω(string(session.Out.Contents())).Should(MatchRegexp(summaryRow("./probes/two", 1, "passed")))
 			})
 
+			It("gives the reports it writes for suites that did not run their entry's configuration", func() {
+				fm.WriteFile("plan", "probes/one/broken_test.go", "package one_test\n\nthis does not compile\n")
+				writePlan(map[string]any{"max-procs": 1, "run": []any{
+					map[string]any{"packages": []string{probe("one")}, "procs": 1, "flags": []string{"--no-color", "--label-filter=one", "--seed=11"}},
+					map[string]any{"packages": []string{probe("two")}, "procs": 1, "flags": []string{"--no-color", "--label-filter=two", "--seed=17"}},
+				}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--json-report=out.json")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				reports := fm.LoadJSONReports("plan", "out.json")
+				Ω(reports).Should(HaveLen(2))
+				Ω(reports[0].SpecialSuiteFailureReasons).Should(ContainElement(ContainSubstring("Failed to compile one")))
+				Ω(reports[0].SuiteConfig.LabelFilter).Should(Equal("one"))
+				Ω(reports[0].SuiteConfig.RandomSeed).Should(Equal(int64(11)))
+				Ω(reports[1].SpecialSuiteFailureReasons).Should(ContainElement(ContainSubstring("prior suites failed")))
+				Ω(reports[1].SuiteConfig.LabelFilter).Should(Equal("two"))
+				Ω(reports[1].SuiteConfig.RandomSeed).Should(Equal(int64(17)))
+			})
+
 			It("fails just the suite that cannot start, and reports why", func() {
 				writePlan(map[string]any{"max-procs": 2, "run": []any{
 					map[string]any{"packages": []string{probe("one")}, "procs": 2, "flags": []string{"--exec=" + fm.AbsPathTo("plan", "no-such-program")}},
@@ -481,6 +499,22 @@ var _ = Describe("Running a Plan with -plan", func() {
 				Ω(reports[0].SuiteDescription).Should(Equal("Alpha Suite"))
 			})
 
+			It("never merges a coverprofile that a failed suite's earlier run left", func() {
+				wrapper := fm.AbsPathTo("plan", "fails.sh")
+				fm.WriteFile("plan", "fails.sh", "#!/bin/sh\nexit 1\n")
+				Ω(os.Chmod(wrapper, 0o755)).Should(Succeed())
+				fm.WriteFile("plan", "probes/one/coverprofile.out", "mode: set\ngithub.com/onsi/ginkgo/v2/integration/_fixtures/plan_fixture/probes/one/stale.go:1.1,2.2 1 1\n")
+				writePlan(map[string]any{"max-procs": 2, "run": []any{
+					map[string]any{"packages": []string{probe("one")}, "procs": 1, "flags": []string{"--exec=" + wrapper}},
+					entry(1, "./alpha"),
+				}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--cover", "--keep-going")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				Ω(string(session.Out.Contents())).Should(ContainSubstring("composite coverage"))
+				Ω(fm.ContentOf("plan", "coverprofile.out")).ShouldNot(ContainSubstring("stale.go"))
+				Ω(fm.PathTo("plan", "probes/one/coverprofile.out")).ShouldNot(BeAnExistingFile())
+			})
+
 			It("gives suites whose profiles would share a name in --output-dir distinct names", func() {
 				for _, pkg := range []string{"clash/x", "clash_x"} {
 					fm.MkEmpty(filepath.Join("plan", pkg))
@@ -514,6 +548,22 @@ var _ = Describe("Running a Plan with -plan", func() {
 				reports := fm.LoadJSONReports("plan", "out.json")
 				Ω(reports).Should(HaveLen(1))
 				Ω(reports[0].SpecialSuiteFailureReasons).Should(ConsistOf("Suite did not run because the run was interrupted"))
+			})
+		})
+
+		Describe("an interrupt while suites compile one by one", func() {
+			It("kills the compile, and ends by the signal", func() {
+				goBinary := fm.AbsPathTo("plan", "go.sh")
+				fm.WriteFile("plan", "go.sh", "#!/bin/sh\ntouch \"$PROBE_GO_COMPILING\"\nwhile true; do sleep 0.05; done\n")
+				Ω(os.Chmod(goBinary, 0o755)).Should(Succeed())
+				writePlan(map[string]any{"max-procs": 1, "run": []any{entry(1, "./alpha", "./beta")}})
+				session := startWith(fm.PathTo("plan"), []string{"GINKGO_GOBINARY=" + goBinary, "PROBE_GO_COMPILING=" + sentinel("compiling")}, "-plan=p")
+				Eventually(sentinel("compiling"), time.Minute).Should(BeAnExistingFile())
+				session.Interrupt()
+				Eventually(session, 20*time.Second).Should(gexec.Exit(130), "gexec reports death by SIGINT as 130")
+				out := string(session.Out.Contents())
+				Ω(out).Should(MatchRegexp(summaryRow("./alpha", 1, "NOT RUN")))
+				Ω(out).Should(MatchRegexp(summaryRow("./beta", 1, "NOT RUN")))
 			})
 		})
 

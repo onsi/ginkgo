@@ -46,8 +46,8 @@ func buildSpecs(args []string, cliConfig types.CLIConfig, goFlagsConfig types.Go
 	internal.VerifyCLIAndFrameworkVersion(suites)
 
 	opc := internal.NewOrderedParallelCompiler(cliConfig.ComputedNumCompilers())
-	opc.StartCompiling(suites, goFlagsConfig, true, os.Stdout)
 	opc.StopOnClose(interrupted())
+	opc.StartCompiling(suites, goFlagsConfig, true, os.Stdout)
 
 	for {
 		suiteIdx, suite := opc.Next()

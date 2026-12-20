@@ -53,6 +53,7 @@ func RunCompiledSuiteInPlan(suite TestSuite, ginkgoConfig types.SuiteConfig, rep
 	if suite.IsGinkgo {
 		removeReports(suite, reporterConfig, cliConfig)
 	}
+	removeCoverProfiles(suite, cliConfig, goFlagsConfig)
 	return runCompiledSuite(suite, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs, suiteRun{env: env, out: out, inPlan: true, launchFailed: launchFailed})
 }
 

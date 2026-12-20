@@ -119,6 +119,91 @@ var _ = Describe("Interrupting batched compilation", Label("build"), func() {
 		Entry("go env GOFLAGS, which decides its -ldflags", "env", "env GOFLAGS", "build", "-r", "--compilers=2", "--tags=batch_fixture"),
 	)
 
+	// startInGroup runs ginkgo in a process group of its own, which the spec kills once it is done
+	startInGroup := func(dir string, args ...string) *gexec.Session {
+		GinkgoHelper()
+		cmd := ginkgoCommand(dir, args...)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
+		Ω(err).ShouldNot(HaveOccurred())
+		DeferCleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+		return session
+	}
+	threeSIGTERMs := func(session *gexec.Session) {
+		for range 3 {
+			session.Signal(syscall.SIGTERM)
+			time.Sleep(250 * time.Millisecond)
+		}
+	}
+
+	DescribeTable("stops waiting, a while after the third interrupt, for the output that a leftover child of a go command it killed holds open",
+		func(command string, hang string) {
+			useGoOnPath("batch_compile")
+			GinkgoT().Setenv("CUSTOM_GO_HANG_COMMAND", command)
+			GinkgoT().Setenv("CUSTOM_GO_HOLD_STDOUT", "1")
+			pidFile := hangOn(hang)
+			session := startInGroup(fm.PathTo("batch_compile"), "-r", "--compilers=2")
+			pid := hungPid(pidFile)
+			threeSIGTERMs(session)
+			Eventually(session, 20*time.Second).Should(gexec.Exit(143), "gexec reports death by SIGTERM as 143")
+			Ω(syscall.Kill(pid, 0)).Should(MatchError(syscall.ESRCH))
+		},
+		Entry("a batched go test -c", "test", onlyInBatches),
+		Entry("the go list that describes a batch's suites", "list", "-json=ImportPath"),
+		Entry("the go env that decides whether suites compile in batches", "env", "-json"),
+	)
+
+	DescribeTable("ends a run interrupted while it checks the suites' Ginkgo version as interrupted, once the kill deadline has ended the check",
+		func(args ...string) {
+			if len(args) > 0 {
+				fm.MkEmpty(filepath.Join("batch_compile", ".ginkgo"))
+				fm.WriteFile("batch_compile", ".ginkgo/plans.jsonc", `{"plans": {"p": {"max-procs": 1, "run": [{"packages": ["./alpha", "./beta"], "procs": 1}]}}}`)
+			} else {
+				args = []string{"./alpha", "./beta"}
+			}
+			invocations := useGoOnPath("batch_compile")
+			GinkgoT().Setenv("CUSTOM_GO_HANG_COMMAND", "list")
+			pidFile := hangOn("-m github.com/onsi/ginkgo/v2")
+			session := startInGroup(fm.PathTo("batch_compile"), append([]string{"--no-color"}, args...)...)
+			pid := hungPid(pidFile)
+			threeSIGTERMs(session)
+			Eventually(session, 20*time.Second).Should(gexec.Exit(143), "gexec reports death by SIGTERM as 143")
+			Ω(syscall.Kill(pid, 0)).Should(MatchError(syscall.ESRCH))
+			Ω(session.Out).Should(gbytes.Say(`Ginkgo ran 0 of 2 suites in .* \(interrupted by SIGTERM\)`))
+			Ω(versionChecks(invocations)).Should(Equal(1), "no check starts once the run is interrupted")
+			Ω(compilations(invocations)).Should(BeEmpty())
+		},
+		Entry("in a run"),
+		Entry("in a plan", "-plan=p"),
+	)
+
+	DescribeTable("compiles nothing once interrupted before compilation starts",
+		func(args ...string) {
+			if len(args) > 0 {
+				fm.MkEmpty(filepath.Join("batch_compile", ".ginkgo"))
+				fm.WriteFile("batch_compile", ".ginkgo/plans.jsonc", `{"plans": {"p": {"max-procs": 1, "run": [{"packages": ["./alpha", "./beta"], "procs": 1}]}}}`)
+			} else {
+				args = []string{"./alpha", "./beta"}
+			}
+			invocations := useGoOnPath("batch_compile")
+			GinkgoT().Setenv("CUSTOM_GO_HANG_COMMAND", "list")
+			release := fm.AbsPathTo("batch_compile", "release")
+			GinkgoT().Setenv("CUSTOM_GO_HANG_UNTIL", release)
+			pidFile := hangOn("-m github.com/onsi/ginkgo/v2")
+			session := startInGroup(fm.PathTo("batch_compile"), append([]string{"--no-color"}, args...)...)
+			hungPid(pidFile)
+			session.Signal(syscall.SIGTERM)
+			// the CLI handles the signal on a goroutine of its own, and has nothing to show for it until the check returns
+			time.Sleep(time.Second)
+			fm.WriteFile("batch_compile", "release", "")
+			Eventually(session, 20*time.Second).Should(gexec.Exit(143), "gexec reports death by SIGTERM as 143")
+			Ω(session.Out).Should(gbytes.Say(`Ginkgo ran 0 of 2 suites in .* \(interrupted by SIGTERM\)`))
+			Ω(compilations(invocations)).Should(BeEmpty())
+		},
+		Entry("in a run"),
+		Entry("in a plan", "-plan=p"),
+	)
+
 	It("removes the binaries of suites it compiled but did not run when interrupted", func() {
 		GinkgoT().Setenv("BATCH_FIXTURE_HANG", "1")
 		cmd := ginkgoCommand(fm.PathTo("batch_compile"), "-r", "--compilers=2")
@@ -162,4 +247,10 @@ func hungPid(pidFile string) int {
 	pid, err := strconv.Atoi(string(content))
 	Ω(err).ShouldNot(HaveOccurred())
 	return pid
+}
+
+func versionChecks(invocations string) int {
+	content, err := os.ReadFile(invocations)
+	Ω(err).ShouldNot(HaveOccurred())
+	return strings.Count(string(content), "list -m github.com/onsi/ginkgo/v2\n")
 }

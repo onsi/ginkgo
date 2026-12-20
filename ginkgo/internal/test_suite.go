@@ -85,6 +85,9 @@ type TestSuite struct {
 	// AssetPrefix names a plan's suite's profiles and binary in --output-dir; NamespacedName when empty
 	AssetPrefix string
 
+	// SuiteConfig is a plan's suite's own configuration, which the reports the CLI writes for it carry; the run's when nil
+	SuiteConfig *types.SuiteConfig
+
 	// deferredProfiles merges the profiles of a suite that ran when the CLI was interrupted
 	deferredProfiles *deferredProfiles
 
@@ -114,6 +117,13 @@ func (ts TestSuite) NamespacedName() string {
 		return ts.PackageName
 	}
 	return name
+}
+
+func (ts TestSuite) suiteConfigOr(runConfig types.SuiteConfig) types.SuiteConfig {
+	if ts.SuiteConfig != nil {
+		return *ts.SuiteConfig
+	}
+	return runConfig
 }
 
 func (ts TestSuite) assetPrefix() string {

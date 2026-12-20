@@ -83,6 +83,20 @@ func removeReports(suite TestSuite, reporterConfig types.ReporterConfig, cliConf
 	}
 }
 
+// removeCoverProfiles removes the coverprofiles a suite is about to write, so that one left by an earlier run is never taken for its own.  A plain
+// Go test given an absolute --coverprofile writes to that path itself, which is not the suite's own.
+func removeCoverProfiles(suite TestSuite, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig) {
+	if !goFlagsConfig.Cover || !suite.IsGinkgo && filepath.IsAbs(goFlagsConfig.CoverProfile) {
+		return
+	}
+	os.Remove(AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, suite, cliConfig, 0))
+	if suite.IsGinkgo && cliConfig.ComputedProcs() > 1 {
+		for proc := 1; proc <= cliConfig.ComputedProcs(); proc++ {
+			os.Remove(AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, suite, cliConfig, proc))
+		}
+	}
+}
+
 func PathForMergedReport(reportName string, cliConfig types.CLIConfig) string {
 	if cliConfig.OutputDir != "" && !filepath.IsAbs(reportName) {
 		return filepath.Join(cliConfig.OutputDir, reportName)
@@ -241,7 +255,7 @@ func finalizeReports(suites TestSuites, cliConfig types.CLIConfig, suiteConfig t
 	for _, suite := range reportableSuites.WithState(TestSuiteStateFailedToCompile, TestSuiteStateFailedDueToTimeout, TestSuiteStateSkippedDueToPriorFailures, TestSuiteStateSkippedDueToEmptyCompilation, TestSuiteStateSkippedDueToInterrupt) {
 		report := types.Report{
 			SuitePath:      suite.AbsPath(),
-			SuiteConfig:    suiteConfig,
+			SuiteConfig:    suite.suiteConfigOr(suiteConfig),
 			SuiteSucceeded: false,
 		}
 		switch suite.State {
@@ -270,7 +284,7 @@ func finalizeReports(suites TestSuites, cliConfig types.CLIConfig, suiteConfig t
 		}
 		report := types.Report{
 			SuitePath:                  suite.AbsPath(),
-			SuiteConfig:                suiteConfig,
+			SuiteConfig:                suite.suiteConfigOr(suiteConfig),
 			SpecialSuiteFailureReasons: []string{suite.RunError.Error()},
 		}
 		for _, format := range reportFormats {
@@ -297,7 +311,7 @@ func finalizeReports(suites TestSuites, cliConfig types.CLIConfig, suiteConfig t
 			}
 			report := types.Report{
 				SuitePath:                  suite.AbsPath(),
-				SuiteConfig:                suiteConfig,
+				SuiteConfig:                suite.suiteConfigOr(suiteConfig),
 				SpecialSuiteFailureReasons: []string{INTERRUPTED_FAILURE_REASON},
 			}
 			for _, format := range reportFormats {

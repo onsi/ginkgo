@@ -3,6 +3,8 @@
 // It does what its CANCEL_<NAME>_* variables tell it to:
 //
 //	WAIT=1     run two specs that each wait to be interrupted, for at most 20 seconds, or for as long as WAIT says, as in WAIT=2s
+//	CLEANUP=d  have each waiting spec's cleanup take d, rather than 300ms
+//	FAIL=1     fail each spec
 //	LINGER=1   once the suite has run, ignore SIGINT and SIGTERM and stay running, beside a child that holds its stderr
 //	HOLD=1     leave behind a child that holds its stderr
 //	STALL=f    once the file f exists, ignore SIGINT and SIGTERM and stay running instead of running the suite; until then, create it and run
@@ -37,6 +39,9 @@ func Define(name string) func() {
 func specs(name string) {
 	for i := range 2 {
 		It(fmt.Sprintf("spec %d", i), func(ctx SpecContext) {
+			if setting(name, "FAIL") != "" {
+				Fail("told to fail")
+			}
 			wait := setting(name, "WAIT")
 			if wait == "" {
 				return
@@ -45,14 +50,19 @@ func specs(name string) {
 			if err != nil {
 				limit = 20 * time.Second
 			}
+			cleanup, err := time.ParseDuration(setting(name, "CLEANUP"))
+			if err != nil {
+				cleanup = 300 * time.Millisecond
+			}
 			DeferCleanup(func() {
 				// a second interrupt arriving now would skip what follows
-				time.Sleep(300 * time.Millisecond)
+				time.Sleep(cleanup)
 				record("cleanup %s", name)
 			})
 			if setting(name, "HOLD") != "" {
 				record("holding %s %d", name, holdStderr())
 			}
+			record("pid %s %d", name, os.Getpid())
 			record("start %s", name)
 			select {
 			case <-ctx.Done():

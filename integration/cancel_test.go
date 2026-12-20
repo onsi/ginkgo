@@ -174,6 +174,29 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		Entry("in parallel", MustPassRepeatedly(3), "--procs=2"),
 	)
 
+	It("runs cleanup on every process under --fail-fast when one ^C reaches a process after the abort it caused", func() {
+		session := startInGroup([]string{"CANCEL_A_WAIT=1", "CANCEL_A_CLEANUP=3s"}, "--procs=2", "--fail-fast", "./a")
+		awaitStart(2)
+		pids := map[int]int{}
+		for _, line := range lines() {
+			var pid, proc int
+			if _, err := fmt.Sscanf(line, "pid a %d %d", &pid, &proc); err == nil {
+				pids[proc] = pid
+			}
+		}
+		Ω(pids).Should(HaveLen(2))
+
+		// the ^C reaches process 1 first, whose interrupted spec fails and so aborts process 2 before the ^C reaches it and the CLI
+		Ω(syscall.Kill(pids[1], syscall.SIGINT)).Should(Succeed())
+		Eventually(count("interrupted a 2"), time.Minute).Should(Equal(1))
+		Ω(syscall.Kill(pids[2], syscall.SIGINT)).Should(Succeed())
+		session.Signal(syscall.SIGINT)
+
+		Ω(signaledBy(session)).Should(Equal(syscall.SIGINT))
+		cleanedUp(2)
+		Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("Second interrupt received"))
+	})
+
 	// thirdInterrupt sends the second and third SIGTERMs, and returns when it sent the third.  Signals that arrive together can merge into one, and
 	// nothing outside the CLI shows that it has counted one.
 	thirdInterrupt := func(session *gexec.Session) time.Time {
@@ -421,12 +444,10 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 			Eventually(compiling, time.Minute).Should(BeAnExistingFile())
 			if sig == syscall.SIGINT {
 				Ω(syscall.Kill(-session.Command.Process.Pid, syscall.SIGINT)).Should(Succeed())
-				Ω(signaledBy(session)).Should(Equal(sig))
 			} else {
 				session.Signal(sig)
-				time.Sleep(250 * time.Millisecond)
-				exitsSoonAfter(session, thirdInterrupt(session))
 			}
+			Ω(signaledBy(session)).Should(Equal(sig))
 
 			out := string(session.Out.Contents())
 			Ω(out).ShouldNot(ContainSubstring("Test Suite Passed"))
@@ -442,7 +463,7 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 				Ω(report.SpecialSuiteFailureReasons).Should(ConsistOf(notRunReason))
 			}
 		},
-		Entry("SIGTERMs to the CLI alone, whose third's deadline kills the compile", syscall.SIGTERM),
+		Entry("a SIGTERM to the CLI alone, which kills the compile", syscall.SIGTERM),
 		Entry("a ^C, which kills a compile, when suites compile one by one", syscall.SIGINT, "GINKGO_COMPILE_BATCH=0"),
 	)
 

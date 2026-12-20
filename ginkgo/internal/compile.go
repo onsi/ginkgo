@@ -132,10 +132,12 @@ type OrderedParallelCompiler struct {
 	numSuites          int
 	completionChannels []chan TestSuite
 
-	cancel      context.CancelFunc
-	cancelAll   context.CancelFunc
-	done        chan struct{}
-	interrupted bool
+	cancel       context.CancelFunc
+	cancelAll    context.CancelFunc
+	done         chan struct{}
+	interrupted  bool
+	stopOn       <-chan any
+	keepBinaries bool
 }
 
 func NewOrderedParallelCompiler(numCompilers int) *OrderedParallelCompiler {
@@ -150,27 +152,37 @@ func (opc *OrderedParallelCompiler) StartCompiling(suites TestSuites, goFlagsCon
 	opc.idx = 0
 	opc.numSuites = len(suites)
 	opc.completionChannels = make([]chan TestSuite, opc.numSuites)
+	opc.keepBinaries = goFlagsConfig.BinaryMustBePreserved()
 
 	if compilesInBatches(goFlagsConfig) {
 		opc.startBatchCompiling(suites, goFlagsConfig, preserveSymbols, compilerOutput)
 		return
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	opc.mutex.Lock()
+	opc.cancelAll = cancel
+	opc.mutex.Unlock()
+	finished := make(chan struct{})
+	opc.watchStopOn(finished)
 	toCompile := make(chan parallelSuiteBundle, opc.numCompilers)
+	wg := &sync.WaitGroup{}
 	for compiler := 0; compiler < opc.numCompilers; compiler++ {
-		go func() {
+		wg.Go(func() {
 			for bundle := range toCompile {
 				c, suite := bundle.compiled, bundle.suite
-				opc.mutex.Lock()
-				stopped := opc.stopped
-				opc.mutex.Unlock()
-				if !stopped {
-					suite = CompileSuite(suite, goFlagsConfig, preserveSymbols, compilerOutput)
+				if !opc.isStopped() {
+					suite = compileSuite(ctx, suite, goFlagsConfig, preserveSymbols, compilerOutput)
 				}
 				c <- suite
 			}
-		}()
+		})
 	}
+	go func() {
+		wg.Wait()
+		close(finished)
+		cancel()
+	}()
 
 	for idx, suite := range suites {
 		opc.completionChannels[idx] = make(chan TestSuite, 1)
@@ -209,7 +221,8 @@ func (opc *OrderedParallelCompiler) StopAndDrain() map[int]TestSuite {
 	failed := map[int]TestSuite{}
 	for idx := opc.idx; idx < opc.numSuites; idx++ {
 		suite := <-opc.completionChannels[idx]
-		if suite.State.Is(TestSuiteStateCompiled) && !suite.Precompiled {
+		// a profiling run keeps every binary it compiled, those it did not run included, as Cleanup does: they are what its profiles are read with
+		if suite.State.Is(TestSuiteStateCompiled) && !suite.Precompiled && !opc.keepBinaries {
 			os.Remove(suite.PathToCompiledTest)
 		}
 		if suite.State.Is(TestSuiteStateFailedToCompile) {
@@ -236,22 +249,37 @@ func (opc *OrderedParallelCompiler) stop() {
 	}
 }
 
-// StopOnClose stops batched compilation when c closes before compilation is over, failing the suites it did not compile.
+// StopOnClose has the next StartCompiling stop compilation, killing the compiles it finds running, when c closes before compilation is
+// over.  A c that is closed already stops it as it starts.  Batched compilation fails the suites it did not compile.
 func (opc *OrderedParallelCompiler) StopOnClose(c <-chan any) {
-	done := opc.done
-	if done == nil {
+	opc.stopOn = c
+}
+
+func (opc *OrderedParallelCompiler) watchStopOn(finished <-chan struct{}) {
+	c := opc.stopOn
+	if c == nil {
 		return
+	}
+	select {
+	case <-c:
+		opc.interrupt()
+		return
+	default:
 	}
 	go func() {
 		select {
 		case <-c:
-			opc.mutex.Lock()
-			opc.interrupted = true
-			cancelAll := opc.cancelAll
-			opc.mutex.Unlock()
-			opc.stop()
-			cancelAll()
-		case <-done:
+			opc.interrupt()
+		case <-finished:
 		}
 	}()
+}
+
+func (opc *OrderedParallelCompiler) interrupt() {
+	opc.mutex.Lock()
+	opc.interrupted = true
+	cancelAll := opc.cancelAll
+	opc.mutex.Unlock()
+	opc.stop()
+	cancelAll()
 }

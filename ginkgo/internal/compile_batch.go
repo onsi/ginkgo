@@ -194,7 +194,7 @@ func describeSuites(ctx context.Context, root string, suites []*batchSuite, goFl
 		}
 		cmd := exec.CommandContext(ctx, "go", args...)
 		cmd.Dir = root
-		output, err := cmd.Output()
+		output, err := childOutput(cmd, false)
 		if err != nil {
 			return nil, suites
 		}
@@ -289,7 +289,7 @@ func noTestFilesPackages(output string) (map[string]bool, string) {
 func compileBatch(ctx context.Context, root string, batch []*batchSuite, args []string, outDir string, compilerOutput io.Writer) (done []*batchSuite, retry []*batchSuite) {
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = root
-	output, runErr := cmd.CombinedOutput()
+	output, runErr := childOutput(cmd, true)
 	if ctx.Err() != nil {
 		return nil, batch
 	}
@@ -404,7 +404,7 @@ type goEnv struct {
 
 func readGoEnv(ctx context.Context) (goEnv, bool) {
 	env := goEnv{}
-	output, err := exec.CommandContext(ctx, "go", "env", "-json", "GOFLAGS", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS").Output()
+	output, err := childOutput(exec.CommandContext(ctx, "go", "env", "-json", "GOFLAGS", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS"), false)
 	if err != nil || json.Unmarshal(output, &env) != nil {
 		return env, false
 	}
@@ -472,6 +472,7 @@ func (opc *OrderedParallelCompiler) startBatchCompiling(suites TestSuites, goFla
 	opc.cancelAll = cancel
 	opc.mutex.Unlock()
 	opc.done = make(chan struct{})
+	opc.watchStopOn(opc.done)
 	slots := make(chan struct{}, max(opc.numCompilers, 1))
 	wg := &sync.WaitGroup{}
 

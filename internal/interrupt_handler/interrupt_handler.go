@@ -80,7 +80,8 @@ func NewInterruptHandler(client parallel_support.Client, signals ...os.Signal) *
 }
 
 // NewInterruptHandlerWithLifeline also follows the CLI's interrupts on lifeline, which may be nil, and closes it once stopped.  Its level is the
-// larger of the number of signals it received and the CLI's count, so a signal that reaches both this process and the CLI counts once.
+// largest of the number of signals it received, the CLI's count and one for another process's abort, so a signal that reaches both this process
+// and the CLI counts once.
 func NewInterruptHandlerWithLifeline(client parallel_support.Client, lifeline *Lifeline, signals ...os.Signal) *InterruptHandler {
 	if len(signals) == 0 {
 		signals = []os.Signal{os.Interrupt, syscall.SIGTERM}
@@ -176,8 +177,9 @@ func (handler *InterruptHandler) registerForInterrupts() {
 
 			handler.lock.Lock()
 			oldLevel := handler.level
-			// an abort by another process is an interrupt of its own, so a signal after it raises the level again
-			handler.level = InterruptLevel(min(max(signals, lifelineCount)+aborted, int(InterruptLevelBailOut)))
+			// an abort counts as one interrupt from another source, not as one more: under --fail-fast the spec a ^C interrupts aborts the other
+			// processes, which may see that abort before the same ^C reaches them
+			handler.level = InterruptLevel(min(max(signals, lifelineCount, aborted), int(InterruptLevelBailOut)))
 			if interruptCause != InterruptCauseInvalid {
 				handler.cause = interruptCause
 			} else if handler.level != oldLevel {

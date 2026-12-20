@@ -429,6 +429,15 @@ var _ = Describe("Profiling Specs", MarkSlow, func() {
 			),
 		)
 
+		It("keeps the binary of a suite that a prior failure kept from running", func() {
+			fm.MountFixture("cancel")
+			GinkgoT().Setenv("CANCEL_A_FAIL", "1")
+			session := startGinkgo(fm.PathTo("cancel"), "--no-color", "--cpuprofile=cpu.out", "./a", "./b")
+			Eventually(session).Should(gexec.Exit(1))
+			Ω(fm.PathTo("cancel", "a", "a.test")).Should(BeAnExistingFile())
+			Ω(fm.PathTo("cancel", "b", "b.test")).Should(BeAnExistingFile())
+		})
+
 		Context("when profiling a precompiled binary and output-dir is set", func() {
 			It("copies (not moves) the binary to output-dir", func() {
 				Eventually(startGinkgo(fm.PathTo("profile"), "build", "-r")).Should(gexec.Exit(0))

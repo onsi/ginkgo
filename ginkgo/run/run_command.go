@@ -125,8 +125,8 @@ OUTER_LOOP:
 		}
 
 		opc := internal.NewOrderedParallelCompiler(r.cliConfig.ComputedNumCompilers())
+		opc.StopOnClose(interrupted(r.interruptHandler))
 		opc.StartCompiling(suites, r.goFlagsConfig, false, os.Stdout)
-		opc.StopOnClose(r.interruptHandler.Status().Channel)
 
 	SUITE_LOOP:
 		for {
@@ -236,6 +236,17 @@ OUTER_LOOP:
 		fmt.Printf("Test Suite Failed\n")
 		command.Abort(command.AbortDetails{ExitCode: 1})
 	}
+}
+
+// interrupted closes at handler's first interrupt, and is closed already if that has happened
+func interrupted(handler *interrupt_handler.InterruptHandler) <-chan any {
+	status := handler.Status()
+	if !status.Interrupted() {
+		return status.Channel
+	}
+	closed := make(chan any)
+	close(closed)
+	return closed
 }
 
 func orcMessage(iteration int) string {

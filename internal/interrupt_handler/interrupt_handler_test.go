@@ -171,6 +171,21 @@ var _ = Describe("InterruptHandler", func() {
 			Ω(status.Level).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
 		})
 
+		It("counts an abort followed by its own signal as one interrupt, so that a ^C that another process sees first still runs cleanup", func() {
+			client.PostAbort()
+			Eventually(func() interrupt_handler.InterruptLevel { return interruptHandler.Status().Level }).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
+
+			status := interruptHandler.Status()
+			trigger()
+			Consistently(status.Channel, 200*time.Millisecond).ShouldNot(BeClosed())
+			Ω(interruptHandler.Status().Level).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
+
+			trigger()
+			Eventually(status.Channel).Should(BeClosed())
+			Ω(interruptHandler.Status().Level).Should(Equal(interrupt_handler.InterruptLevelReportOnly))
+			Ω(interruptHandler.Status().Cause).Should(Equal(interrupt_handler.InterruptCauseSignal))
+		})
+
 		It("doesn't just rely on the ABORT_POLLING_INTERVAL timer to report that the interrupt has happened", func() {
 			client.PostAbort()
 			Ω(interruptHandler.Status().Cause).Should(Equal(interrupt_handler.InterruptCauseAbortByOtherProcess))

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/onsi/ginkgo/v2/formatter"
+	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
@@ -26,9 +27,12 @@ func VerifyCLIAndFrameworkVersion(suites TestSuites) {
 			continue
 		}
 
+		if cliInterruptLevel() > interrupt_handler.InterruptLevelUninterrupted {
+			return
+		}
 		cmd := exec.Command("go", "list", "-m", "github.com/onsi/ginkgo/v2")
 		cmd.Dir = suite.Path
-		output, err := cmd.CombinedOutput()
+		output, err := childOutput(cmd, true)
 		if err != nil {
 			continue
 		}
@@ -44,6 +48,10 @@ func VerifyCLIAndFrameworkVersion(suites TestSuites) {
 		if cliVersion != libraryVersion {
 			mismatches[libraryVersion] = append(mismatches[libraryVersion], suite.PackageName)
 		}
+	}
+
+	if cliInterruptLevel() > interrupt_handler.InterruptLevelUninterrupted {
+		return
 	}
 
 	if len(v1Packages) > 0 {
