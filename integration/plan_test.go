@@ -1408,6 +1408,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 			Eventually(session).Should(gexec.Exit(0))
 			Ω(string(session.Out.Contents())).Should(ContainSubstring("-plan-proc-scale"))
 			Ω(strings.Join(strings.Fields(string(session.Out.Contents())), " ")).Should(ContainSubstring("searching no higher than the root of the Go module"))
+			Ω(strings.Join(strings.Fields(string(session.Out.Contents())), " ")).Should(ContainSubstring("so -plan refuses package arguments, -r, -p, --procs, --nodes, --fd and --execution-trace."))
 		})
 	})
 })

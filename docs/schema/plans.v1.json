@@ -81,7 +81,7 @@
       }
     },
     "flags": {
-      "description": "Ginkgo flags, one argument per element, as a shell would hand them to ginkgo: a value with spaces is one element (\"--label-filter=!a && !b\"), and a flag and its value may be two (\"--repeat\", \"40\").  --exec splits its own value into a program and arguments, as it does when typed.  -r, -p, --procs, --nodes and --fd, and positional words, are errors, and -plan and -plan-proc-scale can only be typed.  Deprecated spellings (--failFast) and removed flags (--progress) are errors too: write the current name (--fail-fast).",
+      "description": "Ginkgo flags, one argument per element, as a shell would hand them to ginkgo: a value with spaces is one element (\"--label-filter=!a && !b\"), and a flag and its value may be two (\"--repeat\", \"40\").  --exec splits its own value into a program and arguments, as it does when typed.  -r, -p, --procs, --nodes, --fd and --execution-trace, and positional words, are errors, and -plan and -plan-proc-scale can only be typed.  Deprecated spellings (--failFast) and removed flags (--progress) are errors too: write the current name (--fail-fast).",
       "type": "array",
       "items": {"type": "string"}
     },
