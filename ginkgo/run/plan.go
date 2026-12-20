@@ -68,7 +68,7 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 	name := flags.Lookup("plan").Value.String()
 	scaleText := flags.Lookup("plan-proc-scale").Value.String()
 	if flags.WasSet("plan-proc-scale") && scaleText == "" {
-		command.AbortWith("-plan-proc-scale needs a number greater than 0, or \"fit\"")
+		command.AbortWith("-plan-proc-scale needs a number greater than 0, \"fit\", or max-procs:N")
 	}
 	if !flags.WasSet("plan") {
 		if scaleText != "" {
@@ -165,6 +165,8 @@ func planBanner(name string, plan *planfile.Resolved, scale planfile.Scale, fact
 	if factor != 1 {
 		if scale.Fit {
 			banner += fmt.Sprintf(", scaled by %.3g to fit this machine", factor)
+		} else if scale.MaxProcs > 0 {
+			banner += fmt.Sprintf(" (asked for with max-procs:%d, scaled by %.3g)", scale.MaxProcs, factor)
 		} else {
 			banner += fmt.Sprintf(", scaled by %.3g", factor)
 		}

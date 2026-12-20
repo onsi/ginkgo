@@ -1082,6 +1082,29 @@ var _ = Describe("Running a Plan with -plan", func() {
 			}
 		})
 
+		It("sets max-procs to N with max-procs:N, scaling every entry by N over the plan's max-procs", func() {
+			session := startGinkgo(fm.PathTo("plan"), "-plan=wide", "-plan-proc-scale=max-procs:2")
+			Eventually(session).Should(gexec.Exit(0))
+			out := string(session.Out.Contents())
+			Ω(out).Should(ContainSubstring("Running in parallel across 2 processes"))
+			Ω(out).Should(ContainSubstring("max-procs 2 (asked for with max-procs:2, scaled by 0.5)\n  ./alpha 2\n"))
+		})
+
+		It("scales up when max-procs:N asks for more than the plan has", func() {
+			session := startGinkgo(fm.PathTo("plan"), "-plan=wide", "-plan-proc-scale=max-procs:8")
+			Eventually(session).Should(gexec.Exit(0))
+			out := string(session.Out.Contents())
+			Ω(out).Should(ContainSubstring("Running in parallel across 8 processes"))
+			Ω(out).Should(ContainSubstring("max-procs 8 (asked for with max-procs:8, scaled by 2)\n  ./alpha 8\n"))
+		})
+
+		It("refuses a max-procs:N whose N is not a positive whole number", func() {
+			for _, text := range []string{"max-procs:0", "max-procs:2.5", "max-procs:"} {
+				output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=wide", "-plan-proc-scale="+text))
+				Ω(output).Should(ContainSubstring("-plan-proc-scale=max-procs:N needs N to be a whole number from 1 to 1048576"))
+			}
+		})
+
 		It("keeps at least one proc", func() {
 			session := startGinkgo(fm.PathTo("plan"), "-plan=wide", "-plan-proc-scale=0.01")
 			Eventually(session).Should(gexec.Exit(0))
@@ -1105,13 +1128,13 @@ var _ = Describe("Running a Plan with -plan", func() {
 
 		It("refuses a scale that is not a positive number or fit", func() {
 			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=wide", "-plan-proc-scale=0"))
-			Ω(output).Should(ContainSubstring(`-plan-proc-scale must be a number greater than 0, or "fit"`))
+			Ω(output).Should(ContainSubstring(`-plan-proc-scale must be a number greater than 0, "fit", or max-procs:N for a whole number N, but was "0"`))
 		})
 
 		It("refuses an empty scale, with or without -plan", func() {
 			for _, args := range [][]string{{"-plan=one", "-plan-proc-scale="}, {"-plan-proc-scale="}} {
 				output := failureOutput(startGinkgo(fm.PathTo("plan"), args...))
-				Ω(output).Should(ContainSubstring(`-plan-proc-scale needs a number greater than 0, or "fit"`))
+				Ω(output).Should(ContainSubstring(`-plan-proc-scale needs a number greater than 0, "fit", or max-procs:N`))
 			}
 		})
 

@@ -162,6 +162,8 @@ type Scale struct {
 	// Fit means the factor is min(1, GOMAXPROCS / max-procs)
 	Fit    bool
 	Factor float64
+	// MaxProcs is N when the scale was typed as max-procs:N: the factor is N over the plan's max-procs
+	MaxProcs int
 
 	// ratio is Factor as typed, as an exact fraction, so that halves round up whatever the float says
 	ratio *big.Rat
@@ -174,9 +176,16 @@ func ParseScale(text string) (Scale, error) {
 	if text == "fit" {
 		return Scale{Given: true, Fit: true}, nil
 	}
+	if digits, ok := strings.CutPrefix(text, "max-procs:"); ok {
+		n, err := strconv.Atoi(digits)
+		if err != nil || digits != strconv.Itoa(n) || n < 1 || n > MaxProcsLimit {
+			return Scale{}, fmt.Errorf("-plan-proc-scale=max-procs:N needs N to be a whole number from 1 to %d, but was %q", MaxProcsLimit, text)
+		}
+		return Scale{Given: true, MaxProcs: n}, nil
+	}
 	factor, err := strconv.ParseFloat(text, 64)
 	if err != nil || !(factor > 0) || math.IsInf(factor, 0) {
-		return Scale{}, fmt.Errorf(`-plan-proc-scale must be a number greater than 0, or "fit", but was %q`, text)
+		return Scale{}, fmt.Errorf(`-plan-proc-scale must be a number greater than 0, "fit", or max-procs:N for a whole number N, but was %q`, text)
 	}
 	ratio, ok := new(big.Rat).SetString(text)
 	if !ok {
@@ -197,6 +206,11 @@ func (r *Resolved) Apply(scale Scale, gomaxprocs int) float64 {
 		return scaleByRatio(procs, scale.ratio)
 	}
 	factor := scale.Factor
+	if scale.MaxProcs > 0 {
+		ratio := big.NewRat(int64(scale.MaxProcs), int64(r.MaxProcs))
+		factor, _ = ratio.Float64()
+		scaled = func(procs int) int { return scaleByRatio(procs, ratio) }
+	}
 	if scale.Fit {
 		maxProcs := r.MaxProcs
 		factor = math.Min(1, float64(gomaxprocs)/float64(maxProcs))

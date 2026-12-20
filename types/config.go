@@ -618,8 +618,8 @@ var GinkgoCLIRunAndWatchFlags = GinkgoFlags{
 var ginkgoCLIPlanFlags = GinkgoFlags{
 	{KeyPath: "X.Plan", Name: "plan", planScope: scopeTypedOnly, SectionKey: "multiple-suites", UsageArgument: "name",
 		Usage: "Run the named plan from the .ginkgo/plans.jsonc found in this directory or the closest parent, searching no higher than the root of the Go module (or of the go.work workspace).  The plan chooses the packages and the number of procs, so -plan refuses package arguments, -r, -p, --procs, --nodes and --fd.  Other flags may be typed alongside it and win over the plan's own."},
-	{KeyPath: "X.ProcScale", Name: "plan-proc-scale", planScope: scopeTypedOnly, SectionKey: "multiple-suites", UsageArgument: "factor or fit",
-		Usage: "With -plan, multiply the plan's max-procs and every entry's procs by this factor (a number greater than 0), rounding each result and keeping at least 1.  'fit' scales by the smaller of 1 and this machine's GOMAXPROCS divided by the plan's max-procs, so a plan never asks for more procs than the machine has."},
+	{KeyPath: "X.ProcScale", Name: "plan-proc-scale", planScope: scopeTypedOnly, SectionKey: "multiple-suites", UsageArgument: "factor, fit or max-procs:N",
+		Usage: "With -plan, multiply the plan's max-procs and every entry's procs by this factor (a number greater than 0), rounding each result and keeping at least 1.  'fit' scales by the smaller of 1 and this machine's GOMAXPROCS divided by the plan's max-procs, so a plan never asks for more procs than the machine has.  'max-procs:N' scales by N divided by the plan's max-procs, so the plan's max-procs becomes N (a whole number from 1; it may be more than the plan's own)."},
 }
 
 // GinkgoCLIRunFlags provides flags for Ginkgo CLI's run command that aren't shared by any other commands

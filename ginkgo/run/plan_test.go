@@ -125,6 +125,13 @@ var _ = Describe("the start of a plan's run", func() {
 		Expect(planBanner("test", plan(4, entries...), planfile.Scale{Given: true, Fit: true}, 0.5)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 4, scaled by 0.5 to fit this machine\n"))
 	})
 
+	It("reports max-procs:N as asked for, with the factor it made", func() {
+		scale, err := planfile.ParseScale("max-procs:8")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(planBanner("test", plan(8, entries...), scale, 0.4)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 8 (asked for with max-procs:8, scaled by 0.4)\n"))
+		Expect(planBanner("test", plan(8, entries...), scale, 1)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 8\n"))
+	})
+
 	It("says nothing of scaling when the factor is exactly 1", func() {
 		for _, scale := range []planfile.Scale{{Given: true, Factor: 1}, {Given: true, Fit: true}} {
 			Expect(planBanner("test", plan(4, entries...), scale, 1)).NotTo(ContainSubstring("scaled"))

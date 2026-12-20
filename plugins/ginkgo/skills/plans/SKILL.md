@@ -52,7 +52,7 @@ A realistic plan, with a CI child (the child shows only some of the CI flags; th
 ## Sizing it
 
 - **`procs`**: 1 for a suite that isn't parallel-safe (above 1 → `ginkgo:parallelism`), most of the budget for a heavy integration suite, 2-4 for the tail. Then read the summary table's Time column: widen the suite that dominates, narrow one that gains nothing.
-- **`max-procs`** is the core count of the **largest machine** that runs the plan. Elsewhere use `-plan-proc-scale=fit`, which scales `max-procs` and every `procs` by `min(1, cores / max-procs)`, rounded, never below 1 (`=0.5` is an explicit factor). Don't shrink `max-procs` in a child plan: an entry's `procs` can't exceed it.
+- **`max-procs`** is the core count of the **largest machine** that runs the plan. Elsewhere use `-plan-proc-scale=fit`, which scales `max-procs` and every `procs` by `min(1, cores / max-procs)`, rounded, never below 1 (`=0.5` is an explicit factor, and `=max-procs:8` sets the total: it scales by `8 / max-procs`, so the plan's `max-procs` becomes 8 and it may be more than the plan's own). Don't shrink `max-procs` in a child plan: an entry's `procs` can't exceed it.
 - **`fit` reads the `GOMAXPROCS` the CLI sees**: one exported in `make` or CI lowers it, one in the plan's `env` doesn't. Ginkgo never sets `GOMAXPROCS` for the suites, so a plan running many procs at once should set it in `env`.
 - **`alone`** runs the entry's suites with nothing else running: fixed ports or other unsharded global state, a shared database, benchmarks. (`Serial` is the in-suite counterpart → `ginkgo:ordering-and-flakes`.)
 - **The queue is strictly ordered**: the head starts once it has compiled and fits under `max-procs`, and nothing behind it jumps ahead. List `alone` and big entries first.
@@ -77,6 +77,8 @@ Build the CLI from `go.mod` and run the binary → `ginkgo:ci`.
 test:
 	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && go build -o "$$tmp/ginkgo" github.com/onsi/ginkgo/v2/ginkgo && "$$tmp/ginkgo" -plan=test -plan-proc-scale=fit
 ```
+
+To let `make test TEST_PROCS=8` set the total, use `-plan-proc-scale=max-procs:$(TEST_PROCS)` when `TEST_PROCS` is set and `fit` otherwise: `$(if $(TEST_PROCS),max-procs:$(TEST_PROCS),fit)`.
 
 ## See also
 

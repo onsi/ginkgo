@@ -215,6 +215,24 @@ var _ = Describe("Scale", func() {
 			Ω(parse("fit")).Should(And(HaveField("Given", true), HaveField("Fit", true)))
 		})
 
+		It("reads max-procs:N", func() {
+			Ω(parse("max-procs:8")).Should(And(HaveField("Given", true), HaveField("Fit", false), HaveField("MaxProcs", 8)))
+		})
+
+		DescribeTable("rejects a max-procs:N whose N is not a positive whole number",
+			func(text string) {
+				_, err := planfile.ParseScale(text)
+				Ω(err).Should(MatchError(ContainSubstring("max-procs:N needs N to be a whole number from 1 to 1048576")))
+			},
+			Entry("zero", "max-procs:0"), Entry("negative", "max-procs:-2"), Entry("a fraction", "max-procs:2.5"), Entry("nothing", "max-procs:"),
+			Entry("words", "max-procs:many"), Entry("a sign", "max-procs:+4"), Entry("padding", "max-procs:08"), Entry("past the limit", "max-procs:1048577"),
+		)
+
+		It("names max-procs:N when it rejects anything else", func() {
+			_, err := planfile.ParseScale("half")
+			Ω(err).Should(MatchError(`-plan-proc-scale must be a number greater than 0, "fit", or max-procs:N for a whole number N, but was "half"`))
+		})
+
 		DescribeTable("rejects anything else",
 			func(text string) {
 				_, err := planfile.ParseScale(text)
@@ -286,6 +304,46 @@ var _ = Describe("Scale", func() {
 		resolved = build(100, 5, 15, 25)
 		resolved.Apply(parse("0.1"), 1)
 		Ω(procsOf(resolved)).Should(Equal([]int{1, 2, 3}))
+	})
+
+	Describe("max-procs:N", func() {
+		It("scales by N over the plan's max-procs, and makes N the plan's max-procs", func() {
+			resolved := build(20, 16, 4, 1)
+			Ω(resolved.Apply(parse("max-procs:8"), 99)).Should(Equal(0.4))
+			Ω(resolved.MaxProcs).Should(Equal(8))
+			Ω(procsOf(resolved)).Should(Equal([]int{6, 2, 1}))
+		})
+
+		It("scales up when N is more than max-procs", func() {
+			resolved := build(4, 1, 4)
+			Ω(resolved.Apply(parse("max-procs:10"), 1)).Should(Equal(2.5))
+			Ω(resolved.MaxProcs).Should(Equal(10))
+			Ω(procsOf(resolved)).Should(Equal([]int{3, 10}))
+		})
+
+		It("does nothing when N is max-procs", func() {
+			resolved := build(7, 3, 7)
+			Ω(resolved.Apply(parse("max-procs:7"), 1)).Should(Equal(1.0))
+			Ω(resolved.MaxProcs).Should(Equal(7))
+			Ω(procsOf(resolved)).Should(Equal([]int{3, 7}))
+		})
+
+		It("keeps at least one proc, and rounds halves up", func() {
+			resolved := build(10, 1, 5, 10)
+			resolved.Apply(parse("max-procs:1"), 1)
+			Ω(procsOf(resolved)).Should(Equal([]int{1, 1, 1}))
+
+			resolved = build(10, 3, 5, 10)
+			resolved.Apply(parse("max-procs:5"), 1)
+			Ω(procsOf(resolved)).Should(Equal([]int{2, 3, 5}))
+		})
+
+		It("leaves max-procs exactly N whatever N and the plan's max-procs are", func() {
+			resolved := build(7, 7)
+			resolved.Apply(parse("max-procs:1048576"), 1)
+			Ω(resolved.MaxProcs).Should(Equal(1048576))
+			Ω(procsOf(resolved)).Should(Equal([]int{1048576}))
+		})
 	})
 
 	Describe("fit", func() {

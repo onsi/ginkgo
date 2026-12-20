@@ -2,8 +2,8 @@
 .PHONY: all
 all:  vet test
 
-# The test plan's procs scale to fit this machine's GOMAXPROCS, which an inherited GOMAXPROCS lowers. Or set the total, out of the plan's 20: `make test TEST_PROCS=8`.
-TEST_SCALE = $(if $(TEST_PROCS),$(shell awk -v n='$(TEST_PROCS)' 'BEGIN { printf "%g", n / 20 }'),fit)
+# The test plan's procs scale to fit this machine's GOMAXPROCS, which an inherited GOMAXPROCS lowers. Or set the plan's total: `make test TEST_PROCS=8`.
+TEST_SCALE = $(if $(TEST_PROCS),max-procs:$(TEST_PROCS),fit)
 
 # A built ginkgo, not `go run`, so signals reach ginkgo itself.
 .PHONY: test
