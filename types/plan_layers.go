@@ -3,6 +3,7 @@ package types
 import (
 	"flag"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2/internal/planlayers"
@@ -15,6 +16,13 @@ func init() {
 			return fmt.Errorf("cannot apply plan layers to a %T", flagSet)
 		}
 		return f.applyPlanLayers(layers)
+	}
+	planlayers.Typed = func(flagSet any) []string {
+		f, ok := flagSet.(GinkgoFlagSet)
+		if !ok {
+			return nil
+		}
+		return f.typedFlags()
 	}
 }
 
@@ -131,7 +139,7 @@ func newPlanLayerBindings() map[string]any {
 }
 
 func procsHint(flag GinkgoFlag) string {
-	if flag.Name == "p" {
+	if flag.Name == "p" || flag.Name == "procs" || flag.Name == "nodes" {
 		return "; the plan sets each suite's procs: scale them with -plan-proc-scale"
 	}
 	return ""
@@ -144,8 +152,10 @@ func dashed(name string) string {
 	return "--" + name
 }
 
-// TypedFlags lists the flags that were typed, other than the ones that choose a plan, as they would be typed, in name order
-func (f GinkgoFlagSet) TypedFlags() []string {
+// typedFlags lists the flags that were typed, other than the ones that choose a plan, in name order, each as name=value.
+// The value is what the flag parsed to, so it can be spelled differently from what was typed (a duration of 5m comes back as 5m0s).
+// A value that holds whitespace is quoted.
+func (f GinkgoFlagSet) typedFlags() []string {
 	typed := []string{}
 	f.flagSet.Visit(func(set *flag.Flag) {
 		if set.Name == "plan" || set.Name == "plan-proc-scale" {
@@ -168,13 +178,20 @@ func (f GinkgoFlagSet) TypedFlags() []string {
 				}
 			case []string:
 				for _, elem := range v {
-					typed = append(typed, dashed(set.Name)+"="+elem)
+					typed = append(typed, dashed(set.Name)+"="+quotedIfSpaced(elem))
 				}
 			default:
-				typed = append(typed, fmt.Sprintf("%s=%v", dashed(set.Name), v))
+				typed = append(typed, dashed(set.Name)+"="+quotedIfSpaced(fmt.Sprint(v)))
 			}
 			return
 		}
 	})
 	return typed
+}
+
+func quotedIfSpaced(value string) string {
+	if strings.ContainsAny(value, " \t\n") {
+		return strconv.Quote(value)
+	}
+	return value
 }

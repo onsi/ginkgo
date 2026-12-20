@@ -18,10 +18,14 @@ import (
 )
 
 var _ = Describe("selectPlan", func() {
-	// entriesFor writes a plan file in a module of its own, and returns the entries of its plan "p" as the arguments choose them
-	entriesFor := func(plan string, args ...string) []*planEntry {
+	// selectIn writes a plan file in a module of its own, with the packages a, b, c and d, each holding a suite, and returns the entries of its plan "p" as the arguments choose them, and what selecting them printed
+	selectIn := func(plan string, args ...string) ([]*planEntry, string) {
 		GinkgoHelper()
 		dir := GinkgoT().TempDir()
+		for _, pkg := range []string{"a", "b", "c", "d"} {
+			Expect(os.MkdirAll(filepath.Join(dir, pkg), 0o755)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(dir, pkg, pkg+"_test.go"), []byte("package "+pkg+"\n\nimport \"github.com/onsi/ginkgo/v2\"\n\nvar _ = ginkgo.Describe\n"), 0o644)).To(Succeed())
+		}
 		Expect(os.MkdirAll(filepath.Join(dir, ".ginkgo"), 0o755)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/plans\n\ngo 1.18\n"), 0o644)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(dir, ".ginkgo", "plans.jsonc"), []byte(plan), 0o644)).To(Succeed())
@@ -37,9 +41,25 @@ var _ = Describe("selectPlan", func() {
 		Expect(err).NotTo(HaveOccurred())
 		rest, err := flags.Parse(append([]string{"-plan=p"}, args...))
 		Expect(err).NotTo(HaveOccurred())
-		selected := selectPlan(flags, rest, &suiteConfig, &reporterConfig, &cliConfig, &goFlagsConfig)
+		stdout := os.Stdout
+		reader, writer, err := os.Pipe()
+		Expect(err).NotTo(HaveOccurred())
+		os.Stdout = writer
+		selected := func() *selectedPlan {
+			defer func() { os.Stdout = stdout }()
+			return selectPlan(flags, rest, &suiteConfig, &reporterConfig, &cliConfig, &goFlagsConfig)
+		}()
+		Expect(writer.Close()).To(Succeed())
+		printed, err := io.ReadAll(reader)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(selected).NotTo(BeNil())
-		return selected.entries
+		return selected.entries, string(printed)
+	}
+
+	entriesFor := func(plan string, args ...string) []*planEntry {
+		GinkgoHelper()
+		entries, _ := selectIn(plan, args...)
+		return entries
 	}
 
 	procsOf := func(entries []*planEntry) []int {
@@ -56,6 +76,21 @@ var _ = Describe("selectPlan", func() {
 		{"packages": ["./b"], "procs": 2},
 		{"packages": ["./c"], "procs": 1}
 	]}}}`
+
+	It("warns, after the start line, of an entry that selects nothing new, naming the entry and where its package is written", func() {
+		plan := `{"plans": {"p": {"max-procs": 4, "run": [
+			{"packages": ["./..."], "procs": 2},
+			{"packages": ["./..."], "procs": 1}
+		]}}}`
+		_, printed := selectIn(plan)
+		Expect(printed).To(MatchRegexp(`(?s)^Running plan "p" from [^\n]*: max-procs 4\n  \./\.\.\. 2 · \./\.\.\. 1\n`))
+		Expect(printed).To(MatchRegexp(`\n  warning: [^\n]*plans\.jsonc:3:[0-9]+: entry 2 selects nothing new through "\./\.\.\.", as every package it reaches was already selected\n$`))
+	})
+
+	It("warns of nothing when each selector adds a package", func() {
+		_, printed := selectIn(entries)
+		Expect(printed).NotTo(ContainSubstring("warning"))
+	})
 
 	It("gives each entry its procs", func() {
 		Expect(procsOf(entriesFor(entries))).To(Equal([]int{3, 2, 1}))
@@ -106,7 +141,7 @@ var _ = Describe("ending an interrupted plan", func() {
 
 var _ = Describe("the start of a plan's run", func() {
 	plan := func(maxProcs int, entries ...planfile.Entry) *planfile.Resolved {
-		return &planfile.Resolved{Dir: "/proj", MaxProcs: maxProcs, Entries: entries}
+		return &planfile.Resolved{Dir: "/proj", MaxProcs: maxProcs, UnscaledMaxProcs: maxProcs, Entries: entries}
 	}
 	entries := []planfile.Entry{
 		{Packages: []string{"./integration"}, Procs: 3},
@@ -125,11 +160,13 @@ var _ = Describe("the start of a plan's run", func() {
 		Expect(planBanner("test", plan(4, entries...), planfile.Scale{Given: true, Fit: true}, 0.5)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 4, scaled by 0.5 to fit this machine\n"))
 	})
 
-	It("reports max-procs:N as asked for, with the factor it made", func() {
-		scale, err := planfile.ParseScale("max-procs:8")
+	It("reports max-procs:N with the plan's own max-procs and the factor it made", func() {
+		scale, err := planfile.ParseScale("max-procs:3")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(planBanner("test", plan(8, entries...), scale, 0.4)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 8 (asked for with max-procs:8, scaled by 0.4)\n"))
-		Expect(planBanner("test", plan(8, entries...), scale, 1)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 8\n"))
+		scaled := plan(3, entries...)
+		scaled.UnscaledMaxProcs = 10
+		Expect(planBanner("test", scaled, scale, 0.3)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 3 (max-procs:3 scaled the plan's 10 by 0.3)\n"))
+		Expect(planBanner("test", plan(3, entries...), scale, 1)).To(HavePrefix("Running plan \"test\" from /proj: max-procs 3\n"))
 	})
 
 	It("says nothing of scaling when the factor is exactly 1", func() {
@@ -161,13 +198,13 @@ var _ = Describe("the summary that closes a plan's run", func() {
 		Expect(summary()).To(HavePrefix("Plan \"ci\":\n  Suite"))
 	})
 
-	It("names the plan's flags and the typed ones", func() {
+	It("names the plan's flags and the typed ones, leaving out whichever is empty", func() {
 		plan.flags = "--race --trace"
-		Expect(summary()).To(HavePrefix("Plan \"ci\" flags: --race --trace\n  Suite"))
+		Expect(summary()).To(HavePrefix("Plan \"ci\" · plan flags: --race --trace\n  Suite"))
 		plan.typed = []string{"--focus=billing", "-v"}
-		Expect(summary()).To(HavePrefix("Plan \"ci\" flags: --race --trace · typed: --focus=billing -v\n  Suite"))
+		Expect(summary()).To(HavePrefix("Plan \"ci\" · plan flags: --race --trace · typed: --focus=billing -v\n  Suite"))
 		plan.flags = ""
-		Expect(summary()).To(HavePrefix("Plan \"ci\" flags: typed: --focus=billing -v\n  Suite"))
+		Expect(summary()).To(HavePrefix("Plan \"ci\" · typed: --focus=billing -v\n  Suite"))
 	})
 
 	It("notes that a dry run ran each suite in one proc", func() {

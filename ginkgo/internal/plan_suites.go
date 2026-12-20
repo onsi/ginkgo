@@ -40,9 +40,11 @@ func (e *PlanOverlapError) Error() string { return e.Message }
 
 // Select returns the suites that the packages of one entry select, in order.
 // A package named outright that an earlier selector already selected is an error: it would be a mistake in the plan.
-// A /... selector skips, without a word, every package it reaches that was already selected, its own root included, so that "./alpha" followed by "./..." means alpha, then everything else.
-func (p *PlanSelection) Select(entry int, packages []string, cliConfig types.CLIConfig, excluded BuildConstraintFilter) (TestSuites, error) {
+// A /... selector skips every package it reaches that was already selected, its own root included, so that "./alpha" followed by "./..." means alpha, then everything else.
+// It also returns the indexes of the selectors that found suites, all of which were already selected.
+func (p *PlanSelection) Select(entry int, packages []string, cliConfig types.CLIConfig, excluded BuildConstraintFilter) (TestSuites, []int, error) {
 	suites := TestSuites{}
+	nothingNew := []int{}
 	for i, selector := range packages {
 		description := fmt.Sprintf("entry %d through %q", entry, selector)
 		root, recursive := strings.CutSuffix(selector, "/...")
@@ -51,26 +53,32 @@ func (p *PlanSelection) Select(entry int, packages []string, cliConfig types.CLI
 		}
 		rootDir, err := packageIdentity(root)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if earlier, taken := p.selectedBy[rootDir]; taken && !recursive {
-			return nil, &PlanOverlapError{Selector: i, Message: fmt.Sprintf("entry %d selects %q, but %s already selected it: a package runs once per plan", entry, selector, earlier)}
+			return nil, nil, &PlanOverlapError{Selector: i, Message: fmt.Sprintf("entry %d selects %q, but %s already selected it: a package runs once per plan", entry, selector, earlier)}
 		}
 
+		found, added := 0, 0
 		for _, suite := range FindSuites([]string{selector}, cliConfig, excluded, false) {
+			found += 1
 			dir, err := packageIdentity(suite.Path)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if _, taken := p.selectedBy[dir]; taken {
 				continue
 			}
 			p.selectedBy[dir] = description
 			suites = append(suites, suite)
+			added += 1
+		}
+		if found > 0 && added == 0 {
+			nothingNew = append(nothingNew, i)
 		}
 		if _, taken := p.selectedBy[rootDir]; !taken {
 			p.selectedBy[rootDir] = description
 		}
 	}
-	return suites, nil
+	return suites, nothingNew, nil
 }

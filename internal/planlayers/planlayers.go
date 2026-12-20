@@ -14,3 +14,7 @@ type Layer struct {
 // Apply merges the layers, in order, and then the flags already typed, into the types.GinkgoFlagSet it is given.
 // Package types installs it.  It takes the flag set as an any because package types cannot be imported here without a cycle.
 var Apply func(flagSet any, layers []Layer) error
+
+// Typed lists the flags that were typed on the command line into the types.GinkgoFlagSet it is given, other than the ones that choose a plan, in name order.
+// Each is spelled name=value, with the value as the flag parsed it, quoted when it holds a space.  Package types installs it.
+var Typed func(flagSet any) []string

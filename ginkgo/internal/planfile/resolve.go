@@ -20,6 +20,8 @@ type Resolved struct {
 	Dir string
 	// MaxProcs is the plan's max-procs: the most procs the run may use at once
 	MaxProcs int
+	// UnscaledMaxProcs is the max-procs the plan had before Apply scaled it
+	UnscaledMaxProcs int
 	// Layers are the flags set at plan level, the root of the extends chain first
 	Layers  []planlayers.Layer
 	Entries []Entry
@@ -196,6 +198,7 @@ func ParseScale(text string) (Scale, error) {
 
 // Apply scales max-procs and every entry's procs, and returns the factor it used.  Fit never scales up.
 func (r *Resolved) Apply(scale Scale, gomaxprocs int) float64 {
+	r.UnscaledMaxProcs = r.MaxProcs
 	if !scale.Given {
 		return 1
 	}

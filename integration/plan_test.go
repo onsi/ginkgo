@@ -66,6 +66,22 @@ var _ = Describe("Running a Plan with -plan", func() {
 			Ω(string(session.Out.Contents())).Should(ContainSubstring(`Running plan "one" from ` + fm.AbsPathTo("plan") + ": max-procs 1\n  ./alpha,./beta 1\n"))
 		})
 
+		It("reports a package that does not exist before it announces the plan", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "run": [{"packages": ["./alpha"], "procs": 1}, {"packages": ["./nowhere"], "procs": 1}]}}}`)
+			session := startGinkgo(fm.PathTo("plan"), "-plan=a")
+			output := failureOutput(session)
+			Ω(output).Should(ContainSubstring(`Could not find package "./nowhere"`))
+			Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("Running plan"))
+		})
+
+		It("warns, after the announcement, of an entry that selects nothing new, naming where it is written", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\"a\": {\"max-procs\": 1, \"run\": [\n  {\"packages\": [\"./alpha/...\"], \"procs\": 1},\n  {\"packages\": [\"./alpha/...\"], \"procs\": 1}\n]}}}")
+			session := startGinkgo(fm.PathTo("plan"), "-plan=a", "--dry-run")
+			Eventually(session).Should(gexec.Exit(0))
+			out := string(session.Out.Contents())
+			Ω(out).Should(MatchRegexp(`(?s)^Running plan "a" .*\n  warning: [^\n]*` + regexp.QuoteMeta(filepath.Join(".ginkgo", "plans.jsonc")) + `:3:\d+: entry 2 selects nothing new through "\./alpha/\.\.\.", as every package it reaches was already selected\n`))
+		})
+
 		It("finds the file from a subdirectory and runs as if typed where the file lives", func() {
 			session := startGinkgo(fm.PathTo("plan", "alpha"), "-plan=one")
 			Eventually(session).Should(gexec.Exit(0))
@@ -386,7 +402,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--randomize-all", "--label-filter=!x")
 				Eventually(session, time.Minute).Should(gexec.Exit(0))
 				out := string(session.Out.Contents())
-				Ω(out).Should(MatchRegexp(`\n\nPlan "p" flags: --no-color · typed: --compilers=\d+ --label-filter=!x --randomize-all\n  Suite +Flags +Procs +Time +Result\n`))
+				Ω(out).Should(MatchRegexp(`\n\nPlan "p" · plan flags: --no-color · typed: --compilers=\d+ --label-filter=!x --randomize-all\n  Suite +Flags +Procs +Time +Result\n`))
 				Ω(out).Should(MatchRegexp(`(?m)^  \./alpha +--focus=pass +2 +[\d.]+(µs|ms|s) +passed$`))
 				Ω(out).Should(MatchRegexp(summaryRow("./beta", 1, "passed")))
 				Ω(out).Should(MatchRegexp(`\n\nGinkgo ran 2 suites in .*\nTest Suite Passed\n$`))
@@ -495,7 +511,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 			It("heads the summary with just the typed flags when the plan sets none", func() {
 				session := startGinkgo(fm.PathTo("plan"), "-plan=two-entries")
 				Eventually(session, time.Minute).Should(gexec.Exit(0))
-				Ω(string(session.Out.Contents())).Should(MatchRegexp(`\n\n(\x1b\[1m)?Plan "two-entries"(\x1b\[0m)? flags: typed: --compilers=\d+\n  Suite +Flags +Procs`), "the harness types --compilers")
+				Ω(string(session.Out.Contents())).Should(MatchRegexp(`\n\n(\x1b\[1m)?Plan "two-entries"(\x1b\[0m)? · typed: --compilers=\d+\n  Suite +Flags +Procs`), "the harness types --compilers")
 			})
 
 			It("attributes what a suite goes on to print to the suite, when another suite's output came between", func() {
@@ -1087,7 +1103,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 			Eventually(session).Should(gexec.Exit(0))
 			out := string(session.Out.Contents())
 			Ω(out).Should(ContainSubstring("Running in parallel across 2 processes"))
-			Ω(out).Should(ContainSubstring("max-procs 2 (asked for with max-procs:2, scaled by 0.5)\n  ./alpha 2\n"))
+			Ω(out).Should(ContainSubstring("max-procs 2 (max-procs:2 scaled the plan's 4 by 0.5)\n  ./alpha 2\n"))
 		})
 
 		It("scales up when max-procs:N asks for more than the plan has", func() {
@@ -1095,7 +1111,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 			Eventually(session).Should(gexec.Exit(0))
 			out := string(session.Out.Contents())
 			Ω(out).Should(ContainSubstring("Running in parallel across 8 processes"))
-			Ω(out).Should(ContainSubstring("max-procs 8 (asked for with max-procs:8, scaled by 2)\n  ./alpha 8\n"))
+			Ω(out).Should(ContainSubstring("max-procs 8 (max-procs:8 scaled the plan's 4 by 2)\n  ./alpha 8\n"))
 		})
 
 		It("refuses a max-procs:N whose N is not a positive whole number", func() {
@@ -1203,7 +1219,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 
 			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "run": [{"packages": ["./alpha"], "procs": 1, "flags": "--exec 'sudo -E'"}]}}}`)
 			output = failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
-			Ω(output).Should(ContainSubstring(`write "flags": ["--exec", "'sudo", "-E'"] (a value with spaces is one element: "--label-filter=!a && !b")`))
+			Ω(output).Should(ContainSubstring(`write "flags": ["--exec", "sudo -E"] (a value with spaces is one element: "--exec=sudo -E")`))
 		})
 
 		It("takes each element of a list of flags as one argument, however many words it holds", func() {

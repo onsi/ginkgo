@@ -81,6 +81,51 @@ var _ = Describe("PlanOutput", func() {
 			Ω(terminal.String()).Should(HaveSuffix("two\n[1700000000] \x1b[1mOne Suite\x1b[0m \x1b[38;5;9m[Label]\x1b[0m - •\n"))
 		})
 
+		It("puts the prefix where a block's leading newline was when the streaming suite's line was already ended by another suite, so a failure is attributed", func() {
+			say(one, "[1700000000] One Suite - 1/1 specs ")
+			say(one, "•")
+			say(two, "[1700000000] Two Suite - 1/1 specs • SUCCESS! 1s PASS\n")
+			two.Stream()
+			say(one, "\n------------------------------\n• [FAILED] [0.001 seconds]\n")
+			Ω(terminal.String()).Should(Equal("[1700000000] One Suite - 1/1 specs •\n" +
+				"[1700000000] Two Suite - 1/1 specs • SUCCESS! 1s PASS\n" +
+				"[1700000000] One Suite - ------------------------------\n• [FAILED] [0.001 seconds]\n"))
+		})
+
+		It("keeps a leading newline that begins a write after a line the streaming suite ended itself", func() {
+			say(one, "[1700000000] One Suite - 1/1 specs •\n")
+			say(two, "two\n")
+			two.Stream()
+			say(one, "\nafter a blank line\n")
+			Ω(terminal.String()).Should(Equal("[1700000000] One Suite - 1/1 specs •\ntwo\n\nafter a blank line\n"))
+		})
+
+		It("reports the whole write as written when it drops a leading newline", func() {
+			say(one, "[1700000000] One Suite - 1/1 specs •")
+			say(two, "two\n")
+			two.Stream()
+			n, err := one.SuiteOutput().Stdout.Write([]byte("\nfailure\n"))
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(n).Should(Equal(len("\nfailure\n")))
+		})
+
+		It("keeps a suite name that holds a dash whole, with its color reset", func() {
+			say(one, "[1700000000] \x1b[1mOne - Two\x1b[0m - 1/1 specs ")
+			say(two, "two\n")
+			two.Stream()
+			say(one, "•\n")
+			Ω(terminal.String()).Should(HaveSuffix("two\n[1700000000] \x1b[1mOne - Two\x1b[0m - •\n"))
+		})
+
+		It("does not reprint a header that is written in two chunks around another suite's block", func() {
+			say(one, "[1700000000] One Suite ")
+			say(two, "two\n")
+			two.Stream()
+			say(one, "- 1/1 specs ")
+			say(one, "•\n")
+			Ω(terminal.String()).Should(Equal("[1700000000] One Suite \ntwo\n- 1/1 specs •\n"))
+		})
+
 		It("only ends the line, when the suite's output did not begin with a prefix", func() {
 			say(one, "Running Suite: One - /tmp/one\n")
 			say(one, "partial")

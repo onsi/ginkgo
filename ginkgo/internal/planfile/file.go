@@ -298,15 +298,12 @@ func (p parser) flags(n *node) (*flagSpec, error) {
 	spec := &flagSpec{pos: p.pos(n.pos)}
 	switch n.kind {
 	case kindString:
+		words := shellWords(n.str)
 		list := &bytes.Buffer{}
 		encoder := json.NewEncoder(list)
 		encoder.SetEscapeHTML(false)
-		encoder.Encode(strings.Fields(n.str))
-		hint := ""
-		if strings.ContainsAny(n.str, `'"`) {
-			hint = ` (a value with spaces is one element: "--label-filter=!a && !b")`
-		}
-		return nil, p.errorf(n.pos, `flags must be a list of strings, one argument each, but found a string; write "flags": %s%s`, strings.ReplaceAll(strings.TrimSpace(list.String()), `","`, `", "`), hint)
+		encoder.Encode(words)
+		return nil, p.errorf(n.pos, `flags must be a list of strings, one argument each, but found a string; write "flags": %s%s`, strings.ReplaceAll(strings.TrimSpace(list.String()), `","`, `", "`), spacedValueHint(words))
 	case kindArray:
 		spec.args = []string{}
 		for _, elem := range n.elems {
@@ -422,4 +419,51 @@ func (f *File) Names() []string {
 	names := slices.Clone(f.order)
 	slices.Sort(names)
 	return names
+}
+
+// shellWords splits s as a shell would: at whitespace, where single or double quotes group text, wherever they begin, and are dropped.
+// An unterminated quote leaves the text after it in one word.
+func shellWords(s string) []string {
+	words := []string{}
+	var word strings.Builder
+	inWord := false
+	var quote rune
+	for _, r := range s {
+		switch {
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote != 0:
+			word.WriteRune(r)
+		case r == '\'' || r == '"':
+			quote, inWord = r, true
+		case unicode.IsSpace(r):
+			if inWord {
+				words = append(words, word.String())
+				word.Reset()
+				inWord = false
+			}
+		default:
+			word.WriteRune(r)
+			inWord = true
+		}
+	}
+	if inWord {
+		words = append(words, word.String())
+	}
+	return words
+}
+
+// spacedValueHint explains that a value with spaces is one element, using the first such value in words with the flag it belongs to
+func spacedValueHint(words []string) string {
+	for i, word := range words {
+		if !strings.ContainsAny(word, " \t\n") {
+			continue
+		}
+		example := word
+		if i > 0 && strings.HasPrefix(words[i-1], "-") && !strings.Contains(words[i-1], "=") {
+			example = words[i-1] + "=" + word
+		}
+		return fmt.Sprintf(" (a value with spaces is one element: %q)", example)
+	}
+	return ""
 }

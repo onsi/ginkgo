@@ -42,74 +42,74 @@ var _ = Describe("PlanSelection", func() {
 	})
 
 	It("selects the suites of each package, in order", func() {
-		suites, err := NewPlanSelection().Select(1, []string{"./beta", "./alpha"}, cliConf, nil)
+		suites, _, err := NewPlanSelection().Select(1, []string{"./beta", "./alpha"}, cliConf, nil)
 		Ω(err).ShouldNot(HaveOccurred())
 		Ω(paths(suites)).Should(Equal([]string{"./beta", "./alpha"}))
 	})
 
 	It("skips, without a word, the packages that a /... selector reaches that were already selected", func() {
-		suites, err := NewPlanSelection().Select(1, []string{"./alpha", "./..."}, cliConf, nil)
+		suites, _, err := NewPlanSelection().Select(1, []string{"./alpha", "./..."}, cliConf, nil)
 		Ω(err).ShouldNot(HaveOccurred())
 		Ω(paths(suites)).Should(Equal([]string{"./alpha", "./alpha/nested", "./beta"}))
 	})
 
 	It("skips, without a word, what a later /... selector reaches that an earlier one reached", func() {
-		suites, err := NewPlanSelection().Select(1, []string{"./alpha/...", "./..."}, cliConf, nil)
+		suites, _, err := NewPlanSelection().Select(1, []string{"./alpha/...", "./..."}, cliConf, nil)
 		Ω(err).ShouldNot(HaveOccurred())
 		Ω(paths(suites)).Should(Equal([]string{"./alpha", "./alpha/nested", "./beta"}))
 	})
 
 	It("refuses a package named outright that an earlier /... selector reached, naming both", func() {
-		_, err := NewPlanSelection().Select(1, []string{"./...", "./alpha"}, cliConf, nil)
+		_, _, err := NewPlanSelection().Select(1, []string{"./...", "./alpha"}, cliConf, nil)
 		Ω(err).Should(MatchError(`entry 1 selects "./alpha", but entry 1 through "./..." already selected it: a package runs once per plan`))
 	})
 
 	It("refuses a package named twice", func() {
-		_, err := NewPlanSelection().Select(1, []string{"./alpha", "./beta", "./alpha"}, cliConf, nil)
+		_, _, err := NewPlanSelection().Select(1, []string{"./alpha", "./beta", "./alpha"}, cliConf, nil)
 		Ω(err).Should(MatchError(ContainSubstring(`entry 1 selects "./alpha", but entry 1 through "./alpha" already selected it`)))
 	})
 
 	It("skips, without a word, the root of a /... selector that was already selected", func() {
-		suites, err := NewPlanSelection().Select(1, []string{"./alpha", "./alpha/..."}, cliConf, nil)
+		suites, _, err := NewPlanSelection().Select(1, []string{"./alpha", "./alpha/..."}, cliConf, nil)
 		Ω(err).ShouldNot(HaveOccurred())
 		Ω(paths(suites)).Should(Equal([]string{"./alpha", "./alpha/nested"}))
 
-		suites, err = NewPlanSelection().Select(1, []string{"./...", "./alpha/..."}, cliConf, nil)
+		suites, _, err = NewPlanSelection().Select(1, []string{"./...", "./alpha/..."}, cliConf, nil)
 		Ω(err).ShouldNot(HaveOccurred())
 		Ω(paths(suites)).Should(Equal([]string{"./alpha", "./alpha/nested", "./beta"}))
 	})
 
 	It("skips the root of a /... selector that an earlier entry selected, and runs what only it reaches", func() {
 		selection := NewPlanSelection()
-		_, err := selection.Select(1, []string{"."}, cliConf, nil)
+		_, _, err := selection.Select(1, []string{"."}, cliConf, nil)
 		Ω(err).ShouldNot(HaveOccurred())
-		suites, err := selection.Select(2, []string{"./..."}, cliConf, nil)
+		suites, _, err := selection.Select(2, []string{"./..."}, cliConf, nil)
 		Ω(err).ShouldNot(HaveOccurred())
 		Ω(paths(suites)).Should(Equal([]string{"./alpha", "./alpha/nested", "./beta"}))
 	})
 
 	It("names the selector that is at fault by its index in the entry", func() {
-		_, err := NewPlanSelection().Select(1, []string{"./beta", "./alpha", "./alpha"}, cliConf, nil)
+		_, _, err := NewPlanSelection().Select(1, []string{"./beta", "./alpha", "./alpha"}, cliConf, nil)
 		var overlap *PlanOverlapError
 		Ω(errors.As(err, &overlap)).Should(BeTrue())
 		Ω(overlap.Selector).Should(Equal(2))
 	})
 
 	It("still refuses a package named outright after its /... root", func() {
-		_, err := NewPlanSelection().Select(1, []string{"./alpha/...", "./alpha"}, cliConf, nil)
+		_, _, err := NewPlanSelection().Select(1, []string{"./alpha/...", "./alpha"}, cliConf, nil)
 		Ω(err).Should(MatchError(`entry 1 selects "./alpha", but entry 1 through "./alpha/..." already selected it: a package runs once per plan`))
 	})
 
 	It("tracks packages across entries, naming each entry", func() {
 		selection := NewPlanSelection()
-		_, err := selection.Select(1, []string{"./..."}, cliConf, nil)
+		_, _, err := selection.Select(1, []string{"./..."}, cliConf, nil)
 		Ω(err).ShouldNot(HaveOccurred())
-		_, err = selection.Select(2, []string{"./beta"}, cliConf, nil)
+		_, _, err = selection.Select(2, []string{"./beta"}, cliConf, nil)
 		Ω(err).Should(MatchError(`entry 2 selects "./beta", but entry 1 through "./..." already selected it: a package runs once per plan`))
 	})
 
 	It("identifies a package by its cleaned directory", func() {
-		_, err := NewPlanSelection().Select(1, []string{"./alpha", "alpha/../alpha/"}, cliConf, nil)
+		_, _, err := NewPlanSelection().Select(1, []string{"./alpha", "alpha/../alpha/"}, cliConf, nil)
 		Ω(err).Should(HaveOccurred())
 	})
 
@@ -118,16 +118,33 @@ var _ = Describe("PlanSelection", func() {
 			Skip("symlinks need privileges on Windows")
 		}
 		Ω(os.Symlink("alpha", "alias")).Should(Succeed())
-		_, err := NewPlanSelection().Select(1, []string{"./alpha", "./alias"}, cliConf, nil)
+		_, _, err := NewPlanSelection().Select(1, []string{"./alpha", "./alias"}, cliConf, nil)
 		Ω(err).Should(MatchError(`entry 1 selects "./alias", but entry 1 through "./alpha" already selected it: a package runs once per plan`))
 
-		suites, err := NewPlanSelection().Select(1, []string{"./alpha", "./..."}, cliConf, nil)
+		suites, _, err := NewPlanSelection().Select(1, []string{"./alpha", "./..."}, cliConf, nil)
 		Ω(err).ShouldNot(HaveOccurred())
 		Ω(paths(suites)).Should(HaveLen(3), "alias is alpha, which ./... skips silently")
 	})
 
+	It("reports the selectors that found suites and selected none that were new", func() {
+		selection := NewPlanSelection()
+		_, nothingNew, err := selection.Select(1, []string{"./..."}, cliConf, nil)
+		Ω(err).ShouldNot(HaveOccurred())
+		Ω(nothingNew).Should(BeEmpty())
+		suites, nothingNew, err := selection.Select(2, []string{"./...", "./empty/..."}, cliConf, nil)
+		Ω(err).ShouldNot(HaveOccurred())
+		Ω(suites).Should(BeEmpty())
+		Ω(nothingNew).Should(Equal([]int{0}), "./empty/... found no suites, which is not the same thing")
+	})
+
+	It("reports a /... that finds nothing but what an earlier selector in its entry selected", func() {
+		_, nothingNew, err := NewPlanSelection().Select(1, []string{"./...", "./alpha/..."}, cliConf, nil)
+		Ω(err).ShouldNot(HaveOccurred())
+		Ω(nothingNew).Should(Equal([]int{1}))
+	})
+
 	It("lets a /... selector over a directory with no suites select nothing", func() {
-		suites, err := NewPlanSelection().Select(1, []string{"./empty/..."}, cliConf, nil)
+		suites, _, err := NewPlanSelection().Select(1, []string{"./empty/..."}, cliConf, nil)
 		Ω(err).ShouldNot(HaveOccurred())
 		Ω(suites).Should(BeEmpty())
 	})

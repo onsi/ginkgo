@@ -59,7 +59,7 @@
         "packages": {
           "type": "array",
           "minItems": 1,
-          "description": "Package paths, written as on the command line (./... works), relative to the directory that holds .ginkgo.  A package runs once per plan, at its first selection: a package that ./... reaches and that is already selected is skipped, while a package or a ./... root that is named outright and was already selected is an error.  A precompiled .test file is an error.",
+          "description": "Package paths, written as on the command line (./... works), relative to the directory that holds .ginkgo.  A package runs once per plan, at its first selection: a ./... selector skips every package it reaches that was already selected, its own root included, while a package named outright after something already selected it is an error.  A selector that finds suites but selects none that are new draws a warning.  A precompiled .test file is an error.",
           "items": {"type": "string", "minLength": 1, "not": {"pattern": "\\.test$"}}
         },
         "procs": {
@@ -70,7 +70,7 @@
         },
         "flags": {
           "$ref": "#/$defs/flags",
-          "description": "Flags for this entry only.  Flags that apply to the whole run (the report flags, --output-dir, --keep-going, --timeout, --repeat, --until-it-fails, --randomize-suites, --compilers, and the Go build and profile flags such as --race, --cover and --tags) belong in the plan's flags, or on the command line.  Either form may hold only flags."
+          "description": "Flags for this entry only.  Flags that apply to the whole run (the report flags, --output-dir, --keep-going, --timeout, --repeat, --until-it-fails, --randomize-suites, --compilers, and the Go build and profile flags such as --race, --cover and --tags) belong in the plan's flags, or on the command line.  The list may hold only flags."
         },
         "env": {"$ref": "#/$defs/env"},
         "alone": {

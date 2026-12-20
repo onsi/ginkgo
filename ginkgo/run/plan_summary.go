@@ -46,18 +46,18 @@ func planSummary(plan *selectedPlan, queue []*planSuite, f formatter.Formatter) 
 	}
 
 	out := &strings.Builder{}
-	flags := []string{}
-	if plan.flags != "" {
-		flags = append(flags, plan.flags)
+	heading := f.F("{{bold}}Plan %q{{/}}", plan.name)
+	switch {
+	case plan.flags != "" && len(plan.typed) > 0:
+		heading += " · plan flags: " + plan.flags + " · typed: " + strings.Join(plan.typed, " ")
+	case plan.flags != "":
+		heading += " · plan flags: " + plan.flags
+	case len(plan.typed) > 0:
+		heading += " · typed: " + strings.Join(plan.typed, " ")
+	default:
+		heading += ":"
 	}
-	if len(plan.typed) > 0 {
-		flags = append(flags, "typed: "+strings.Join(plan.typed, " "))
-	}
-	if len(flags) > 0 {
-		out.WriteString(f.F("{{bold}}Plan %q{{/}} flags: %s\n", plan.name, strings.Join(flags, " · ")))
-	} else {
-		out.WriteString(f.F("{{bold}}Plan %q:{{/}}\n", plan.name))
-	}
+	out.WriteString(heading + "\n")
 	out.WriteString(line(header, ""))
 	for i, row := range rows {
 		out.WriteString(line(row, colors[i]))

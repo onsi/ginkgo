@@ -20,9 +20,8 @@ type selectedPlan struct {
 	maxProcs int
 	// noPanel is set when the plan file turns the panel off
 	noPanel bool
-	// flags are the plan's own flags, as written, and typed the flags typed beside -plan
-	flags string
-	typed []string
+	flags   string
+	typed   []string
 	// base is the run's configuration: the plan's flags under the typed ones.  The flags that apply to the whole run come from it.
 	base    planConfig
 	entries []*planEntry
@@ -39,9 +38,8 @@ type planConfig struct {
 }
 
 type planEntry struct {
-	number   int
-	packages []string
-	// packagesPos is the file:line:col of each of packages
+	number      int
+	packages    []string
 	packagesPos []string
 	procs       int
 	alone       bool
@@ -82,7 +80,7 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 	if len(args) > 0 {
 		command.AbortWith("-plan=%s chooses the packages itself, so it does not take package arguments (found %s)", name, args[0])
 	}
-	typedFlags := flags.TypedFlags()
+	typedFlags := planlayers.Typed(flags)
 	scale, err := planfile.ParseScale(scaleText)
 	if err != nil {
 		command.AbortWith("%s", err)
@@ -136,8 +134,10 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 
 	selection := internal.NewPlanSelection()
 	filter := internal.NewBuildConstraintFilter(selected.base.goFlagsConfig.Tags)
+	warnings := ""
 	for _, e := range selected.entries {
-		suites, err := selection.Select(e.number, e.packages, e.cliConfig, filter)
+		internal.VerifyPackagePathsExist(e.packages)
+		suites, nothingNew, err := selection.Select(e.number, e.packages, e.cliConfig, filter)
 		var overlap *internal.PlanOverlapError
 		if errors.As(err, &overlap) {
 			command.AbortWith("-plan=%s: %s: %s", name, e.packagesPos[overlap.Selector], err)
@@ -145,9 +145,12 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 		command.AbortIfError("Could not select the plan's packages:", err)
 		e.skipped = suites.WithState(internal.TestSuiteStateSkippedByFilter)
 		e.suites = suites.WithoutState(internal.TestSuiteStateSkippedByFilter)
+		for _, i := range nothingNew {
+			warnings += fmt.Sprintf("  warning: %s: entry %d selects nothing new through %q, as every package it reaches was already selected\n", e.packagesPos[i], e.number, e.packages[i])
+		}
 	}
 
-	fmt.Print(planBanner(name, plan, scale, factor))
+	fmt.Print(planBanner(name, plan, scale, factor), warnings)
 
 	return selected
 }
@@ -159,7 +162,7 @@ func planBanner(name string, plan *planfile.Resolved, scale planfile.Scale, fact
 		if scale.Fit {
 			banner += fmt.Sprintf(", scaled by %.3g to fit this machine", factor)
 		} else if scale.MaxProcs > 0 {
-			banner += fmt.Sprintf(" (asked for with max-procs:%d, scaled by %.3g)", scale.MaxProcs, factor)
+			banner += fmt.Sprintf(" (max-procs:%d scaled the plan's %d by %.3g)", scale.MaxProcs, plan.UnscaledMaxProcs, factor)
 		} else {
 			banner += fmt.Sprintf(", scaled by %.3g", factor)
 		}

@@ -87,9 +87,9 @@ var _ = Describe("ApplyPlanLayers", func() {
 
 	It("lists the typed flags in name order, leaving out the ones that choose a plan", func() {
 		typing("-plan=ci", "-plan-proc-scale=fit", "--focus=a", "--focus=b b", "-v", "--race=false", "--label-filter=!x && !y", "--repeat=2")
-		Ω(flags.TypedFlags()).Should(Equal([]string{"--focus=a", "--focus=b b", "--label-filter=!x && !y", "--race=false", "--repeat=2", "-v"}))
+		Ω(planlayers.Typed(flags)).Should(Equal([]string{"--focus=a", `--focus="b b"`, `--label-filter="!x && !y"`, "--race=false", "--repeat=2", "-v"}))
 		typing()
-		Ω(flags.TypedFlags()).Should(BeEmpty())
+		Ω(planlayers.Typed(flags)).Should(BeEmpty())
 	})
 
 	It("takes each element of a layer as one argument, a flag and its value as two", func() {
@@ -224,11 +224,21 @@ var _ = Describe("ApplyPlanLayers", func() {
 			Entry("--fd", "--fd", "--fd"),
 		)
 
-		It("points -p at -plan-proc-scale, in a layer and when typed", func() {
-			err := applyLayers([]planlayers.Layer{{Name: "plan \"x\"", Args: []string{"-p"}}})
-			Ω(err).Should(MatchError(ContainSubstring("-p cannot be used with -plan; the plan sets each suite's procs: scale them with -plan-proc-scale")))
-			typing("-p")
-			Ω(applyLayers(nil)).Should(MatchError(ContainSubstring("-p cannot be used with -plan; the plan sets each suite's procs: scale them with -plan-proc-scale")))
+		DescribeTable("points the flags that set procs at -plan-proc-scale, in a layer and when typed",
+			func(typed string, named string) {
+				hint := named + " cannot be used with -plan; the plan sets each suite's procs: scale them with -plan-proc-scale"
+				err := applyLayers([]planlayers.Layer{{Name: "plan \"x\"", Args: []string{typed}}})
+				Ω(err).Should(MatchError(ContainSubstring(hint)))
+				typing(typed)
+				Ω(applyLayers(nil)).Should(MatchError(ContainSubstring(hint)))
+			},
+			Entry("-p", "-p", "-p"),
+			Entry("--procs", "--procs=4", "--procs"),
+			Entry("--nodes", "--nodes=4", "--nodes"),
+		)
+
+		It("gives no procs hint for the other flags a plan cannot use", func() {
+			Ω(applyLayers([]planlayers.Layer{{Name: "plan \"x\"", Args: []string{"-r"}}})).Should(MatchError(Not(ContainSubstring("-plan-proc-scale"))))
 		})
 
 		DescribeTable("refuses the flags a plan cannot use, when typed",

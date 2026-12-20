@@ -261,6 +261,7 @@ var _ = Describe("Scale", func() {
 		resolved := build(10, 4, 10)
 		Ω(resolved.Apply(planfile.Scale{}, 2)).Should(Equal(1.0))
 		Ω(resolved.MaxProcs).Should(Equal(10))
+		Ω(resolved.UnscaledMaxProcs).Should(Equal(10))
 		Ω(procsOf(resolved)).Should(Equal([]int{4, 10}))
 	})
 
@@ -268,6 +269,7 @@ var _ = Describe("Scale", func() {
 		resolved := build(10, 1, 3, 5, 10)
 		Ω(resolved.Apply(parse("0.5"), 99)).Should(Equal(0.5))
 		Ω(resolved.MaxProcs).Should(Equal(5))
+		Ω(resolved.UnscaledMaxProcs).Should(Equal(10))
 		Ω(procsOf(resolved)).Should(Equal([]int{1, 2, 3, 5}))
 	})
 

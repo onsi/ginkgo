@@ -108,7 +108,6 @@ func (r *planRunner) run() {
 	queue := []*planSuite{}
 	skippedSuites := internal.TestSuites{}
 	for _, entry := range r.plan.entries {
-		internal.VerifyPackagePathsExist(entry.packages)
 		skippedSuites = append(skippedSuites, entry.skipped...)
 		for _, suite := range entry.suites {
 			suite.SuiteConfig = &entry.suiteConfig

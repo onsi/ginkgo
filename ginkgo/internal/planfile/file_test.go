@@ -37,11 +37,25 @@ var _ = Describe("Parse", func() {
 		Ω(file.Names()).Should(Equal([]string{"test"}))
 	})
 
-	It("suggests the one-element form when a string of flags holds a quote", func() {
+	It("suggests a list that keeps a quoted value whole, and names the user's own flag in the hint", func() {
 		_, err := parse(`{"plans": {"a": {"flags": "--label-filter '!a && !b'"}}}`)
-		Ω(err).Should(MatchError(ContainSubstring(`write "flags": ["--label-filter", "'!a", "&&", "!b'"] (a value with spaces is one element: "--label-filter=!a && !b")`)))
-		_, err = parse(`{"plans": {"a": {"flags": "--race"}}}`)
-		Ω(err).Should(MatchError(Not(ContainSubstring("one element"))))
+		Ω(err).Should(MatchError(ContainSubstring(`write "flags": ["--label-filter", "!a && !b"] (a value with spaces is one element: "--label-filter=!a && !b")`)))
+		_, err = parse(`{"plans": {"a": {"flags": "--exec='sudo -E' --race"}}}`)
+		Ω(err).Should(MatchError(ContainSubstring(`write "flags": ["--exec=sudo -E", "--race"] (a value with spaces is one element: "--exec=sudo -E")`)))
+		_, err = parse(`{"plans": {"a": {"flags": "--focus=\"a b\""}}}`)
+		Ω(err).Should(MatchError(ContainSubstring(`write "flags": ["--focus=a b"] (a value with spaces is one element: "--focus=a b")`)))
+	})
+
+	It("does not mention a value with spaces when the string holds none", func() {
+		_, err := parse(`{"plans": {"a": {"flags": "--race"}}}`)
+		Ω(err).Should(MatchError(Not(ContainSubstring("one element:"))))
+		_, err = parse(`{"plans": {"a": {"flags": "--focus='a' \"b\""}}}`)
+		Ω(err).Should(MatchError(And(ContainSubstring(`write "flags": ["--focus=a", "b"]`), Not(ContainSubstring("one element:")))))
+	})
+
+	It("suggests the words an unterminated quote leaves", func() {
+		_, err := parse(`{"plans": {"a": {"flags": "--race --focus='a b"}}}`)
+		Ω(err).Should(MatchError(ContainSubstring(`write "flags": ["--race", "--focus=a b"]`)))
 	})
 
 	It("accepts plan names with letters beyond ASCII", func() {
