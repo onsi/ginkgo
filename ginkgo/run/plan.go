@@ -177,10 +177,22 @@ func planBanner(name string, plan *planfile.Resolved, scale planfile.Scale, fact
 	}
 	entries := make([]string, len(plan.Entries))
 	for i, entry := range plan.Entries {
-		entries[i] = fmt.Sprintf("%s %d", strings.Join(entry.Packages, ","), entry.Procs)
+		entries[i] = fmt.Sprintf("%s %d", planPackagesText(entry.Packages), entry.Procs)
 		if entry.Alone {
 			entries[i] += " (alone)"
 		}
 	}
 	return banner + "\n  " + strings.Join(entries, " · ") + "\n"
+}
+
+// maxPackagesTextLength is how long an entry's packages may run on the start line before the middle of the list is left out
+const maxPackagesTextLength = 60
+
+// planPackagesText lists an entry's packages, or its first two and how many more there are when the list is long
+func planPackagesText(packages []string) string {
+	text := strings.Join(packages, ", ")
+	if len(text) <= maxPackagesTextLength || len(packages) <= 2 {
+		return text
+	}
+	return fmt.Sprintf("%s, %s, … (+%d)", packages[0], packages[1], len(packages)-2)
 }

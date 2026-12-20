@@ -63,7 +63,14 @@ var _ = Describe("Running a Plan with -plan", func() {
 		It("announces the plan, where it was found and its max-procs", func() {
 			session := startGinkgo(fm.PathTo("plan"), "-plan=one")
 			Eventually(session).Should(gexec.Exit(0))
-			Ω(string(session.Out.Contents())).Should(ContainSubstring(`Running plan "one" from ` + fm.AbsPathTo("plan") + ": max-procs 1\n  ./alpha,./beta 1\n"))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring(`Running plan "one" from ` + fm.AbsPathTo("plan") + ": max-procs 1\n  ./alpha, ./beta 1\n"))
+		})
+
+		It("shortens an entry's long list of packages on the start line to its first two and a count", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 2, "run": [{"packages": ["./alpha", "./beta", "./probes/one", "./probes/two", "./probes/three", "./probes/four", "./probes/plain"], "procs": 1}, {"packages": ["./everyproc"], "procs": 2, "alone": true}]}}}`)
+			session := startGinkgo(fm.PathTo("plan"), "-plan=a", "--dry-run")
+			Eventually(session, time.Minute).Should(gexec.Exit(0))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring(": max-procs 2\n  ./alpha, ./beta, … (+5) 1 · ./everyproc 2 (alone)\n"))
 		})
 
 		It("reports a package that does not exist, where the plan names it, before it announces the plan", func() {
@@ -888,7 +895,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 				writePlan(map[string]any{"max-procs": 3, "run": []any{entry(3, "./alpha", "./beta"), entry(1, probe("two")), alone(2, probe("one"))}})
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--dry-run")
 				Eventually(session, time.Minute).Should(gexec.Exit(0))
-				Ω(string(session.Out.Contents())).Should(ContainSubstring(": max-procs 3\n  ./alpha,./beta 3 · ./probes/two 1 · ./probes/one 2 (alone)\n"))
+				Ω(string(session.Out.Contents())).Should(ContainSubstring(": max-procs 3\n  ./alpha, ./beta 3 · ./probes/two 1 · ./probes/one 2 (alone)\n"))
 			})
 
 			It("runs a package once, at the first entry that selects it", func() {

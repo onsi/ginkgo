@@ -1,6 +1,7 @@
 package run
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -180,7 +181,30 @@ var _ = Describe("the start of a plan's run", func() {
 	}
 
 	It("lists each entry's packages and procs, naming the alone ones", func() {
-		Expect(planBanner("test", plan(4, entries...), planfile.Scale{}, 1)).To(Equal("Running plan \"test\" from /proj: max-procs 4\n  ./integration 3 · ./... 1 · ./db,./cache 1 (alone)\n"))
+		Expect(planBanner("test", plan(4, entries...), planfile.Scale{}, 1)).To(Equal("Running plan \"test\" from /proj: max-procs 4\n  ./integration 3 · ./... 1 · ./db, ./cache 1 (alone)\n"))
+	})
+
+	It("separates the packages of an entry with a comma and a space", func() {
+		Expect(planPackagesText([]string{"./a", "./b", "./c"})).To(Equal("./a, ./b, ./c"))
+	})
+
+	It("shortens a list longer than 60 characters to its first two packages and how many it leaves out", func() {
+		long := []string{"./internal/compute", "./internal/harness"}
+		for i := 0; i < 14; i++ {
+			long = append(long, fmt.Sprintf("./internal/pkg%02d", i))
+		}
+		Expect(planPackagesText(long)).To(Equal("./internal/compute, ./internal/harness, … (+14)"))
+		Expect(planBanner("test", plan(4, planfile.Entry{Packages: long, Procs: 4}, planfile.Entry{Packages: []string{"./..."}, Procs: 1, Alone: true}), planfile.Scale{}, 1)).
+			To(HaveSuffix("\n  ./internal/compute, ./internal/harness, … (+14) 4 · ./... 1 (alone)\n"))
+	})
+
+	It("keeps a list of 60 characters whole, and a long list of two packages", func() {
+		sixty := []string{strings.Repeat("a", 26), strings.Repeat("b", 27), "./c"}
+		Expect(strings.Join(sixty, ", ")).To(HaveLen(60))
+		Expect(planPackagesText(sixty)).To(Equal(strings.Join(sixty, ", ")))
+		Expect(planPackagesText(append(sixty, "./d"))).To(Equal(sixty[0] + ", " + sixty[1] + ", … (+2)"))
+		twoLong := []string{strings.Repeat("a", 40), strings.Repeat("b", 40)}
+		Expect(planPackagesText(twoLong)).To(Equal(strings.Join(twoLong, ", ")))
 	})
 
 	It("names a scale factor other than 1", func() {
