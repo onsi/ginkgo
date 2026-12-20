@@ -306,8 +306,7 @@ var _ = Describe("Profiling Specs", MarkSlow, func() {
 			fm.MountFixture("multimodule_coverage")
 			cmd := ginkgoCommand(fm.PathTo("multimodule_coverage"), "--no-color", "--cover", "-r")
 			cmd.Env = append(cmd.Environ(), "GOWORK=off", "GOFLAGS="+goFlags)
-			session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-			Expect(err).NotTo(HaveOccurred())
+			session := startFixture(cmd)
 
 			Eventually(session).Should(gexec.Exit(0))
 			Expect(session.Out).To(gbytes.Say(`composite coverage: 50\.0% of statements`))

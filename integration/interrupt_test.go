@@ -24,9 +24,7 @@ var _ = Describe("Interrupt and Timeout", MarkSlow, func() {
 			//then run the compiled test directly
 			cmd := exec.Command("./hanging.test", "--test.v", "--ginkgo.no-color", "--ginkgo.grace-period=2s")
 			cmd.Dir = fm.PathTo("hanging")
-			var err error
-			session, err = gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-			Ω(err).ShouldNot(HaveOccurred())
+			session = startFixture(cmd)
 
 			Eventually(session).Should(gbytes.Say("Sleeping..."))
 			session.Interrupt()

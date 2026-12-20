@@ -889,8 +889,7 @@ var _ = Describe("Subcommand", func() {
 		DescribeTable("should refer to Go's help for sanitizer requirements", func(flag, sanitizer string) {
 			cmd := ginkgoCommand("", "help", "build")
 			cmd.Env = append(os.Environ(), "GINKGO_NO_COLOR=1")
-			session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-			Ω(err).ShouldNot(HaveOccurred())
+			session := startFixture(cmd)
 			Eventually(session).Should(gexec.Exit(0))
 			output := strings.Join(strings.Fields(string(session.Out.Contents())), " ")
 

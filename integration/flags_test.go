@@ -145,8 +145,7 @@ var _ = Describe("Flags Specs", func() {
 			cmd := exec.Command("go", "test", "-failfast", "-v", ".")
 			cmd.Dir = fm.PathTo("fail_fast")
 			cmd.Env = append(os.Environ(), "GINKGO_NO_COLOR=1")
-			session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-			Ω(err).ShouldNot(HaveOccurred())
+			session := startFixture(cmd)
 			ran(session, 1)
 		})
 

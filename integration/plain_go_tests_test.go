@@ -48,8 +48,7 @@ var _ = Describe("Running plain Go tests alongside a parallel suite", func() {
 	It("falls back to running the plain Go tests on every process for a binary built by go test -c", func() {
 		cmd := exec.Command("go", "test", "-c", "-o", "plain.test", ".")
 		cmd.Dir = fm.PathTo("plain_go_tests")
-		session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-		Ω(err).ShouldNot(HaveOccurred())
+		session := startFixture(cmd)
 		Eventually(session).Should(gexec.Exit(0))
 
 		session = startGinkgo(fm.PathTo("plain_go_tests"), "--no-color", "--procs=3", "./plain.test")
@@ -136,8 +135,7 @@ var _ = Describe("Running plain Go tests alongside a parallel suite", func() {
 			GinkgoT().Setenv("GOFLAGS", "")
 			cmd = exec.Command("./plain_go_tests_ldflags.test", "--ginkgo.v")
 			cmd.Dir = dir
-			session, err = gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-			Ω(err).ShouldNot(HaveOccurred())
+			session = startFixture(cmd)
 			Eventually(session).Should(gexec.Exit(0))
 			Ω(string(session.Out.Contents())).Should(ContainSubstring("VERSION=1.2.3"))
 		})
@@ -147,8 +145,7 @@ var _ = Describe("Running plain Go tests alongside a parallel suite", func() {
 		It("fails the suite and points at the escape hatch", func() {
 			cmd := exec.Command("go", "test", "-c", "-o", "wrong.test", "-ldflags", "-X github.com/onsi/ginkgo/v2/internal.SuiteEntrypoint=ginkgo-suite-entrypoint[TestNope]", ".")
 			cmd.Dir = fm.PathTo("plain_go_tests")
-			session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-			Ω(err).ShouldNot(HaveOccurred())
+			session := startFixture(cmd)
 			Eventually(session).Should(gexec.Exit(0))
 
 			session = startGinkgo(fm.PathTo("plain_go_tests"), "--no-color", "--procs=3", "./wrong.test")
@@ -161,8 +158,7 @@ var _ = Describe("Running plain Go tests alongside a parallel suite", func() {
 		It("runs everything on every process when the escape hatch is set", func() {
 			cmd := exec.Command("go", "test", "-c", "-o", "wrong.test", "-ldflags", "-X github.com/onsi/ginkgo/v2/internal.SuiteEntrypoint=ginkgo-suite-entrypoint[TestNope]", ".")
 			cmd.Dir = fm.PathTo("plain_go_tests")
-			session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-			Ω(err).ShouldNot(HaveOccurred())
+			session := startFixture(cmd)
 			Eventually(session).Should(gexec.Exit(0))
 
 			GinkgoT().Setenv("GINKGO_RUN_GO_TESTS_ON_ALL_PROCS", "1")
@@ -233,14 +229,12 @@ var _ = Describe("Running plain Go tests alongside a parallel suite", func() {
 			runAsProcessOne := func(stamp string) string {
 				cmd := exec.Command("go", "test", "-c", "-o", "stamped.test", "-ldflags", "-w -s -X github.com/onsi/ginkgo/v2/internal.SuiteEntrypoint="+stamp, ".")
 				cmd.Dir = fm.PathTo("plain_go_tests")
-				session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-				Ω(err).ShouldNot(HaveOccurred())
+				session := startFixture(cmd)
 				Eventually(session).Should(gexec.Exit(0))
 
 				cmd = exec.Command("./stamped.test", "--ginkgo.parallel.total=2", "--ginkgo.parallel.process=1", "--ginkgo.parallel.host=127.0.0.1:1")
 				cmd.Dir = fm.PathTo("plain_go_tests")
-				session, err = gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-				Ω(err).ShouldNot(HaveOccurred())
+				session = startFixture(cmd)
 				Eventually(session).Should(gexec.Exit())
 				return string(session.Err.Contents())
 			}

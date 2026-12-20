@@ -86,8 +86,7 @@ var _ = Describe("--focus-failures", func() {
 
 		cmd := exec.Command("./first.test", "--ginkgo.no-color", "--ginkgo.focus-failures=../report.json", "--ginkgo.json-report=direct.json")
 		cmd.Dir = fm.PathTo("focus_failures", "first")
-		session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-		Ω(err).ShouldNot(HaveOccurred())
+		session := startFixture(cmd)
 		Eventually(session).Should(gexec.Exit(1))
 
 		direct := fm.LoadJSONReports("focus_failures", "first/direct.json")[0]

@@ -18,8 +18,7 @@ var _ = Describe("Compiling suites in batches", Label("build"), func() {
 	runWithBatching := func(batch string, dir string, args ...string) *gexec.Session {
 		cmd := ginkgoCommand(dir, args...)
 		cmd.Env = append(cmd.Env, "GINKGO_COMPILE_BATCH="+batch)
-		session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-		Ω(err).ShouldNot(HaveOccurred())
+		session := startFixture(cmd)
 		Eventually(session).Should(gexec.Exit())
 		return session
 	}

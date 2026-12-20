@@ -133,8 +133,7 @@ var _ = Describe("Listing pending specs", func() {
 		command := func(args ...string) *gexec.Session {
 			cmd := ginkgoCommand(fm.PathTo("list_pending"), append([]string{"list-pending"}, args...)...)
 			cmd.Env = append(os.Environ(), "GOFLAGS=-tags=e2e")
-			session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-			Expect(err).NotTo(HaveOccurred())
+			session := startFixture(cmd)
 			return session
 		}
 		session := command()

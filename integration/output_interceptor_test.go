@@ -19,8 +19,7 @@ var _ = Describe("OutputInterceptor", MarkSlow, func() {
 
 			cmd := exec.Command("go", "build")
 			cmd.Dir = fm.PathTo("interceptor")
-			session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-			Ω(err).ShouldNot(HaveOccurred())
+			session := startFixture(cmd)
 			Eventually(session).Should(gexec.Exit(0))
 
 			Ω(fm.PathTo("interceptor", "interceptor")).Should(BeAnExistingFile())

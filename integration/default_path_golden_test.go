@@ -45,8 +45,7 @@ var _ = Describe("The default path, against an earlier commit's CLI", Label("gol
 		cmd := ginkgoCommand(fm.PathTo("plan"), args...)
 		cmd.Path, cmd.Args[0] = binary, binary
 		cmd.Env = append(cmd.Env, env...)
-		session, err := gexec.Start(cmd, GinkgoWriter, GinkgoWriter)
-		Ω(err).ShouldNot(HaveOccurred())
+		session := startFixture(cmd)
 		Eventually(session, 5*time.Minute).Should(gexec.Exit())
 		return result{Stdout: masked(session.Out.Contents()), Stderr: masked(session.Err.Contents()), ExitCode: session.ExitCode()}
 	}
