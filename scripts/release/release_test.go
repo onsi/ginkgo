@@ -171,6 +171,23 @@ var _ = Describe("the release tool", func() {
 			}
 		})
 
+		It("does not descend into integration's tmp_N scratch directories", func() {
+			root := GinkgoT().TempDir()
+			for _, dir := range []string{"plugins/ginkgo", "integration/tmp_2/fixture"} {
+				Expect(os.MkdirAll(filepath.Join(root, dir, ".claude-plugin"), 0o755)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(root, dir, ".claude-plugin", "plugin.json"), []byte("{}"), 0o644)).To(Succeed())
+			}
+
+			manifests, err := FindPluginManifests(root)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(manifests).To(Equal([]string{filepath.Join(root, "plugins", "ginkgo", ".claude-plugin", "plugin.json")}))
+		})
+
+		It("still fails when the root itself is missing", func() {
+			_, err := FindPluginManifests(filepath.Join(GinkgoT().TempDir(), "missing"))
+			Expect(err).To(MatchError(os.ErrNotExist))
+		})
+
 		It("keeps every shipped manifest's version in lockstep with VERSION", func() {
 			manifests, err := FindPluginManifests(filepath.Join("..", ".."))
 			Expect(err).NotTo(HaveOccurred())

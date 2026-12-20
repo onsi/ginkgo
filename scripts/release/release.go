@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -168,14 +169,22 @@ func FindPluginManifests(root string) ([]string, error) {
 	manifests := []string{}
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) && path != root {
+				return nil
+			}
 			return err
 		}
 		if entry.IsDir() {
+			if path == root {
+				return nil
+			}
+			// integration creates and deletes tmp_N scratch directories while other suites run.
+			if strings.HasPrefix(entry.Name(), "tmp_") {
+				return filepath.SkipDir
+			}
 			switch entry.Name() {
 			case ".git", "vendor", "node_modules":
-				if path != root {
-					return filepath.SkipDir
-				}
+				return filepath.SkipDir
 			}
 			return nil
 		}
