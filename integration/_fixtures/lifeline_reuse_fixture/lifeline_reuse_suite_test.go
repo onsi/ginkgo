@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -26,7 +28,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	if p[0] != 3 {
-		if err := syscall.Dup2(p[0], 3); err != nil {
+		if err := unix.Dup2(p[0], 3); err != nil {
 			panic(err)
 		}
 		syscall.Close(p[0])
