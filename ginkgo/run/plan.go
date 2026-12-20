@@ -44,6 +44,15 @@ type planEntry struct {
 	planConfig
 }
 
+// entryProcs is the procs an entry's suites run with: the entry's own, or one under --dry-run
+func entryProcs(procs int, dryRun bool) int {
+	if dryRun {
+		// the library refuses to dry-run in parallel
+		return 1
+	}
+	return procs
+}
+
 // selectPlan carries out -plan: it layers the plan's flags under the typed ones, once for the run and once for each entry, and makes the plan's directory the working directory.
 // It returns nil when -plan was not typed.
 func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.SuiteConfig, reporterConfig *types.ReporterConfig, cliConfig *types.CLIConfig, goFlagsConfig *types.GoFlagsConfig) *selectedPlan {
@@ -106,7 +115,8 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 			}
 		}
 		e := &planEntry{number: i + 1, packages: entry.Packages, procs: entry.Procs, alone: entry.Alone, env: entry.Env, flags: strings.TrimSpace(flagsText), planConfig: layered(layers)}
-		e.cliConfig.Procs = entry.Procs
+		e.procs = entryProcs(entry.Procs, e.suiteConfig.DryRun)
+		e.cliConfig.Procs = e.procs
 		selected.entries = append(selected.entries, e)
 	}
 

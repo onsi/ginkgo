@@ -141,6 +141,44 @@ var _ = Describe("Running a Plan with -plan", func() {
 		})
 	})
 
+	Describe("--dry-run", func() {
+		It("previews a plan whose entry has more than one proc, running the suite in one", func() {
+			session := startGinkgo(fm.PathTo("plan"), "-plan=narrow", "--dry-run", "-v")
+			Eventually(session).Should(gexec.Exit(0))
+			out := string(session.Out.Contents())
+			Ω(out).Should(ContainSubstring("Ran 3 of 3 Specs"))
+			Ω(out).ShouldNot(ContainSubstring("environment:"), "the specs did not run")
+			Ω(out).ShouldNot(ContainSubstring("Running in parallel"))
+			Ω(out).ShouldNot(ContainSubstring("only performs -dryRun in serial mode"))
+		})
+
+		It("takes --dry-run from the plan's flags, and reports the procs the suite ran with", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 4, "flags": "--dry-run", "run": [{"packages": ["./alpha"], "procs": 2}, {"packages": ["./beta"], "procs": 1}]}}}`)
+			session := startGinkgo(fm.PathTo("plan"), "-plan=a", "-v", "--no-color")
+			Eventually(session).Should(gexec.Exit(0))
+			out := string(session.Out.Contents())
+			Ω(out).ShouldNot(ContainSubstring("Running in parallel"))
+			Ω(out).ShouldNot(ContainSubstring("environment:"))
+			Ω(out).Should(MatchRegexp(`(?m)^  \./alpha +1 +([\d.]+(µs|ms|s)|-) +passed$`))
+		})
+
+		It("takes --dry-run from an entry's flags, leaving the other entries' procs alone", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 4, "run": [{"packages": ["./alpha"], "procs": 2, "flags": "--dry-run"}, {"packages": ["./beta"], "procs": 2}]}}}`)
+			session := startGinkgo(fm.PathTo("plan"), "-plan=a", "-v", "--no-color")
+			Eventually(session).Should(gexec.Exit(0))
+			out := string(session.Out.Contents())
+			Ω(out).ShouldNot(ContainSubstring("environment:"), "alpha's specs did not run")
+			Ω(out).Should(MatchRegexp(`(?m)^  \./alpha +--dry-run +1 +([\d.]+(µs|ms|s)|-) +passed$`))
+			Ω(out).Should(MatchRegexp(`(?m)^  \./beta +2 +([\d.]+(µs|ms|s)|-) +passed$`))
+		})
+
+		It("still refuses an entry whose procs exceed max-procs", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "run": [{"packages": ["./alpha"], "procs": 2}]}}}`)
+			session := startGinkgo(fm.PathTo("plan"), "-plan=a", "--dry-run")
+			Ω(failureOutput(session)).Should(ContainSubstring("procs must be at most plan"))
+		})
+	})
+
 	Describe("a plan with several entries", func() {
 		// writePlan writes the plan "p".  Its probes log to probe.log, and it runs with --no-color unless it sets flags of its own.
 		writePlan := func(plan map[string]any) {
