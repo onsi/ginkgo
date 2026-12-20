@@ -50,10 +50,6 @@ func RunCompiledSuiteInPlan(suite TestSuite, ginkgoConfig types.SuiteConfig, rep
 		fmt.Fprintln(out.ColorStderr, formatter.F("{{red}}{{bold}}Ginkgo could not run %s:{{/}}", suite.Path))
 		fmt.Fprintln(out.ColorStderr, formatter.Fi(1, "%s", details.Error.Error()))
 	}()
-	if suite.IsGinkgo {
-		removeReports(suite, reporterConfig, cliConfig)
-	}
-	removeCoverProfiles(suite, cliConfig, goFlagsConfig)
 	return runCompiledSuite(suite, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs, suiteRun{env: env, out: out, inPlan: true, launchFailed: launchFailed})
 }
 
@@ -90,6 +86,7 @@ func runCompiledSuite(suite TestSuite, ginkgoConfig types.SuiteConfig, reporterC
 
 	execPrefix := cliConfig.ExecPrefix()
 	suite.started = time.Now()
+	suite.inPlan = run.inPlan
 
 	if suite.IsGinkgo && cliConfig.ComputedProcs() > 1 {
 		suite = runParallel(suite, execPrefix, run, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs)
@@ -498,6 +495,11 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 			if suite.HasProgrammaticFocus {
 				fmt.Fprintln(out, "coverage: no coverfile was generated because specs are programmatically focused")
 			} else {
+				if suite.inPlan || cliInterruptLevel() > interrupt_handler.InterruptLevelUninterrupted {
+					for _, procProfile := range coverProfiles {
+						suite.removeIfStale(procProfile)
+					}
+				}
 				coverProfile := AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, *suite, cliConfig, 0)
 				if err := MergeAndCleanupCoverProfiles(coverProfiles, coverProfile); !profileError(suite, out, "Failed to combine cover profiles", err) {
 					if coverage, err := GetCoverageFromCoverProfile(coverProfile); !profileError(suite, out, "Failed to compute coverage", err) {

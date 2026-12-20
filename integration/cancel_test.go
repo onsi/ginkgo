@@ -429,6 +429,20 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		Ω(reports[0].SpecialSuiteFailureReasons).Should(ConsistOf(notRunReason))
 	})
 
+	It("doesn't merge the coverprofile an earlier --repeat attempt wrote for that of an attempt the CLI killed before it wrote one", func() {
+		session := startInGroup([]string{"CANCEL_A_STALL=" + fm.AbsPathTo("cancel", "stall")}, "--repeat=1", "--cover", "./a")
+		Eventually(count("stalling a"), time.Minute).Should(Equal(1))
+		Ω(fm.PathTo("cancel", "a", "coverprofile.out")).Should(BeAnExistingFile(), "the first attempt wrote it")
+		session.Signal(syscall.SIGTERM)
+		time.Sleep(250 * time.Millisecond)
+		third := thirdInterrupt(session)
+
+		exitsSoonAfter(session, third)
+		Ω(string(session.Out.Contents())).Should(ContainSubstring("This was attempt 1 of 2"))
+		Ω(string(session.Out.Contents())).Should(MatchRegexp(`after the interrupt: .*coverprofile\.out`))
+		Ω(fm.PathTo("cancel", "coverprofile.out")).ShouldNot(BeAnExistingFile())
+	})
+
 	// stuckCompiler is a GINKGO_GOBINARY that never compiles: it notes that it started, and waits
 	stuckCompiler := func() (string, string) {
 		goBinary, compiling := fm.AbsPathTo("cancel", "go.sh"), fm.AbsPathTo("cancel", "compiling")

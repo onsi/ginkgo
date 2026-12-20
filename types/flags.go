@@ -53,7 +53,9 @@ const (
 func scopeAll(scope planScope, flags GinkgoFlags) GinkgoFlags {
 	out := make(GinkgoFlags, len(flags))
 	for i, flag := range flags {
-		flag.planScope = scope
+		if flag.planScope == scopeUnclassified {
+			flag.planScope = scope
+		}
 		out[i] = flag
 	}
 	return out

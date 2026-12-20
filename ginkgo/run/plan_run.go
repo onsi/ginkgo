@@ -316,7 +316,7 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 				ps.suite = event.suite
 				ps.duration = time.Since(ps.started)
 				ps.ended = true
-				if ps.suite.State == internal.TestSuiteStateFailed && !ps.suite.ProfilesDeferred() && !hasCoverProfile(ps.suite, base) {
+				if ps.suite.State == internal.TestSuiteStateFailed && !ps.suite.ProfilesDeferred() && !ps.suite.WroteCoverProfile(base.cliConfig, base.goFlagsConfig) {
 					ps.suite.ContributesNoProfiles = true
 				}
 				actions = schedule.Exited(event.idx, event.suite.State.Is(internal.TestSuiteStateFailureStates...))
@@ -381,14 +381,6 @@ func (r *planRunner) settle(ps *planSuite, state internal.TestSuiteState) {
 		fmt.Fprintln(out.Stdout, ps.suite.CompilationError.Error())
 	}
 	ps.output.Stream()
-}
-
-// hasCoverProfile reports whether a suite left the coverprofile --cover asks it for.  A failed suite may not have, and then contributes no profiles.
-func hasCoverProfile(suite internal.TestSuite, base *planConfig) bool {
-	if !base.goFlagsConfig.Cover {
-		return true
-	}
-	return internal.FileExists(internal.AbsPathForGeneratedAsset(base.goFlagsConfig.CoverProfile, suite, base.cliConfig, 0))
 }
 
 func planSuites(queue []*planSuite) internal.TestSuites {

@@ -74,27 +74,39 @@ func CleanupReportScratchDir() {
 	}
 }
 
-// removeReports removes the reports a suite is about to write, so that a report left by an earlier run is never taken for its own
-func removeReports(suite TestSuite, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig) {
-	for _, report := range []string{reporterConfig.JSONReport, reporterConfig.GoJSONReport, reporterConfig.JUnitReport, reporterConfig.TeamcityReport} {
-		if report != "" {
-			os.Remove(AbsPathForGeneratedReport(report, suite, cliConfig))
+// dropStaleOutputs removes the reports and coverprofile a failed suite did not write since it last started, so they count as missing.  They are
+// judged by age rather than removed before the suite starts because its --focus-failures report may be one of them.
+func dropStaleOutputs(suites TestSuites, cliConfig types.CLIConfig, reporterConfig types.ReporterConfig, goFlagsConfig types.GoFlagsConfig, interrupted bool) {
+	for _, suite := range suites.WithState(TestSuiteStateFailed) {
+		if suite.started.IsZero() || !interrupted && !suite.inPlan {
+			continue
+		}
+		if suite.IsGinkgo {
+			for _, report := range []string{reporterConfig.JSONReport, reporterConfig.GoJSONReport, reporterConfig.JUnitReport, reporterConfig.TeamcityReport} {
+				if report != "" {
+					suite.removeIfStale(AbsPathForGeneratedReport(report, suite, cliConfig))
+				}
+			}
+		}
+		if goFlagsConfig.Cover {
+			suite.removeIfStale(AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, suite, cliConfig, 0))
 		}
 	}
 }
 
-// removeCoverProfiles removes the coverprofiles a suite is about to write, so that one left by an earlier run is never taken for its own.  A plain
-// Go test given an absolute --coverprofile writes to that path itself, which is not the suite's own.
-func removeCoverProfiles(suite TestSuite, cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig) {
-	if !goFlagsConfig.Cover || !suite.IsGinkgo && filepath.IsAbs(goFlagsConfig.CoverProfile) {
-		return
+func (ts TestSuite) removeIfStale(path string) {
+	if info, err := os.Stat(path); err == nil && info.ModTime().Before(ts.started) {
+		os.Remove(path)
 	}
-	os.Remove(AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, suite, cliConfig, 0))
-	if suite.IsGinkgo && cliConfig.ComputedProcs() > 1 {
-		for proc := 1; proc <= cliConfig.ComputedProcs(); proc++ {
-			os.Remove(AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, suite, cliConfig, proc))
-		}
+}
+
+// WroteCoverProfile reports whether a suite that ran wrote the coverprofile --cover asks it for since it last started
+func (ts TestSuite) WroteCoverProfile(cliConfig types.CLIConfig, goFlagsConfig types.GoFlagsConfig) bool {
+	if !goFlagsConfig.Cover {
+		return true
 	}
+	info, err := os.Stat(AbsPathForGeneratedAsset(goFlagsConfig.CoverProfile, ts, cliConfig, 0))
+	return err == nil && !info.ModTime().Before(ts.started)
 }
 
 func PathForMergedReport(reportName string, cliConfig types.CLIConfig) string {
@@ -106,6 +118,7 @@ func PathForMergedReport(reportName string, cliConfig types.CLIConfig) string {
 
 func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIConfig, suiteConfig types.SuiteConfig, reporterConfig types.ReporterConfig, goFlagsConfig types.GoFlagsConfig) ([]string, error) {
 	defer CleanupReportScratchDir()
+	dropStaleOutputs(suites, cliConfig, reporterConfig, goFlagsConfig, false)
 	messages, err := finalizeProfiles(suites, cliConfig, goFlagsConfig, nil)
 	if err != nil {
 		return messages, err
@@ -118,6 +131,7 @@ func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIC
 // messages: an interrupted process may have left its profiles missing or unmergeable.
 func FinalizeProfilesAndReportsForInterruptedSuites(suites TestSuites, cliConfig types.CLIConfig, suiteConfig types.SuiteConfig, reporterConfig types.ReporterConfig, goFlagsConfig types.GoFlagsConfig) []string {
 	defer CleanupReportScratchDir()
+	dropStaleOutputs(suites, cliConfig, reporterConfig, goFlagsConfig, true)
 	messages := []string{}
 	warn := func(err error) error {
 		messages = append(messages, "after the interrupt: "+err.Error())
@@ -302,8 +316,7 @@ func finalizeReports(suites TestSuites, cliConfig types.CLIConfig, suiteConfig t
 		}
 	}
 
-	// After an interrupt the CLI may have killed a suite's process before it wrote its report, leaving none, or one an earlier --repeat attempt
-	// wrote.  Only an interrupted run judges a report by its age, so any other run merges just what its processes wrote.
+	// After an interrupt the CLI may have killed a suite's process before it wrote its report
 	if lenient {
 		for _, suite := range reportableSuites.WithState(TestSuiteStateFailed) {
 			if suite.started.IsZero() || suite.RunError != nil || suite.ReportOfVanishedPrimaryProc != nil {
@@ -316,7 +329,7 @@ func finalizeReports(suites TestSuites, cliConfig types.CLIConfig, suiteConfig t
 			}
 			for _, format := range reportFormats {
 				path := AbsPathForGeneratedReport(format.ReportName, suite, cliConfig)
-				if info, err := os.Stat(path); err != nil || info.ModTime().Before(suite.started) {
+				if !FileExists(path) {
 					format.GenerateFunc(report, path)
 				}
 			}

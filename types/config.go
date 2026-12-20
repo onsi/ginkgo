@@ -728,7 +728,7 @@ var GoRunFlags = scopeAll(scopeRun, GinkgoFlags{
 		Usage: `Write a mutex contention profile to the specified file when all tests are complete. Preserves test binary.`},
 	{KeyPath: "Go.MutexProfileFraction", Name: "mutexprofilefraction", UsageArgument: "n", SectionKey: "performance-analysis",
 		Usage: `if >= 0, calls runtime.SetMutexProfileFraction()	Sample 1 in n stack traces of goroutines holding a contended mutex.`},
-	{KeyPath: "Go.Trace", Name: "execution-trace", UsageArgument: "file", ExportAs: "trace", SectionKey: "performance-analysis",
+	{KeyPath: "Go.Trace", planScope: scopeRefused, Name: "execution-trace", UsageArgument: "file", ExportAs: "trace", SectionKey: "performance-analysis",
 		Usage: `Write an execution trace to the specified file before exiting.`},
 })
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/ginkgo/v2/types"
 	. "github.com/onsi/gomega"
 	"github.com/onsi/gomega/gexec"
 )
@@ -447,6 +448,23 @@ var _ = Describe("Running a Plan with -plan", func() {
 				Ω(reports[0].SuiteSucceeded).Should(BeFalse())
 				Ω(reports[0].SpecialSuiteFailureReasons).Should(ContainElement(ContainSubstring("Failed to start test suite")))
 			})
+
+			It("focuses the failures of the report that it is about to replace", func() {
+				fm.WriteFile("plan", "root_suite_test.go", "package root_test\n\nimport (\n\t\"testing\"\n\n\t. \"github.com/onsi/ginkgo/v2\"\n\t. \"github.com/onsi/gomega\"\n)\n\nfunc TestRoot(t *testing.T) {\n\tRegisterFailHandler(Fail)\n\tRunSpecs(t, \"Root Suite\")\n}\n\nvar _ = It(\"passes\", func() {})\n\nvar _ = It(\"fails\", func() { Fail(\"always\") })\n")
+				writePlan(map[string]any{"max-procs": 1, "run": []any{entry(1, ".")}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--json-report=report.json")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				Ω(string(session.Out.Contents())).Should(ContainSubstring("Ran 2 of 2 Specs"))
+
+				session = startGinkgo(fm.PathTo("plan"), "-plan=p", "--focus-failures=report.json", "--json-report=report.json")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				Ω(string(session.Out.Contents())).Should(ContainSubstring("Ran 1 of 2 Specs"))
+				reports := fm.LoadJSONReports("plan", "report.json")
+				Ω(reports).Should(HaveLen(1))
+				ran := reports[0].SpecReports.WithState(types.SpecStateFailed)
+				Ω(ran).Should(HaveLen(1))
+				Ω(ran[0].LeafNodeText).Should(Equal("fails"))
+			})
 		})
 
 		Describe("plain go test packages", func() {
@@ -839,6 +857,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 			Entry("--procs", "--procs=3", "--procs"),
 			Entry("--nodes", "--nodes=3", "--nodes"),
 			Entry("--fd", "--fd", "--fd"),
+			Entry("--execution-trace", "--execution-trace=trace.out", "--execution-trace"),
 		)
 
 		It("refuses package arguments", func() {

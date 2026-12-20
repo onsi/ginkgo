@@ -92,6 +92,7 @@ type TestSuite struct {
 	deferredProfiles *deferredProfiles
 
 	started time.Time
+	inPlan  bool
 }
 
 // deferredProfiles is held by pointer, so that a TestSuite stays comparable

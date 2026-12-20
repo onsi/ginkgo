@@ -41,6 +41,7 @@ var _ = Describe("Plan flag scopes", func() {
 		Entry("procs", "procs", "refused"),
 		Entry("nodes", "nodes", "refused"),
 		Entry("fd", "fd", "refused"),
+		Entry("execution-trace, whose one file every suite would write", "execution-trace", "refused"),
 		Entry("the plan flag", "plan", "typed-only"),
 		Entry("the plan scale flag", "plan-proc-scale", "typed-only"),
 	)
