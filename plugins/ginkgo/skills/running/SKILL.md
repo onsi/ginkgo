@@ -1,11 +1,11 @@
 ---
 name: running
-description: Run Ginkgo suites with the ginkgo CLI — run, -r, -p, watch, build (precompiled .test binaries), generate, outline, unfocus, labels, version; spec randomization (--randomize-all/--randomize-suites/--seed); running multiple suites (--keep-going/--skip-package/--compilers); previewing (--dry-run, PreviewSpecs); and parameterizing a suite via env vars or init()-registered flags after -- plus GinkgoConfiguration() overrides. Use when running suites locally, precompiling, watching for changes, previewing what would run, or parameterizing a run from the command line.
+description: Use when running suites locally, precompiling, watching, previewing, or parameterizing a run: the ginkgo CLI, -r, build, watch, randomization, --keep-going, --dry-run/PreviewSpecs, flags after --.
 ---
 
 # Running Ginkgo
 
-How to drive the suite once it's wired up (`ginkgo:setup`). Docs: <https://onsi.github.io/ginkgo/#ginkgo-cli-overview>.
+How to drive the suite once it's wired up (→ `ginkgo:setup`). Docs: <https://onsi.github.io/ginkgo/#ginkgo-cli-overview>.
 
 ## The CLI surface
 
@@ -49,7 +49,7 @@ Randomization is only sound because **Ginkgo assumes specs are independent** (�
 
 ## Running multiple suites
 
-With `-r` or multiple package args, Ginkgo **compiles suites while it runs them but always runs them sequentially**: it compiles the first suite alone, so it starts running right away, then each module's other suites together in one `go test -c`. A suite that fails to compile in a batch is recompiled alone, so its error reads as usual. Some flags and builds compile one suite at a time (the list is in the docs, under "Running Multiple Suites").
+With `-r` or multiple package args, Ginkgo **compiles suites while it runs them but always runs them sequentially**: it compiles the first suite alone, so it starts running right away, then each module's other suites together in one `go test -c`. A suite that fails to compile in a batch is recompiled alone, so its error reads as usual. Without `--keep-going`, suites whose batch hadn't finished show as not run instead of with their compile errors; add `--keep-going` to see every compile error. Some flags and builds compile one suite at a time (the list is in the docs, under "Running Multiple Suites").
 
 - `--compilers=N` — most `go test -c` processes at once (default: one per core).
 - `--skip-package=a,b,c` — comma-separated; skips any suite whose **path** contains a listed substring (not compiled, not run).

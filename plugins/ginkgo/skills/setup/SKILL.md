@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Wire Ginkgo into a Go package — install the ginkgo CLI and Ginkgo+Gomega, ginkgo bootstrap to generate the suite_test.go (TestXxx/RegisterFailHandler(Fail)/RunSpecs), the package xxx_test convention, dot-import alternatives (aliased import, dsl/* subpackages, --nodot), ginkgo generate, and *testing.T interop via GinkgoT()/GinkgoTB() for testify/gomock. Use when first adding Ginkgo to a repo, bootstrapping a suite, or integrating a *testing.T-based library.
+description: Use when first adding Ginkgo to a repo, bootstrapping a suite, or integrating a *testing.T-based library: installing the CLI, ginkgo bootstrap/generate, RunSpecs, dot-import alternatives, GinkgoT()/GinkgoTB().
 ---
 
 # Wiring Ginkgo into a suite

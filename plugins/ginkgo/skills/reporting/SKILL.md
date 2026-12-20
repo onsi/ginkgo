@@ -1,11 +1,11 @@
 ---
 name: reporting
-description: Generate, consume, and enrich Ginkgo reports — console verbosity (-v/-vv/--trace/--no-color/--succinct), machine-readable reports (--json-report/--junit-report with --output-dir/--keep-separate-reports), programmatic reporting nodes (ReportAfterEach, ReportAfterSuite, CurrentSpecReport), AddReportEntry with ReportEntryVisibility, and profiling (--cover/--race/--cpuprofile/--memprofile). Use when you need a report file, custom suite-level reporting, attaching data to a spec, controlling console output, or profiling a suite.
+description: Use when you need a report file, custom suite-level reporting, attached data, console verbosity or profiling: --json-report/--junit-report, --output-dir, ReportAfterSuite, AddReportEntry, --cover.
 ---
 
 # Reporting and profiling
 
-How to *produce* reports and feed data into them. To *read* a failing report as an agent (the `jq` failure-diagnosis workflow), see `ginkgo:debugging-failures`. Docs: <https://onsi.github.io/ginkgo/#generating-machine-readable-reports>.
+How to *produce* reports and feed data into them. To *read* a failing report as an agent (the `jq` failure-diagnosis workflow), → `ginkgo:debugging-failures`. Docs: <https://onsi.github.io/ginkgo/#generating-machine-readable-reports>.
 
 ## Console output
 
@@ -19,7 +19,7 @@ How to *produce* reports and feed data into them. To *read* a failing report as 
 | `--no-color` / `GINKGO_NO_COLOR=TRUE` | Disable color. |
 | `--github-output` | Format console output for GitHub Actions. |
 
-**In parallel (`-p`), `-v`/`-vv` timelines can't stream** — the streams would interleave, so Ginkgo emits each spec's full timeline *after that spec completes*. → CI flags in `ginkgo:ci`.
+**In parallel (`-p`), `-v`/`-vv` timelines can't stream** — the streams would interleave, so Ginkgo emits each spec's full timeline *after that spec completes*. (→ CI flags in `ginkgo:ci`).
 
 ## Machine-readable reports
 
@@ -82,7 +82,7 @@ For failure-only diagnostics, call `AddReportEntry` from a `DeferOnFailure` call
 
 `value` is JSON-round-tripped into the report (retrieve via `entry.GetRawValue()` / `json.Unmarshal(entry.Value.AsJSON, ...)`). A `fmt.Stringer`/`types.ColorableStringer` controls console rendering; pass a *pointer* to capture later mutations. `AddReportEntry` decorators (`Offset`, `CodeLocation`, `ReportEntryVisibility`) → `ginkgo:decorators`.
 
-**Recap (owned by `ginkgo:writing-specs`):** `GinkgoWriter` buffers log output and only prints it on failure (or always under `-v`); `By("step")` annotates the timeline. Use these for ad-hoc logging; use `AddReportEntry` for structured data you want in the report file.
+**Recap (→ `ginkgo:writing-specs`):** `GinkgoWriter` buffers log output and only prints it on failure (or always under `-v`); `By("step")` annotates the timeline. Use these for ad-hoc logging; use `AddReportEntry` for structured data you want in the report file.
 
 ## Profiling
 

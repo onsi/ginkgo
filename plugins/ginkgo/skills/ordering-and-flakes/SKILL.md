@@ -1,6 +1,6 @@
 ---
 name: ordering-and-flakes
-description: Control spec ordering and manage flaky specs — Serial, Ordered containers with BeforeAll/AfterAll/ContinueOnFailure, OncePerOrdered, SpecPriority, plus FlakeAttempts/--flake-attempts, MustPassRepeatedly, --repeat, and --until-it-fails. Use when specs must run in a fixed order, you need once-per-group setup, you're combining Serial+Ordered, a spec is flaky, or you want to hunt order-dependence with --until-it-fails -p --randomize-all.
+description: Use when specs must run in a fixed order, need once-per-group setup, or are flaky: Serial, Ordered/BeforeAll, OncePerOrdered, FlakeAttempts, --repeat, --until-it-fails.
 ---
 
 # Ordering and flakes

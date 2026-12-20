@@ -1,6 +1,6 @@
 ---
 name: overview
-description: The Ginkgo mental model for writing Go tests — the one idea that explains everything (Ginkgo builds a spec tree at construction time, then runs it) and its consequences for how you write specs, plus spec independence and the node taxonomy. Use this first when you start working with Ginkgo in a project, or to decide how to approach a Ginkgo task. Routes to the other ginkgo:* skills.
+description: Use first when starting with Ginkgo in a project or deciding how to approach a Ginkgo task: the tree-construction-then-run mental model, spec independence, the node taxonomy, and routes to the other ginkgo:* skills.
 ---
 
 # Ginkgo: the mental model

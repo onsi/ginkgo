@@ -1,6 +1,6 @@
 ---
 name: tables-and-dynamic-specs
-description: Parameterize and generate Ginkgo specs — DescribeTable/Entry table-driven specs, Entry descriptions (string, nil, closure, EntryDescription), PEntry/FEntry and per-Entry decorators, DescribeTableSubtree, generating specs in a construction-time loop, loading fixtures in TestXxx before RunSpecs, and shared-behavior closures. Use when you have repetitive specs differing only by inputs, want data-driven or generated specs, or are extracting reusable It blocks across Contexts.
+description: Use when specs repeat with different inputs or are generated from data: DescribeTable/Entry, DescribeTableSubtree, construction-time loops, fixtures loaded before RunSpecs, shared-behavior closures.
 ---
 
 # Table specs and dynamically generated specs

@@ -1,6 +1,6 @@
 ---
 name: filtering
-description: Run a subset of a Ginkgo suite — Pending/PIt/XIt, runtime Skip, programmatic Focus/FIt (and ginkgo unfocus), Label with the --label-filter query language and label sets, suite-level labels, SemVerConstraint/--sem-ver-filter, --focus/--skip, --focus-file/--skip-file, --focus-failures (rerun last run's failures), the filtering precedence rules, and --fail-on-pending/--fail-on-empty. Use when you want to run, skip, focus, label, or version-gate specs, or debug why specs were or weren't selected.
+description: Use when you want to run, skip, focus, label or version-gate specs, or debug why specs were or weren't selected: Pending, Skip, Focus, Label and --label-filter, --focus/--skip, --focus-failures, precedence.
 ---
 
 # Filtering specs: running a subset

@@ -1,11 +1,11 @@
 ---
 name: parallelism
-description: Run a Ginkgo suite in parallel — ginkgo -p / --procs, the separate-process (not goroutine) model, SynchronizedBeforeSuite/SynchronizedAfterSuite vs BeforeSuite, GinkgoParallelProcess() for sharding ports/tmpdirs/databases, building a binary once via gexec, piping child-process output to GinkgoWriter, and what N processes cost (the fixed ~1s --race adds per suite, GORACE=atexit_sleep_ms=0). Use when parallelizing a suite, fixing parallel-only flakes, sharding external resources, choosing between BeforeSuite and SynchronizedBeforeSuite, or auditing why a parallel run is slow.
+description: Use when parallelizing a suite, fixing parallel-only flakes, sharding external resources, choosing BeforeSuite vs SynchronizedBeforeSuite, or auditing a slow parallel run: -p, GinkgoParallelProcess(), the ~1s --race cost.
 ---
 
 # Running Ginkgo in parallel
 
-Parallelism is where Ginkgo's "every spec is independent" assumption (`ginkgo:overview`) earns its keep. If your specs are independent, going parallel is one flag. If they aren't, parallelism is how you find out. Docs: <https://onsi.github.io/ginkgo/#spec-parallelization>.
+Parallelism is where Ginkgo's "every spec is independent" assumption (→ `ginkgo:overview`) earns its keep. If your specs are independent, going parallel is one flag. If they aren't, parallelism is how you find out. Docs: <https://onsi.github.io/ginkgo/#spec-parallelization>.
 
 ## The flag
 

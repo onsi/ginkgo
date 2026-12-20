@@ -1,6 +1,6 @@
 ---
 name: decorators
-description: One-line reference for every Ginkgo decorator, grouped by what it does, with the node types each can decorate — Serial, Ordered, ContinueOnFailure, OncePerOrdered, Label, Focus, Pending, FlakeAttempts, MustPassRepeatedly, NodeTimeout, SpecTimeout, GracePeriod, PollProgressAfter/Interval, SuppressProgressReporting, SpecPriority, SemVerConstraint, AroundNode, Offset/CodeLocation, EntryDescription. Use to look up a decorator's exact name, semantics, and where it's legal.
+description: Use to look up a decorator's exact name, semantics and where it's legal: Serial, Ordered, Label, Focus, Pending, FlakeAttempts, NodeTimeout, SpecTimeout, AroundNode, Offset, EntryDescription and more.
 ---
 
 # Ginkgo decorator reference

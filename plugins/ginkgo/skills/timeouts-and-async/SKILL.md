@@ -1,11 +1,11 @@
 ---
 name: timeouts-and-async
-description: Make Ginkgo specs interruptible and test asynchronous behavior — SpecContext/context.Context cancellable nodes, NodeTimeout/SpecTimeout/GracePeriod, the --timeout flag, Abort and SIGINT behavior, Gomega Eventually/Consistently (the func(g Gomega) form, .WithContext), and the defer GinkgoRecover() rule for goroutines. Use when a spec hangs or times out, polls for eventual consistency, tests channels/streams/processes, launches goroutines, or needs a deadline.
+description: Use when you need to make a spec interruptible or give it a deadline, or test async behavior: SpecContext, NodeTimeout/SpecTimeout, Eventually/Consistently, defer GinkgoRecover() in goroutines.
 ---
 
 # Timeouts, interruptible nodes, and async testing
 
-Builds on the failure model in `ginkgo:overview`: failure is a panic Ginkgo recovers, and a goroutine that fails needs `defer GinkgoRecover()`. Docs: <https://onsi.github.io/ginkgo/#spec-timeouts-and-interruptible-nodes>.
+Builds on the failure model (→ `ginkgo:overview`): failure is a panic Ginkgo recovers, and a goroutine that fails needs `defer GinkgoRecover()`. Docs: <https://onsi.github.io/ginkgo/#spec-timeouts-and-interruptible-nodes>.
 
 ## Interruptible nodes: take a context, honor cancellation
 

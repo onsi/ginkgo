@@ -1,6 +1,6 @@
 ---
 name: writing-specs
-description: Author good Ginkgo specs — container nodes (Describe/Context/When), subject nodes (It/Specify), setup/cleanup nodes (BeforeEach, JustBeforeEach, AfterEach, DeferCleanup, BeforeSuite/AfterSuite), capturing failure diagnostics before teardown with DeferOnFailure, the "declare in container, initialize in BeforeEach" rule, separating creation from configuration, reusable test helpers with GinkgoHelper()/GinkgoHelperGo(), and By/GinkgoWriter output. Use when writing or reviewing specs or extracting a test helper. Covers the tree-construction-time pitfalls (no assertions/init/loop-capture in container bodies).
+description: Use when writing or reviewing specs or extracting a test helper: containers, subjects, BeforeEach/DeferCleanup/DeferOnFailure, declare-in-container-initialize-in-setup, GinkgoHelper(), By/GinkgoWriter, construction-time pitfalls.
 ---
 
 # Writing Ginkgo specs
@@ -94,7 +94,7 @@ BeforeEach(func() {
 
 ## Capturing failure state: DeferOnFailure
 
-`DeferOnFailure` registers diagnostics that run **only if the spec fails**, as soon as the failing node returns and **before any teardown nodes** — so they see the state that `AfterEach`/`DeferCleanup` are about to destroy:
+`DeferOnFailure` registers diagnostics that run **only if the spec fails**, as soon as the failing node returns and **before any teardown nodes** — so they see the state that `AfterEach`/`DeferCleanup` are about to destroy (but not what a Go `defer` in the failing node already undid):
 
 ```go
 BeforeEach(func(ctx SpecContext) {
@@ -126,7 +126,7 @@ It("processes an order", func() {
 
 ## Failures, in brief
 
-A failed Gomega assertion calls `Fail`, which **panics**; Ginkgo recovers it, marks the spec failed, and still runs cleanup. So code after a failed assertion in the same closure does not run. Use `Skip("reason")` to skip a spec at runtime (→ `ginkgo:filtering`). For failures inside goroutines and async polling, see `ginkgo:timeouts-and-async`.
+A failed Gomega assertion calls `Fail`, which **panics**; Ginkgo recovers it, marks the spec failed, and still runs cleanup. So code after a failed assertion in the same closure does not run. Use `Skip("reason")` to skip a spec at runtime (→ `ginkgo:filtering`). For failures inside goroutines and async polling, → `ginkgo:timeouts-and-async`.
 
 ## Test helpers — keep failure locations honest with GinkgoHelper()
 
@@ -160,6 +160,8 @@ func EnsureSprockets(n int, fn func(int)) {
 	})
 }
 ```
+
+With Gomega, a helper's own checks can run through `g := gomega.NewGomega(helperFail); g.Expect(...)`, so they report at the call site too.
 
 ## See also
 

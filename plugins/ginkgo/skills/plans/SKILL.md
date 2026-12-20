@@ -1,6 +1,6 @@
 ---
 name: plans
-description: Write, run and size a checked-in Ginkgo plan (.ginkgo/plans.jsonc, ginkgo -plan=NAME, -plan-proc-scale) — a named run of many suites under one proc budget, with per-suite procs, alone suites, layered flags and env. Use when a repo has or should have a plan, when adding or editing one, when turning ginkgo -r -p into a plan, or when wiring make test or CI to one.
+description: Use when a repo has or should have a checked-in plan, or to add, edit, run or size one: .ginkgo/plans.jsonc, ginkgo -plan=NAME, procs, max-procs, alone, -plan-proc-scale, make test wiring.
 ---
 
 # Plans: a checked-in `ginkgo -r -p`
@@ -9,7 +9,7 @@ description: Write, run and size a checked-in Ginkgo plan (.ginkgo/plans.jsonc, 
 
 ## The file
 
-`.ginkgo/plans.jsonc` is JSON with `//` comments and trailing commas (schema: `docs/schema/plans.v1.json`). Ginkgo looks in the current directory, then each parent, **up to the module (or `go.work`) root**; a nested module needs its own file. It runs as if you'd typed the command in the directory holding `.ginkgo`, so **relative paths you type (`--output-dir`, report names) resolve there**. `ginkgo -plan=unknown` lists `Available plans`.
+`.ginkgo/plans.jsonc` is JSON with `//` comments and trailing commas (schema: `docs/schema/plans.v1.json`). Ginkgo looks in the current directory, then each parent, **up to the module (or `go.work`) root**; a nested module needs its own file unless a `go.work` makes the workspace root the limit of the search. It runs as if you'd typed the command in the directory holding `.ginkgo`, so **relative paths you type (`--output-dir`, report names) resolve there**. `ginkgo -plan=unknown` lists `Available plans`.
 
 The minimum is `max-procs` plus, for each entry in `run`, `packages` and `procs`:
 
@@ -17,7 +17,7 @@ The minimum is `max-procs` plus, for each entry in `run`, `packages` and `procs`
 {"plans": {"test": {"max-procs": 8, "run": [{"packages": ["./..."], "procs": 2}]}}}
 ```
 
-A realistic plan, with a CI child:
+A realistic plan, with a CI child (the child shows only some of the CI flags; the full set is in `ginkgo:ci`'s table):
 
 ```jsonc
 // .ginkgo/plans.jsonc
@@ -47,6 +47,7 @@ A realistic plan, with a CI child:
 - **Flags layer**: parent, plan, entry, then what you type. The last to set a flag wins, whatever the value (`--race=false`), and a list flag like `--focus` is replaced whole, so `ginkgo -plan=test --focus=billing -v` narrows a plan. Run-wide flags (report flags, `--output-dir`, `--keep-going`, `--timeout`, `--repeat`, `--randomize-suites`, `--compilers`, build flags like `--race`, `--cover`, `--tags`) go in a plan's `flags` or on the command line, **not an entry's**.
 - **`-plan` refuses** package arguments, `-r`, `-p`, `--procs`/`--nodes`, `--fd` and `--execution-trace`. `-plan` and `-plan-proc-scale` can only be typed; `watch` and `build` don't take them.
 - **`env`** reaches the suites' processes and `--exec` programs, never compilation or the CLI.
+- **One invalid plan anywhere in the file makes every `-plan=` fail.**
 
 ## Sizing it
 
@@ -63,13 +64,13 @@ A realistic plan, with a CI child:
 - **Packages without Ginkgo specs** run with `go test`.
 - **`--randomize-suites`** shuffles the suites within each entry, never across entries.
 - **`--dry-run` previews a plan**: each suite runs in one proc.
-- **Output** is never interleaved: the earliest-listed running suite streams, the rest print whole when they finish (the live terminal panel is off when `CLAUDECODE` or `CI` is set). A summary table and one exit code end the run: 1 if any suite failed, else 0 (or the programmatic-focus code).
+- **Output** is never interleaved. On an interactive terminal a live panel shows each running suite's progress, and every suite's output prints whole when it finishes. When `CLAUDECODE` or `CI` is set, or output isn't a terminal (the usual case for agents), the earliest-listed running suite streams and the others print whole. `GINKGO_NO_PANEL=1` or `"panel": false` on a plan turns the panel off. A summary table and one exit code end the run: 1 if any suite failed, else 0 (or the programmatic-focus code).
 - **Reports**: report flags are run-wide. One report merges every Ginkgo suite, with placeholders for those NOT RUN → `ginkgo:reporting`.
 - **Reproduce a CI failure** with the everyday plan, not `ci`, scaled and narrowed: `ginkgo -plan=test -plan-proc-scale=fit --focus=…` (the `ci` plan's `--fail-on-empty` fails every suite the focus empties).
 
 ## Wiring `make test`
 
-Build the CLI at the version in `go.mod` and run the binary, never `go run`: the CLI matches the library, and signals reach it (→ `ginkgo:ci`).
+Build the CLI from `go.mod` and run the binary → `ginkgo:ci`.
 
 ```make
 .PHONY: test

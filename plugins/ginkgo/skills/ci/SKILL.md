@@ -1,11 +1,11 @@
 ---
 name: ci
-description: Configure Ginkgo for continuous integration — the recommended CLI flag set and the reason for each flag (-r -p --randomize-all --fail-on-pending --fail-on-empty --keep-going --cover --race --json-report --timeout), building the CLI from go.mod, the exit-code safeguards, report and coverage artifacts, CI-friendly output, and what happens when CI signals the run (SIGTERM/SIGINT, exit 143/130, --exec). Use when setting up or hardening a CI pipeline for a Ginkgo suite.
+description: Use when setting up or hardening CI for a Ginkgo suite: the recommended flag set, building the CLI from go.mod, exit-code safeguards, report artifacts, and what a CI signal (SIGTERM/SIGINT, exit 143/130) does.
 ---
 
 # Ginkgo in CI
 
-A CI invocation should maximize signal — surface flakes and spec pollution, catch mistakes that pass locally, emit machine-readable artifacts — and collect *every* failure in one run. This builds on the CLI (`ginkgo:running`) and report formats (`ginkgo:reporting`). Full rationale: <https://onsi.github.io/ginkgo/#recommended-continuous-integration-configuration>.
+A CI invocation should maximize signal — surface flakes and spec pollution, catch mistakes that pass locally, emit machine-readable artifacts — and collect *every* failure in one run. This builds on the CLI (→ `ginkgo:running`) and report formats (→ `ginkgo:reporting`). Full rationale: <https://onsi.github.io/ginkgo/#recommended-continuous-integration-configuration>.
 
 ## The recommended flag set
 
@@ -38,7 +38,7 @@ bin/ginkgo \
 
 ## Running a plan in CI
 
-If the repo has a plan (→ `ginkgo:plans`), CI and `make test` run the same invocation as developers, so what passes locally is what CI runs. Put the CI-only flags from the table in a plan that `extends` the everyday one, and run it with the same binary:
+If the repo has a plan (→ `ginkgo:plans`), CI and `make test` run the same invocation as developers, so what passes locally is what CI runs. Put the CI-only flags from the table in a `ci` plan that `extends` the everyday `test` plan (`"ci": {"extends": "test", "flags": "--race --randomize-suites …"}`), and run it with the same binary:
 
 ```bash
 bin/ginkgo -plan=ci -plan-proc-scale=fit
@@ -62,7 +62,7 @@ Point reports and profiles at one directory and upload it as a build artifact:
 
 - `--output-dir=.ginkgo-report` collects the JSON report (merged across all suites under `-r`) plus coverage and profiles into one place. → `ginkgo:reporting` for `--keep-separate-reports` and the other formats.
 - `--junit-report=junit.xml` *additionally* if your CI system renders JUnit — but keep `--json-report` as the source of truth; JUnit loses Ginkgo metadata.
-- `--gocoverdir=DIR` additionally has every process write Go binary coverage data (for `go tool covdata`) to `DIR`; it implies `--cover`. Pass the flag, not `GOCOVERDIR`, which test binaries ignore.
+- `--gocoverdir=DIR` additionally has every process write Go binary coverage data (for `go tool covdata`) to `DIR`; it implies `--cover`. Pass the flag, not `GOCOVERDIR`, which test binaries ignore. It isn't placed under `--output-dir`, so upload it separately.
 - To retry only what failed, keep `report.json` and rerun with `--focus-failures=report.json` (→ `ginkgo:filtering`).
 - Diagnose failures straight from `report.json` with `jq` → `ginkgo:debugging-failures`.
 

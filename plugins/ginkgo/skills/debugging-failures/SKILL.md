@@ -1,6 +1,6 @@
 ---
 name: debugging-failures
-description: Diagnose a failing Ginkgo suite as an agent — always run with --json-report into a predictable temp/gitignored location, read the terminal verdict line, then use jq to extract structured failure details (name, message, file:line, panic value, captured logs). Covers the panicked-vs-failed trap, panic locations pointing into the Go runtime, parallel output interleaving, reproducing with --seed, and progress reports for hangs. Use when a suite failed and you need to know why, or a spec hangs and you need a progress report.
+description: Use when a suite failed and you need to know why, or a spec hangs: run with --json-report, read the verdict, extract failures with jq, panicked-vs-failed, vanished parallel processes, progress reports.
 ---
 
 # Debugging Ginkgo failures (especially as an agent)
@@ -31,7 +31,7 @@ Why hybrid: **terminal-only** is brittle to parse and, **under `-p`, interleaves
 
 ## Where the JSON lands (use --output-dir deliberately)
 
-- `--json-report=report.json` alone writes to the **current directory**, which scatters into package dirs under `-r` and risks getting committed.
+- `--json-report=report.json` alone writes one `report.json` (merged under `-r`) to the **current directory**, where it risks getting committed.
 - **Prefer `--output-dir=DIR`**, which is auto-created and, under `-r`, merges all suites into one `DIR/report.json`: one file, one set of `jq` filters. Use a **gitignored or temp** location (a repo-local `.ginkgo-report/` in `.gitignore`, or `/tmp/ginkgo-report`), never the working tree.
 - `--keep-separate-reports` writes one `PACKAGE_report.json` per package instead; reach for it only to attribute failures per package.
 
@@ -63,6 +63,11 @@ jq -r '.[].SpecReports[] | select(.LeafNodeText|test("SUBSTRING"))
   | "STATE: \(.State)\n\(.Failure.Message)\n--- GinkgoWriter ---\n\(.CapturedGinkgoWriterOutput // "(none)")"' .ginkgo-report/report.json
 ```
 
+**Slowest specs:**
+```bash
+jq '[.[].SpecReports[] | [(.ContainerHierarchyTexts+[.LeafNodeText])|join(" "), .RunTime/1e9]] | sort_by(.[1]) | reverse | .[0:10]' .ginkgo-report/report.json
+```
+
 ## Schema facts you need
 
 - `State`: `passed | failed | panicked | pending | skipped | timedout | interrupted | aborted`.
@@ -74,7 +79,7 @@ jq -r '.[].SpecReports[] | select(.LeafNodeText|test("SUBSTRING"))
 - `CapturedGinkgoWriterOutput` — `GinkgoWriter` logs (omitted if empty).
 - `SpecEvents[]` — `By(...)` steps and node enter/exit (not raw GinkgoWriter text).
 - `ParallelProcess` — which worker ran the spec.
-- `AdditionalFailures[]` — failures beyond the primary `Failure` (e.g. a failing `AfterEach` or `DeferOnFailure` callback).
+- `AdditionalFailures[]` — failures beyond the primary `Failure` (e.g. a failing `AfterEach` or `DeferOnFailure` callback); an `AbortSuite` takes over as primary and the earlier failure moves here.
 
 ## The three traps that bite agents
 
@@ -111,8 +116,8 @@ Ginkgo parallel process 3 exited before reporting its results.
 The JSON report carries the same facts: `SuiteSucceeded: false`, one `SpecialSuiteFailureReasons` entry per vanished process, and a **failed spec for the one in flight** whose `CapturedStdOutErr` is everything the process printed. Find them with:
 
 ```bash
-jq '.[].SpecialSuiteFailureReasons' report.json
-jq '.[].SpecReports[] | select(.State == "failed" and (.Failure.Message | startswith("Parallel process"))) | {spec: .LeafNodeText, location: .LeafNodeLocation, proc: .ParallelProcess, message: .Failure.Message, output: .CapturedStdOutErr}' report.json
+jq '.[].SpecialSuiteFailureReasons' .ginkgo-report/report.json
+jq '.[].SpecReports[] | select(.State == "failed" and (.Failure.Message | startswith("Parallel process"))) | {spec: .LeafNodeText, location: .LeafNodeLocation, proc: .ParallelProcess, message: .Failure.Message, output: .CapturedStdOutErr}' .ginkgo-report/report.json
 ```
 
 ## When it's a hang, not a failure
