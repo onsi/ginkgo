@@ -182,6 +182,10 @@ func FindPluginManifests(root string) ([]string, error) {
 			if strings.HasPrefix(entry.Name(), "tmp_") {
 				return filepath.SkipDir
 			}
+			// A directory holding its own .git is another checkout (a linked worktree or a clone), not part of this one.
+			if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
+				return filepath.SkipDir
+			}
 			switch entry.Name() {
 			case ".git", "vendor", "node_modules":
 				return filepath.SkipDir

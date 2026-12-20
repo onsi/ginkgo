@@ -183,6 +183,19 @@ var _ = Describe("the release tool", func() {
 			Expect(manifests).To(Equal([]string{filepath.Join(root, "plugins", "ginkgo", ".claude-plugin", "plugin.json")}))
 		})
 
+		It("does not descend into another git checkout", func() {
+			root := GinkgoT().TempDir()
+			for _, dir := range []string{"plugins/ginkgo", "nested/plugins/p"} {
+				Expect(os.MkdirAll(filepath.Join(root, dir, ".claude-plugin"), 0o755)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(root, dir, ".claude-plugin", "plugin.json"), []byte("{}"), 0o644)).To(Succeed())
+			}
+			Expect(os.WriteFile(filepath.Join(root, "nested", ".git"), []byte("gitdir: x\n"), 0o644)).To(Succeed())
+
+			manifests, err := FindPluginManifests(root)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(manifests).To(Equal([]string{filepath.Join(root, "plugins", "ginkgo", ".claude-plugin", "plugin.json")}))
+		})
+
 		It("still fails when the root itself is missing", func() {
 			_, err := FindPluginManifests(filepath.Join(GinkgoT().TempDir(), "missing"))
 			Expect(err).To(MatchError(os.ErrNotExist))
