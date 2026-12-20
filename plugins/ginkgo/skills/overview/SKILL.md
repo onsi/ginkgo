@@ -42,7 +42,7 @@ Failures work by panic: `Fail` (which Gomega calls for you) panics; Ginkgo recov
 
 ## Running the whole repo: `-r -p`, or a plan
 
-`ginkgo -r -p` runs every suite, each in parallel, one suite after another. To check a team's invocation into the repo, write a **plan** in `.ginkgo/plans.jsonc` and run it by name: `ginkgo -plan=test`. A plan lists the packages, the procs each suite gets, the flags and environment, and which suites must run `alone`, and runs small suites side by side under one `max-procs` budget. Make the Makefile and CI call the plan so every machine runs the same thing, and use `-plan-proc-scale=fit` on a machine smaller than the plan was written for. Writing and running one → `ginkgo:running`; sizing procs and `alone` → `ginkgo:parallelism`; CI → `ginkgo:ci`.
+`ginkgo -r -p` runs every suite, each in parallel, one suite after another. To check a team's invocation into the repo, write a **plan** in `.ginkgo/plans.jsonc` and run it by name: `ginkgo -plan=test`. A plan lists the packages, the procs each suite gets, the flags and environment, and which suites must run `alone`, and runs small suites side by side under one `max-procs` budget. Make the Makefile and CI call the plan so every machine runs the same thing, and use `-plan-proc-scale=fit` on a machine smaller than the plan was written for. Writing and running a plan → `ginkgo:running`; sizing procs and `alone` → `ginkgo:parallelism`; CI → `ginkgo:ci`. Plans, batched compilation and the CLI-only signal handling need Ginkgo v2.40.0 or later.
 
 ## Where to go next
 

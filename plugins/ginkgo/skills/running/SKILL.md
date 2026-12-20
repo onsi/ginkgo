@@ -62,7 +62,7 @@ You can also run several suites **within one process** by calling `RunSpecs` mor
 
 ## Running a plan
 
-`ginkgo -r -p` is the quick way to run a whole repo. When a team runs the same packages with the same flags every day, write that down once, in a **plan**, check it in, and run it by name. Docs: <https://onsi.github.io/ginkgo/#running-plans>.
+`ginkgo -r -p` is the quick way to run a whole repo. When a team runs the same packages with the same flags every day, write that down once, in a **plan**, check it in, and run it by name. Docs: <https://onsi.github.io/ginkgo/#running-plans>. `-plan`, batched compilation and the CLI-only signal handling need Ginkgo v2.40.0 or later; an older CLI says `flag provided but not defined: -plan`.
 
 ```bash
 ginkgo -plan=test                            # run the plan named "test"
@@ -70,7 +70,7 @@ ginkgo -plan=test --focus=billing -v         # narrow it from the command line
 ginkgo -plan=test -plan-proc-scale=fit       # shrink it to fit this machine (→ ginkgo:parallelism)
 ```
 
-Plans live in `.ginkgo/plans.jsonc`: JSON with `//` and `/* */` comments and trailing commas (a JSON Schema is at `docs/schema/plans.v1.json`; Ginkgo never writes the file). Ginkgo looks in the current directory, then each parent, **up to the root of the Go module (or `go.work` workspace)**, and runs as if you'd typed the command in the directory that holds `.ginkgo`, so you can run `-plan` from any subdirectory.
+Plans live in `.ginkgo/plans.jsonc`: JSON with `//` and `/* */` comments and trailing commas (a JSON Schema is at `docs/schema/plans.v1.json`; Ginkgo never writes the file). Ginkgo looks in the current directory, then each parent, **up to the root of the Go module (or `go.work` workspace)**, and runs as if you'd typed the command in the directory that holds `.ginkgo`, so you can run `-plan` from any subdirectory *of that module*. A nested module stops the search at its own root (or its `go.work` root), so it needs its own `.ginkgo/plans.jsonc`.
 
 ```jsonc
 // .ginkgo/plans.jsonc
@@ -97,10 +97,20 @@ Plans live in `.ginkgo/plans.jsonc`: JSON with `//` and `/* */` comments and tra
 - **Flags layer**: parent plan, plan, entry, then what you type. The last layer to set a flag wins, whatever the value (`--race=false` turns `--race` off), and a list flag like `--focus` is **replaced whole**, not added to. Flags that apply to the whole run (report flags, `--output-dir`, `--keep-going`, `--timeout`, `--repeat`, `--until-it-fails`, `--randomize-suites`, `--compilers`, build/profile flags like `--race`, `--cover`, `--tags`) go in the plan's `flags` or on the command line, **not an entry's**.
 - **A package runs once per plan**, at its first selection. `["./alpha", "./..."]` runs `alpha` first and skips it later; `["./...", "./alpha"]` is an error.
 - **What `-plan` refuses**: package arguments, `-r`, `-p`, `--procs`/`--nodes`, `--fd` and `--execution-trace` (typed or in the file; the plan picks packages and procs). A plan's `flags` also reject deprecated and removed spellings (`--failFast`, `--progress`), though those still work typed. `-plan` and `-plan-proc-scale` can only be typed, and `ginkgo watch`/`ginkgo build` don't take them.
-- **How it runs**: suites start in queue order as soon as they've compiled and their procs fit under `max-procs`; nothing jumps ahead of a suite that doesn't fit yet. Without `--keep-going` the first failure (a compile failure included) stops new starts, running suites finish and the rest are reported **NOT RUN**; `--timeout` is one deadline for the whole plan. The earliest-listed running suite streams its output, the others print theirs whole when they finish, so output is never interleaved.
+- **How it runs**: suites start in queue order as soon as they've compiled and their procs fit under `max-procs`; nothing jumps ahead of a suite that doesn't fit yet. A package without Ginkgo specs still runs, with `go test`, and is given the time left before the plan's deadline as its `-test.timeout`. Without `--keep-going` the first failure (a compile failure included) stops new starts, running suites finish and the rest are reported **NOT RUN**; `--timeout` is one deadline for the whole plan. The earliest-listed running suite streams its output, the others print theirs whole when they finish, so output is never interleaved.
 - **The summary**: the run ends with a table of each suite's entry flags, procs, time and result, then one exit code: 1 if any suite failed, else the usual code for programmatic focus, else 0.
 
 `--dry-run` is serial, so a plan whose entries ask for more than 1 proc fails under it. Scale the procs down for the preview: `ginkgo -plan=test -plan-proc-scale=0.01 --dry-run` (procs never go below 1). Reports and profiles → `ginkgo:reporting`; a plan in CI → `ginkgo:ci`.
+
+**Wire `make test` to the plan.** Build the CLI at the version in your `go.mod` and run the binary, rather than `go run`: the CLI matches the library, and a signal sent to `make` or the job reaches `ginkgo` itself (`go run` dies on `SIGTERM` without passing it on → `ginkgo:ci`).
+
+```make
+.PHONY: test
+test:
+	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && go build -o "$$tmp/ginkgo" github.com/onsi/ginkgo/v2/ginkgo && "$$tmp/ginkgo" -plan=test -plan-proc-scale=fit
+```
+
+`fit` reads the `GOMAXPROCS` the CLI itself sees, so a `GOMAXPROCS` exported in the environment (in `make` or CI) lowers what `fit` sees; a plan's own `env` entry never does.
 
 ## Previewing specs
 

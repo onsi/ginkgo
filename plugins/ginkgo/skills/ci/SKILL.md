@@ -35,9 +35,11 @@ go run github.com/onsi/ginkgo/v2/ginkgo \
 | `--timeout=TIMEOUT` | cap the whole run (default 1h — often not enough) |
 | `--poll-progress-after`/`--poll-progress-interval` | emit progress reports for stuck specs (→ `ginkgo:timeouts-and-async`) |
 
+If CI stops jobs with `SIGTERM`, build the CLI and run the binary instead of `go run` (→ "When CI signals the run").
+
 ## Running a plan in CI
 
-If the repo has a plan (`.ginkgo/plans.jsonc` → `ginkgo:running`), CI and `make test` can run the same invocation as developers, so what passes locally is what CI runs. Put the CI-only flags in a plan that `extends` the everyday one:
+If the repo has a plan (`.ginkgo/plans.jsonc` → `ginkgo:running`), CI and `make test` can run the same invocation as developers, so what passes locally is what CI runs. `-plan`, batched compilation and the CLI-only signal handling need Ginkgo v2.40.0 or later; an older CLI says `flag provided but not defined: -plan`. Put the CI-only flags in a plan that `extends` the everyday one:
 
 ```jsonc
 // .ginkgo/plans.jsonc
@@ -59,16 +61,19 @@ If the repo has a plan (`.ginkgo/plans.jsonc` → `ginkgo:running`), CI and `mak
 }
 ```
 
+Build the CLI from your `go.mod` and run the binary, so the version matches the library and a `SIGTERM` from CI reaches `ginkgo` itself (see "When CI signals the run"). A `make test` that does the same is in `ginkgo:running`.
+
 ```bash
-go run github.com/onsi/ginkgo/v2/ginkgo -plan=ci -plan-proc-scale=fit
+go build -o bin/ginkgo github.com/onsi/ginkgo/v2/ginkgo    # add bin/ to .gitignore
+bin/ginkgo -plan=ci -plan-proc-scale=fit
 ```
 
 - **The plan replaces `-r -p`**: the plan picks packages and per-suite `procs`, and `-plan` refuses `-r`, `-p`, `--procs` and package arguments. Every other flag in the table above still applies, in the plan's `flags` or typed (typed wins).
-- **`-plan-proc-scale` fits the plan to the runner.** Write the plan for your biggest machine. On a smaller runner, `-plan-proc-scale=fit` multiplies `max-procs` and every entry's `procs` by `min(1, cores / max-procs)` (cores = the CLI's `GOMAXPROCS`), so the plan never asks for more procs than the machine has and is never scaled up. `-plan-proc-scale=0.5` is an explicit factor. Scaled values round to the nearest whole number and never drop below 1. The first output line names the plan, its directory, `max-procs` and the scale. Don't shrink `max-procs` in a child plan to do this: an entry's `procs` can't exceed `max-procs`.
+- **`-plan-proc-scale` fits the plan to the runner.** **Set `max-procs` to the core count of the largest machine that runs the plan**, and use `fit` everywhere else. On a smaller runner, `-plan-proc-scale=fit` multiplies `max-procs` and every entry's `procs` by `min(1, cores / max-procs)` (cores = the `GOMAXPROCS` the `ginkgo` CLI sees), so the plan never asks for more procs than the machine has and is never scaled up. A `GOMAXPROCS` exported in the CI job or `make` lowers what `fit` sees; a `GOMAXPROCS` in the plan's `env` reaches only the suites and does not. `-plan-proc-scale=0.5` is an explicit factor. Scaled values round to the nearest whole number and never drop below 1. The first output line names the plan, its directory, `max-procs` and the scale. Don't shrink `max-procs` in a child plan to do this: an entry's `procs` can't exceed `max-procs`.
 - **`--timeout` is one deadline for the whole plan**, not per suite: each suite that starts gets the time left. Once it passes, nothing more starts and the waiting suites are reported as not run for the timeout. Set it below your CI job's own limit so Ginkgo ends the run itself, with reports written, instead of CI killing it.
 - **Reports merge across the plan**: `--json-report` writes one report holding every Ginkgo suite, including suites reported as not run; `--output-dir` collects it with the profiles (→ `ginkgo:reporting`).
 - **Plan `env`** reaches the suites' processes and `--exec` programs, never compilation or the CLI.
-- Reproduce a CI failure locally with the same plan, scaled to your machine and narrowed from the command line: `ginkgo -plan=ci -plan-proc-scale=fit --focus=…`.
+- Reproduce a CI failure locally with the everyday plan, scaled to your machine and narrowed from the command line: `ginkgo -plan=test -plan-proc-scale=fit --focus=…`. Not the `ci` plan: its `--fail-on-empty` fails every suite the focus leaves with no specs.
 
 ## The exit-code safeguards — CI's real value
 
@@ -110,14 +115,19 @@ This slightly weakens detection at the very *end* of a suite — a reasonable tr
 
 ## When CI signals the run: SIGTERM, SIGINT and exit status
 
-A `SIGTERM` or `SIGINT` that reaches only the `ginkgo` CLI (a CI timeout, `docker stop`, a Kubernetes pod shutdown, `kill <pid>`) now interrupts the suites it is running. Before, the specs ran on and passed, later suites were silently skipped, and the run printed `Test Suite Passed` and exited 0. Now:
+A `SIGTERM` or `SIGINT` that reaches only the `ginkgo` CLI (a CI timeout, `docker stop`, a Kubernetes pod shutdown, `kill <pid>`) interrupts the suites it is running, as `^C` does. An older CLI lets the specs run on, skips the later suites silently and exits 0. With the current CLI:
 
-- Interrupted suites run their cleanup and reporting nodes, suites that never started are listed as **not run** (with a placeholder in every report format, as for `--timeout`), reports are written before profiles, and a missing profile is only a warning.
-- **`ginkgo` exits by the signal: 130 for `SIGINT`, 143 for `SIGTERM`.** A CI job that used to "pass" when its time ran out now fails; that is the point. A script calling `ginkgo` stops too.
-- The CLI never forwards the signal. It tells each suite process how many interrupts it has received over a pipe the process inherits as **file descriptor 3** (so a `^C` that reaches everything still counts once). If the CLI is killed outright, the closed pipe interrupts the processes so their cleanup runs. A third interrupt kills a process still running 5 seconds later.
-- **`go run` catches `SIGINT` but dies on `SIGTERM` without passing it on.** If CI stops the job by signalling the process it started, signal the whole process group, or build the CLI and run the binary directly: `go build -o ginkgo github.com/onsi/ginkgo/v2/ginkgo`.
-- **An `--exec` wrapper must keep file descriptor 3 open** for the test binary. One that closes inherited descriptors (`sudo` does by default) leaves the suite hearing only the signals that reach it directly; the CLI still reports the unrun suites and exits by the signal. A wrapper that runs the binary as a child instead of `exec`ing it is not killed by the CLI's 5-second kill.
-- Windows has no pipe (Ctrl-C reaches every attached process) but the CLI still reports the unrun suites and exits 130/143. Suites built with an older Ginkgo hear only direct signals.
+- Interrupted suites run their cleanup and reporting nodes. Suites that never started are listed as **not run**, with a placeholder in every report format as for `--timeout`. Reports are written before profiles, and a missing profile is only a warning.
+- **`ginkgo` exits by the signal: 130 for `SIGINT`, 143 for `SIGTERM`.** A CI job whose time runs out fails, and a script that calls `ginkgo` stops too.
+- The CLI never forwards the signal. It tells each suite process how many interrupts it has received over a pipe the process inherits as **file descriptor 3**, so a `^C` that reaches every process still counts once. If the CLI is killed outright, the closed pipe interrupts the processes and their cleanup runs. If three interrupts arrive, the CLI kills a suite process that is still running 5 seconds after the third.
+- **`go run` catches `SIGINT` but dies on `SIGTERM` without passing it on.** When CI stops a job by signalling the process it started, build the CLI first and run the binary (or signal the whole process group):
+
+  ```bash
+  go build -o bin/ginkgo github.com/onsi/ginkgo/v2/ginkgo
+  bin/ginkgo -plan=ci -plan-proc-scale=fit
+  ```
+- **An `--exec` wrapper must keep file descriptor 3 open** for the test binary. One that closes inherited descriptors (`sudo` does by default) leaves the suite hearing only the signals that reach it directly; the CLI still reports the unrun suites and exits by the signal. The CLI kills only the process it started, so a wrapper that runs the test binary as a child instead of `exec`ing it (`sudo`, or a shell script without `exec`) leaves the test binary running after that kill.
+- Windows has no pipe (Ctrl-C reaches every attached process), but the CLI still reports the unrun suites and exits 130 or 143. A suite built with an older Ginkgo hears only the signals that reach it directly.
 
 → `ginkgo:timeouts-and-async` for what a suite does when interrupted. Docs: <https://onsi.github.io/ginkgo/#interrupting-aborting-and-timing-out-suites>.
 

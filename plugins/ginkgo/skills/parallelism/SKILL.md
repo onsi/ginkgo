@@ -107,7 +107,7 @@ client.SetNamespace(fmt.Sprintf("test-%d", GinkgoParallelProcess()))
 
 ## Budgeting procs across suites: plans
 
-`-p` parallelizes the specs *within* one suite; suites themselves run one after another. A **plan** (`.ginkgo/plans.jsonc` → `ginkgo:running`) budgets procs *across* suites, so small suites run side by side and heavy ones get the machine. It replaces `-p`/`--procs` (`-plan` refuses both). Docs: <https://onsi.github.io/ginkgo/#running-plans>.
+`-p` parallelizes the specs *within* one suite; suites themselves run one after another. A **plan** (`.ginkgo/plans.jsonc` → `ginkgo:running`) budgets procs *across* suites, so small suites run side by side and heavy ones get the machine. It replaces `-p`/`--procs` (`-plan` refuses both). Docs: <https://onsi.github.io/ginkgo/#running-plans>. `-plan`, batched compilation and the CLI-only signal handling need Ginkgo v2.40.0 or later; an older CLI says `flag provided but not defined: -plan`.
 
 ```jsonc
 {
@@ -125,8 +125,9 @@ client.SetNamespace(fmt.Sprintf("test-%d", GinkgoParallelProcess()))
 }
 ```
 
+- **Choosing `procs`.** Start with 1 for a suite that isn't parallel-safe (it keeps process-wide state it can't shard), most of the budget for a heavy integration suite, and a few (2-4) for the long tail of ordinary suites so several run side by side. Then tune from the Time column of the summary table: widen a suite that dominates the run, narrow one that gains nothing from more procs.
 - **`procs` is per suite**, like `--procs`: 1 runs the suite in series, more runs it in parallel (`ginkgo:parallelism` rules apply: `SynchronizedBeforeSuite`, sharding by `GinkgoParallelProcess()`). An entry matching many suites starts as many together as fit, so `./...` at 4 procs under `max-procs` 24 runs six suites at once. `procs` can't exceed `max-procs`.
-- **`max-procs`** is the budget for the whole plan. Write it for your biggest machine and let `-plan-proc-scale=fit` shrink it elsewhere, rather than editing the file per machine (→ `ginkgo:ci`). A plan with many procs at once should set `GOMAXPROCS` in `env`, or each proc may use every core.
+- **`max-procs`** is the budget for the whole plan. **Set it to the core count of the largest machine that runs the plan** and use `-plan-proc-scale=fit` everywhere else, rather than editing the file per machine (→ `ginkgo:ci`). `fit` scales by `min(1, GOMAXPROCS / max-procs)` using the `GOMAXPROCS` the `ginkgo` CLI sees: a `GOMAXPROCS` exported in `make` or CI lowers it, while a `GOMAXPROCS` in the plan's `env` (which reaches only the suites) does not. A plan with many procs at once should set `GOMAXPROCS` in `env`, or each proc may use every core.
 - **`alone`** makes each of an entry's suites run with *nothing else running*. Use it for suites that can't share a machine: fixed ports or other global state that isn't sharded by process, a shared database, benchmarks, or an integration suite heavy enough to starve its neighbours. Sharding by `GinkgoParallelProcess()` makes procs of *one* suite safe together; it doesn't protect one suite from another, which is what `alone` is for.
 - **The queue is strictly ordered.** The head starts once it has compiled and fits; nothing behind it jumps ahead, not even a suite that would fit. In the plan above, `./db` waits for nothing (it's first), and `./integration` can't start until it finishes. Put `alone` entries *first* (a package runs once per plan, so `./db` can't be listed after `./...` already selected it), and big entries before the long tail of small ones.
 - **`Serial` is within a suite, `alone` is across suites.** A `Serial` spec runs last on process #1 of its own suite; an `alone` suite blocks every other suite. → `ginkgo:ordering-and-flakes`.
