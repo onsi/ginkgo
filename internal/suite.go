@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,8 +9,10 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/onsi/ginkgo/v2/internal/focusfailures"
@@ -91,6 +94,9 @@ type Suite struct {
 
 	client      parallel_support.Client
 	numWillRuns int
+
+	abandonedNodes    map[uint64]Node
+	hasAbandonedNodes atomic.Bool
 }
 
 func NewSuite() *Suite {
@@ -304,7 +310,7 @@ func (suite *Suite) pushSuiteNode(node Node) error {
 }
 
 func (suite *Suite) pushCleanupNode(node Node) error {
-	// walking the stack is only worth it when the cleanup is rejected
+	// walking the stack is only worth it when the cleanup is not registered
 	errorLocation := func() types.CodeLocation {
 		if usersCodeLocation, ok := findCodeLocationOfUsersCode(); ok {
 			return usersCodeLocation
@@ -312,17 +318,35 @@ func (suite *Suite) pushCleanupNode(node Node) error {
 		return node.CodeLocation
 	}
 
-	if suite.phase != PhaseRun || suite.currentNode.IsZero() {
+	if abandonedNode, ok := suite.abandonedNodeOfCaller(); ok {
+		suite.runDeferredNodeOfAbandonedNode(node, "DeferCleanup", abandonedNode, errorLocation())
+		return nil
+	}
+
+	err := suite.registerCleanupNode(node, errorLocation)
+	if err != nil && suite.hasAbandonedNodes.Load() {
+		suite.runDeferredNodeOfAbandonedNode(node, "DeferCleanup", Node{}, errorLocation())
+		return nil
+	}
+	return err
+}
+
+func (suite *Suite) registerCleanupNode(node Node, errorLocation func() types.CodeLocation) error {
+	suite.selectiveLock.Lock()
+	defer suite.selectiveLock.Unlock()
+
+	currentNode := suite.currentNode
+	if suite.phase != PhaseRun || currentNode.IsZero() {
 		return types.GinkgoErrors.PushingCleanupNodeDuringTreeConstruction(errorLocation())
 	}
 
-	switch suite.currentNode.NodeType {
+	switch currentNode.NodeType {
 	case types.NodeTypeBeforeSuite, types.NodeTypeSynchronizedBeforeSuite, types.NodeTypeAfterSuite, types.NodeTypeSynchronizedAfterSuite:
 		node.NodeType = types.NodeTypeCleanupAfterSuite
 	case types.NodeTypeBeforeAll, types.NodeTypeAfterAll:
 		node.NodeType = types.NodeTypeCleanupAfterAll
 	case types.NodeTypeReportBeforeEach, types.NodeTypeReportAfterEach, types.NodeTypeReportBeforeSuite, types.NodeTypeReportAfterSuite:
-		return types.GinkgoErrors.PushingCleanupInReportingNode(errorLocation(), suite.currentNode.NodeType)
+		return types.GinkgoErrors.PushingCleanupInReportingNode(errorLocation(), currentNode.NodeType)
 	case types.NodeTypeCleanupInvalid, types.NodeTypeCleanupAfterEach, types.NodeTypeCleanupAfterAll, types.NodeTypeCleanupAfterSuite:
 		return types.GinkgoErrors.PushingCleanupInCleanupNode(errorLocation())
 	case types.NodeTypeOnFailureInvalid, types.NodeTypeOnFailureEach, types.NodeTypeOnFailureAll, types.NodeTypeOnFailureSuite:
@@ -331,17 +355,29 @@ func (suite *Suite) pushCleanupNode(node Node) error {
 		node.NodeType = types.NodeTypeCleanupAfterEach
 	}
 
-	node.NodeIDWhereCleanupWasGenerated = suite.currentNode.ID
-	node.NestingLevel = suite.currentNode.NestingLevel
-	node.AroundNodes = types.AroundNodes{}.Append(suite.currentNode.AroundNodes...).Append(node.AroundNodes...)
-	suite.selectiveLock.Lock()
+	node.NodeIDWhereCleanupWasGenerated = currentNode.ID
+	node.NestingLevel = currentNode.NestingLevel
+	node.AroundNodes = types.AroundNodes{}.Append(currentNode.AroundNodes...).Append(node.AroundNodes...)
 	suite.cleanupNodes = append(suite.cleanupNodes, node)
-	suite.selectiveLock.Unlock()
 
 	return nil
 }
 
 func (suite *Suite) pushOnFailureNode(node Node) error {
+	if abandonedNode, ok := suite.abandonedNodeOfCaller(); ok {
+		suite.runDeferredNodeOfAbandonedNode(node, "DeferOnFailure", abandonedNode, node.CodeLocation)
+		return nil
+	}
+
+	err := suite.registerOnFailureNode(node)
+	if err != nil && suite.hasAbandonedNodes.Load() {
+		suite.runDeferredNodeOfAbandonedNode(node, "DeferOnFailure", Node{}, node.CodeLocation)
+		return nil
+	}
+	return err
+}
+
+func (suite *Suite) registerOnFailureNode(node Node) error {
 	// hold the lock for the whole registration: DeferOnFailure may be called from a goroutine spawned by the
 	// current node, and runNode updates currentNode under this lock
 	suite.selectiveLock.Lock()
@@ -1316,8 +1352,11 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (typ
 
 	outcomeC := make(chan types.SpecState)
 	failureC := make(chan types.Failure)
+	goroutineIDC := make(chan uint64, 1)
 
 	go func() {
+		// the goroutine id is how a DeferCleanup or DeferOnFailure that arrives after Ginkgo abandons this node is recognized
+		goroutineIDC <- currentGoroutineID()
 		finished := false
 		defer func() {
 			if e := recover(); e != nil || !finished {
@@ -1330,31 +1369,15 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (typ
 			failureC <- failureFromRun
 		}()
 
-		aroundNodes := types.AroundNodes{}.Append(suite.aroundNodes...).Append(node.AroundNodes...)
-		if len(aroundNodes) > 0 {
-			i := 0
-			var f func(context.Context)
-			f = func(c context.Context) {
-				sc := wrapContextChain(c)
-				if sc == nil {
-					suite.failer.Fail("An AroundNode failed to pass a valid Ginkgo SpecContext in.  You must always pass in a context derived from the context passed to you.", aroundNodes[i].CodeLocation)
-					return
-				}
-				i++
-				if i < len(aroundNodes) {
-					aroundNodes[i].Body(sc, f)
-				} else {
-					node.Body(sc)
-				}
-			}
-			aroundNodes[0].Body(sc, f)
-			if i != len(aroundNodes) {
-				suite.failer.Fail("An AroundNode failed to call the passed in function.", aroundNodes[i].CodeLocation)
-			}
-		} else {
-			node.Body(sc)
-		}
+		suite.callBody(node, types.AroundNodes{}.Append(suite.aroundNodes...).Append(node.AroundNodes...), sc)
 		finished = true
+	}()
+
+	exited := false
+	defer func() {
+		if !exited {
+			suite.abandonNode(node, <-goroutineIDC)
+		}
 	}()
 
 	// progress polling timer and channel
@@ -1378,6 +1401,7 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (typ
 		select {
 		case outcomeFromRun := <-outcomeC:
 			failureFromRun := <-failureC
+			exited = true
 			if outcome.Is(types.SpecStateInterrupted | types.SpecStateTimedout) {
 				// we've already been interrupted/timed out.  we just managed to actually exit
 				// before the grace period elapsed
@@ -1486,6 +1510,105 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (typ
 			}
 		}
 	}
+}
+
+func (suite *Suite) callBody(node Node, aroundNodes types.AroundNodes, sc SpecContext) {
+	if len(aroundNodes) == 0 {
+		node.Body(sc)
+		return
+	}
+	i := 0
+	var f func(context.Context)
+	f = func(c context.Context) {
+		sc := wrapContextChain(c)
+		if sc == nil {
+			suite.failer.Fail("An AroundNode failed to pass a valid Ginkgo SpecContext in.  You must always pass in a context derived from the context passed to you.", aroundNodes[i].CodeLocation)
+			return
+		}
+		i++
+		if i < len(aroundNodes) {
+			aroundNodes[i].Body(sc, f)
+		} else {
+			node.Body(sc)
+		}
+	}
+	aroundNodes[0].Body(sc, f)
+	if i != len(aroundNodes) {
+		suite.failer.Fail("An AroundNode failed to call the passed in function.", aroundNodes[i].CodeLocation)
+	}
+}
+
+func currentGoroutineID() uint64 {
+	var buf [64]byte
+	stack := bytes.TrimPrefix(buf[:runtime.Stack(buf[:], false)], []byte("goroutine "))
+	if i := bytes.IndexByte(stack, ' '); i > 0 {
+		stack = stack[:i]
+	}
+	id, _ := strconv.ParseUint(string(stack), 10, 64)
+	return id
+}
+
+func (suite *Suite) abandonNode(node Node, goroutineID uint64) {
+	suite.selectiveLock.Lock()
+	if suite.abandonedNodes == nil {
+		suite.abandonedNodes = map[uint64]Node{}
+	}
+	suite.abandonedNodes[goroutineID] = node
+	suite.selectiveLock.Unlock()
+	suite.hasAbandonedNodes.Store(true)
+}
+
+func (suite *Suite) abandonedNodeOfCaller() (Node, bool) {
+	if !suite.hasAbandonedNodes.Load() {
+		return Node{}, false
+	}
+	goroutineID := currentGoroutineID()
+	suite.selectiveLock.Lock()
+	defer suite.selectiveLock.Unlock()
+	node, ok := suite.abandonedNodes[goroutineID]
+	return node, ok
+}
+
+func (suite *Suite) runDeferredNodeOfAbandonedNode(node Node, deferredBy string, abandonedNode Node, callSite types.CodeLocation) {
+	timeout := node.NodeTimeout
+	if timeout <= 0 {
+		timeout = suite.config.GracePeriod
+	}
+	sc := NewSpecContext(suite)
+	timer := time.AfterFunc(timeout, func() { sc.cancel(fmt.Errorf("%s callback timeout occurred", deferredBy)) })
+
+	aroundNodes := types.AroundNodes{}.Append(suite.aroundNodes...).Append(abandonedNode.AroundNodes...).Append(node.AroundNodes...)
+	undivert := suite.failer.divert(currentGoroutineID())
+	func() {
+		defer func() {
+			if e := recover(); e != nil && !IsFailurePanic(e) {
+				suite.failer.Panic(types.NewCodeLocationWithStackTrace(2), e)
+			}
+		}()
+		suite.callBody(node, aroundNodes, sc)
+	}()
+	state, failure := undivert()
+	timer.Stop()
+	sc.cancel(fmt.Errorf("%s callback has finished", deferredBy))
+
+	message := fmt.Sprintf("{{bold}}{{orange}}%s was called at %s by a node Ginkgo has abandoned{{/}}\n{{bold}}[%s]{{/}} at %s did not exit after a timeout or an interrupt and is still running in the background.  Ginkgo ran the callback right away instead of attaching it to whatever is running now.", deferredBy, callSite, abandonedNode.NodeType, abandonedNode.CodeLocation)
+	if abandonedNode.IsZero() {
+		message = fmt.Sprintf("{{bold}}{{orange}}%s was called at %s, where it can't be registered, while a node Ginkgo has abandoned is still running{{/}}\nA node that did not exit after a timeout or an interrupt is still running in the background.  Ginkgo takes the call to come from that node's code and ran the callback right away instead of exiting.", deferredBy, callSite)
+	}
+	if state == types.SpecStatePassed {
+		message += "\n{{green}}The callback succeeded.{{/}}"
+	} else {
+		message += fmt.Sprintf("\n{{red}}The callback %s:{{/}} %s\n%s", state, failure.Message, failure.Location)
+		if failure.ForwardedPanic != "" {
+			message += "\n" + failure.ForwardedPanic
+		}
+	}
+	suite.emitProgressReport(types.ProgressReport{
+		Message:           message,
+		ParallelProcess:   suite.config.ParallelProcess,
+		RunningInParallel: suite.isRunningInParallel(),
+		TimelineLocation:  suite.generateTimelineLocation(),
+	})
 }
 
 // TODO: search for usages and consider if reporter.EmitFailure() is necessary

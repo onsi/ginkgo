@@ -11,6 +11,13 @@ type Failer struct {
 	lock    *sync.Mutex
 	failure types.Failure
 	state   types.SpecState
+
+	diverted map[uint64]*divertedOutcome
+}
+
+type divertedOutcome struct {
+	state   types.SpecState
+	failure types.Failure
 }
 
 func NewFailer() *Failer {
@@ -33,55 +40,38 @@ func (f *Failer) GetFailure() types.Failure {
 }
 
 func (f *Failer) Panic(location types.CodeLocation, forwardedPanic any) {
-	f.lock.Lock()
-	defer f.lock.Unlock()
-
-	if f.state == types.SpecStatePassed {
-		f.state = types.SpecStatePanicked
-		f.failure = types.Failure{
-			Message:        "Test Panicked",
-			Location:       location,
-			ForwardedPanic: fmt.Sprintf("%v", forwardedPanic),
-		}
-	}
+	f.record(types.SpecStatePanicked, types.Failure{
+		Message:        "Test Panicked",
+		Location:       location,
+		ForwardedPanic: fmt.Sprintf("%v", forwardedPanic),
+	})
 }
 
 func (f *Failer) Fail(message string, location types.CodeLocation) {
-	f.lock.Lock()
-	defer f.lock.Unlock()
-
-	if f.state == types.SpecStatePassed {
-		f.state = types.SpecStateFailed
-		f.failure = types.Failure{
-			Message:  message,
-			Location: location,
-		}
-	}
+	f.record(types.SpecStateFailed, types.Failure{Message: message, Location: location})
 }
 
 func (f *Failer) Skip(message string, location types.CodeLocation) {
-	f.lock.Lock()
-	defer f.lock.Unlock()
-
-	if f.state == types.SpecStatePassed {
-		f.state = types.SpecStateSkipped
-		f.failure = types.Failure{
-			Message:  message,
-			Location: location,
-		}
-	}
+	f.record(types.SpecStateSkipped, types.Failure{Message: message, Location: location})
 }
 
 func (f *Failer) AbortSuite(message string, location types.CodeLocation) {
+	f.record(types.SpecStateAborted, types.Failure{Message: message, Location: location})
+}
+
+func (f *Failer) record(state types.SpecState, failure types.Failure) {
 	f.lock.Lock()
 	defer f.lock.Unlock()
 
-	if f.state == types.SpecStatePassed {
-		f.state = types.SpecStateAborted
-		f.failure = types.Failure{
-			Message:  message,
-			Location: location,
+	if outcome, ok := f.divertedOutcomeOfCaller(); ok {
+		if outcome.state == types.SpecStatePassed {
+			outcome.state, outcome.failure = state, failure
 		}
+		return
+	}
+
+	if f.state == types.SpecStatePassed {
+		f.state, f.failure = state, failure
 	}
 }
 
@@ -111,6 +101,35 @@ func (f *Failer) Restore(state types.SpecState, failure types.Failure) {
 
 	f.state = state
 	f.failure = failure
+}
+
+func (f *Failer) divert(goroutineID uint64) (undivert func() (types.SpecState, types.Failure)) {
+	f.lock.Lock()
+	defer f.lock.Unlock()
+	if f.diverted == nil {
+		f.diverted = map[uint64]*divertedOutcome{}
+	}
+	enclosing, nested := f.diverted[goroutineID]
+	outcome := &divertedOutcome{state: types.SpecStatePassed}
+	f.diverted[goroutineID] = outcome
+	return func() (types.SpecState, types.Failure) {
+		f.lock.Lock()
+		defer f.lock.Unlock()
+		if nested {
+			f.diverted[goroutineID] = enclosing
+		} else {
+			delete(f.diverted, goroutineID)
+		}
+		return outcome.state, outcome.failure
+	}
+}
+
+func (f *Failer) divertedOutcomeOfCaller() (*divertedOutcome, bool) {
+	if len(f.diverted) == 0 {
+		return nil, false
+	}
+	outcome, ok := f.diverted[currentGoroutineID()]
+	return outcome, ok
 }
 
 // IsFailurePanic identifies the value that Skip, Fail, and AbortSuite panic with, by rebuilding it from its own code location
