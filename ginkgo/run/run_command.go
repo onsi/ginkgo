@@ -135,7 +135,10 @@ OUTER_LOOP:
 			suites[suiteIdx] = suite
 
 			if r.interruptHandler.Status().Interrupted() {
-				opc.StopAndDrain()
+				// a compile the interrupt killed fails the run, even when every suite that ran passed
+				for idx, failed := range opc.StopAndDrain() {
+					suites[idx] = failed
+				}
 				break OUTER_LOOP
 			}
 

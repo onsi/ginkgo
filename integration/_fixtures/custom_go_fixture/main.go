@@ -26,7 +26,11 @@ func main() {
 		log.Fatal(err)
 	}
 
-	if hangOn := os.Getenv("CUSTOM_GO_HANG_ON"); hangOn != "" && args[0] == "test" && strings.Contains(strings.Join(args, " "), hangOn) {
+	hangCommand := os.Getenv("CUSTOM_GO_HANG_COMMAND")
+	if hangCommand == "" {
+		hangCommand = "test"
+	}
+	if hangOn := os.Getenv("CUSTOM_GO_HANG_ON"); hangOn != "" && args[0] == hangCommand && strings.Contains(strings.Join(args, " "), hangOn) {
 		if err := os.WriteFile(os.Getenv("CUSTOM_GO_PID_FILE"), []byte(fmt.Sprint(os.Getpid())), 0666); err != nil {
 			log.Fatal(err)
 		}

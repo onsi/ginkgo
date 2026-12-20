@@ -76,6 +76,40 @@ var _ = Describe("Interrupting batched compilation", Label("build"), func() {
 		Eventually(func() error { return syscall.Kill(pid, 0) }).Should(MatchError(syscall.ESRCH))
 	})
 
+	It("fails a run that ^C interrupts while a later suite compiles, even when the suites that ran passed", func() {
+		useGoOnPath("batch_compile")
+		pidFile := hangOn("TestTwoInternal]")
+		release := fm.AbsPathTo("batch_compile", "release")
+		GinkgoT().Setenv("BATCH_FIXTURE_PASS_ONCE_EXISTS", release)
+		session := startGinkgo(fm.PathTo("batch_compile"), "-r", "--no-color", "--compilers=2")
+		pid := hungPid(pidFile)
+		Eventually(fm.PathTo("batch_compile", "beta", "beta.test"), 20*time.Second).Should(BeAnExistingFile())
+
+		session.Interrupt()
+		Eventually(func() error { return syscall.Kill(pid, 0) }).Should(MatchError(syscall.ESRCH))
+		fm.WriteFile("batch_compile", "release", "")
+		Eventually(session, 20*time.Second).Should(gexec.Exit(1))
+		Ω(session.Out).Should(gbytes.Say("Alpha Suite"))
+		Ω(session.Out).Should(gbytes.Say(`two/internal \[Compilation failure\]`))
+		Ω(session.Out).Should(gbytes.Say("Test Suite Failed"))
+	})
+
+	DescribeTable("ending a run promptly when ^C interrupts the go command that inspects a suite compiled alone",
+		func(command string, hang string, args ...string) {
+			useGoOnPath("batch_compile")
+			GinkgoT().Setenv("CUSTOM_GO_HANG_COMMAND", command)
+			pidFile := hangOn(hang)
+			session := startGinkgo(fm.PathTo("batch_compile"), args...)
+			pid := hungPid(pidFile)
+			session.Interrupt()
+			Eventually(session, 10*time.Second).Should(gexec.Exit(1))
+			Eventually(func() error { return syscall.Kill(pid, 0) }).Should(MatchError(syscall.ESRCH))
+		},
+		Entry("go list, which finds its entrypoint", "list", "{{range .TestGoFiles}}", "-r", "--compilers=2"),
+		// --tags spares the go env GOFLAGS that finding suites runs
+		Entry("go env GOFLAGS, which decides its -ldflags", "env", "env GOFLAGS", "build", "-r", "--compilers=2", "--tags=batch_fixture"),
+	)
+
 	It("removes the binaries of suites it compiled but did not run when interrupted", func() {
 		GinkgoT().Setenv("BATCH_FIXTURE_HANG", "1")
 		cmd := ginkgoCommand(fm.PathTo("batch_compile"), "-r", "--compilers=2")

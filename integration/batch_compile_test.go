@@ -226,9 +226,9 @@ var _ = Describe("Compiling suites in batches", Label("build"), func() {
 		Ω(runWithBatching("0", fm.PathTo("batch_compile"), "-r", "--no-color", "--compilers=2", ldflags)).Should(gexec.Exit(0))
 	})
 
-	It("compiles a suite alone when it sees a different go.work than its module root", func() {
+	DescribeTable("compiles a suite alone when it sees a different go.work than its module root", func(goWork string) {
 		fm.MountFixture("batch_nested_work")
-		GinkgoT().Setenv("GOWORK", "")
+		GinkgoT().Setenv("GOWORK", goWork)
 		invocations := useGoOnPath("batch_nested_work")
 		session := run(fm.PathTo("batch_nested_work"), "-r", "--no-color", "--compilers=2")
 		Ω(session).Should(gexec.Exit(0))
@@ -237,6 +237,21 @@ var _ = Describe("Compiling suites in batches", Label("build"), func() {
 		Ω(lines).Should(HaveLen(4))
 		Ω(lines).Should(ContainElement(HaveSuffix(" ./b ./c")))
 		Ω(lines).Should(HaveEach(Or(HavePrefix("test -c ./ "), HaveSuffix(" ./b ./c"))))
+	},
+		Entry("with GOWORK unset", ""),
+		Entry("with GOWORK=auto", "auto"),
+	)
+
+	It("compiles each suite alone with an -overlay, even an absolute one, since go resolves its replacements in the directory it runs in", func() {
+		fm.WriteFile("batch_compile", "value.replacement", "package beta\n\nvar Value = \"overlaid\"\n")
+		fm.WriteFile("batch_compile", "overlay.json", `{"Replace": {"../beta/value.go": "`+fm.AbsPathTo("batch_compile", "value.replacement")+`"}}`)
+		GinkgoT().Setenv("GOFLAGS", goFlags()+" '-overlay="+fm.AbsPathTo("batch_compile", "overlay.json")+"'")
+		GinkgoT().Setenv("BATCH_FIXTURE_VALUE", "overlaid")
+		invocations := useGoOnPath("batch_compile")
+		session := run(fm.PathTo("batch_compile"), "--no-color", "--compilers=2", "./alpha", "./beta", "./plain")
+		Ω(session).Should(gexec.Exit(0))
+		Ω(session.Out).Should(gbytes.Say("Ginkgo ran 3 suites"))
+		Ω(compilations(invocations)).Should(And(HaveLen(3), HaveEach(HavePrefix("test -c ./ "))))
 	})
 
 	It("compiles the suites of a go.work workspace in each module's root", func() {

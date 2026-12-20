@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -34,7 +35,11 @@ func EntrypointLinkerStamp(entrypoint string) string {
 // The files come from `go list` rather than go/build: go/build cannot see the go env file, cgo being disabled automatically, or the
 // toolchain's release tags, and an entrypoint chosen from the wrong files makes processes 2..N run nothing.
 func FindGoTestEntrypoint(dir string, goFlagsConfig types.GoFlagsConfig) string {
-	files, ok := goTestFiles(dir, goFlagsConfig)
+	return findGoTestEntrypoint(context.Background(), dir, goFlagsConfig)
+}
+
+func findGoTestEntrypoint(ctx context.Context, dir string, goFlagsConfig types.GoFlagsConfig) string {
+	files, ok := goTestFiles(ctx, dir, goFlagsConfig)
 	if !ok {
 		return ""
 	}
@@ -82,14 +87,14 @@ func entrypointFromTestFiles(dir string, files []string) string {
 
 // goTestFiles asks the go command which _test.go files of the package in dir it compiles into the test binary,
 // given the build flags that decide which files are selected.
-func goTestFiles(dir string, goFlagsConfig types.GoFlagsConfig) ([]string, bool) {
+func goTestFiles(ctx context.Context, dir string, goFlagsConfig types.GoFlagsConfig) ([]string, bool) {
 	buildFlags, err := fileSelectionFlags(goFlagsConfig)
 	if err != nil {
 		return nil, false
 	}
 	args := append([]string{"list"}, buildFlags...)
 	args = append(args, "-find", "-f", "{{range .TestGoFiles}}{{println .}}{{end}}{{range .XTestGoFiles}}{{println .}}{{end}}", "./")
-	cmd := exec.Command("go", args...)
+	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = dir
 	output, err := cmd.Output()
 	if err != nil {
@@ -184,8 +189,8 @@ func LDFlagsWithEntrypointStamp(goFlagsConfig types.GoFlagsConfig, preserveSymbo
 
 // goFlagsSetLDFlags reports whether the GOFLAGS the go command will use in dir, which include those set with go env -w, contain -ldflags.
 // It reports true when that cannot be determined.
-func goFlagsSetLDFlags(dir string) bool {
-	cmd := exec.Command("go", "env", "GOFLAGS")
+func goFlagsSetLDFlags(ctx context.Context, dir string) bool {
+	cmd := exec.CommandContext(ctx, "go", "env", "GOFLAGS")
 	cmd.Dir = dir
 	output, err := cmd.Output()
 	return err != nil || strings.Contains(string(output), "ldflags")

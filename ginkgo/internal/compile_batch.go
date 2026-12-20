@@ -591,7 +591,8 @@ func (opc *OrderedParallelCompiler) planJobs(ctx context.Context, rest []*batchS
 		return jobs
 	}
 	goFlagsSetLDFlags := strings.Contains(env.GOFLAGS, "ldflags")
-	goWorkFromEnv := os.Getenv("GOWORK") != ""
+	goWork := os.Getenv("GOWORK")
+	goWorkFromEnv := goWork != "" && goWork != "auto"
 
 	modules := map[string][]*batchSuite{}
 	roots := []string{}

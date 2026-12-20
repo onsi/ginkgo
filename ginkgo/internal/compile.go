@@ -53,9 +53,9 @@ func compileSuite(ctx context.Context, suite TestSuite, goFlagsConfig types.GoFl
 		return suite
 	}
 	if suite.IsGinkgo {
-		suite.GoTestEntrypoint = FindGoTestEntrypoint(suite.Path, goFlagsConfig)
+		suite.GoTestEntrypoint = findGoTestEntrypoint(ctx, suite.Path, goFlagsConfig)
 		if suite.GoTestEntrypoint != "" {
-			goFlagsConfig.LDFlags = LDFlagsWithEntrypointStamp(goFlagsConfig, preserveSymbols, EntrypointLinkerStamp(suite.GoTestEntrypoint), func() bool { return goFlagsSetLDFlags(suite.Path) })
+			goFlagsConfig.LDFlags = LDFlagsWithEntrypointStamp(goFlagsConfig, preserveSymbols, EntrypointLinkerStamp(suite.GoTestEntrypoint), func() bool { return goFlagsSetLDFlags(ctx, suite.Path) })
 		}
 	}
 	args, err := types.GenerateGoTestCompileArgs(goFlagsConfig, "./", pathToInvocationPath, preserveSymbols)
@@ -194,19 +194,26 @@ func (opc *OrderedParallelCompiler) Next() (int, TestSuite) {
 	return idx, suite
 }
 
-func (opc *OrderedParallelCompiler) StopAndDrain() {
+// StopAndDrain stops compilation, waits for it to end and removes the binaries the run did not take.  It returns, by
+// index, the suites the run did not take that failed to compile, such as those an interrupt kept from compiling.
+func (opc *OrderedParallelCompiler) StopAndDrain() map[int]TestSuite {
 	opc.stop()
 	if opc.done == nil {
-		return
+		return nil
 	}
 	<-opc.done
+	failed := map[int]TestSuite{}
 	for idx := opc.idx; idx < opc.numSuites; idx++ {
 		suite := <-opc.completionChannels[idx]
 		if suite.State.Is(TestSuiteStateCompiled) && !suite.Precompiled {
 			os.Remove(suite.PathToCompiledTest)
 		}
+		if suite.State.Is(TestSuiteStateFailedToCompile) {
+			failed[idx] = suite
+		}
 		opc.completionChannels[idx] <- suite
 	}
+	return failed
 }
 
 // Stop stops compilation without waiting for it.  Next still delivers every suite, compiled or not, so it may be called

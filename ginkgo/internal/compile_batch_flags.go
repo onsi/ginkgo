@@ -25,8 +25,12 @@ func batchableGoEnv(goFlagsConfig types.GoFlagsConfig, getenv func(string) strin
 		return false
 	}
 	for _, name := range cgoFlagsVars {
+		hasRelativeArg := hasRelativeCFlag
+		if name == "CGO_LDFLAGS" {
+			hasRelativeArg = hasRelativeLinkerArg
+		}
 		words, err := splitQuoted(getenv(name))
-		if err != nil || hasRelativeCFlag(words) {
+		if err != nil || hasRelativeArg(words) {
 			return false
 		}
 	}
@@ -57,9 +61,10 @@ func batchableGoFlags(goFlagsConfig types.GoFlagsConfig, goFlags string) bool {
 			if !hasValue || value != "false" {
 				return false
 			}
-		case "toolexec", "o":
+		// go resolves both sides of each overlay replacement against the directory it runs in, even in an absolute -overlay
+		case "toolexec", "o", "overlay":
 			return false
-		case "modfile", "pkgdir", "overlay":
+		case "modfile", "pkgdir":
 			if isRelativePath(value) {
 				return false
 			}
@@ -154,7 +159,7 @@ func hasRelativePathArg(words []string) bool {
 		switch {
 		case name == "extldflags":
 			sub, err := splitQuoted(value)
-			if err != nil || hasRelativeCFlag(sub) {
+			if err != nil || hasRelativeLinkerArg(sub) {
 				return true
 			}
 		case pathValuedToolFlags[name] && isRelativePath(value):
@@ -180,6 +185,43 @@ func hasRelativeCFlag(words []string) bool {
 			if isRelativePath(value) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// nonPathValueFlags are external linker flags whose next word is not a path.
+var nonPathValueFlags = map[string]bool{"-z": true, "-framework": true, "-arch": true}
+
+// hasRelativeLinkerArg reports whether external linker arguments name a directory, archive, object or library relative
+// to the directory the link runs in.  -Wl, arguments are split at their commas, as the compiler driver splits them.
+func hasRelativeLinkerArg(words []string) bool {
+	expanded := []string{}
+	for _, word := range words {
+		if rest, ok := strings.CutPrefix(word, "-Wl,"); ok {
+			expanded = append(expanded, strings.Split(rest, ",")...)
+		} else {
+			expanded = append(expanded, word)
+		}
+	}
+	if hasRelativeCFlag(expanded) {
+		return true
+	}
+	for i := 0; i < len(expanded); i++ {
+		word := expanded[i]
+		if nonPathValueFlags[word] {
+			i++
+			continue
+		}
+		if !strings.HasPrefix(word, "-") {
+			if isRelativePath(word) {
+				return true
+			}
+			continue
+		}
+		name, value, hasValue := strings.Cut(strings.TrimLeft(word, "-"), "=")
+		if (name == "rpath" || name == "rpath-link") && hasValue && isRelativePath(value) {
+			return true
 		}
 	}
 	return false
@@ -220,7 +262,7 @@ func isSpaceByte(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
-// findGoWork returns the go.work the go command uses when it runs in dir with GOWORK unset.
+// findGoWork returns the go.work the go command uses when it runs in dir with GOWORK unset or auto.
 func findGoWork(dir string) string {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
