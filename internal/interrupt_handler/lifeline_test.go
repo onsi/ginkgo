@@ -14,6 +14,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
 	. "github.com/onsi/gomega"
+	"golang.org/x/sys/unix"
 )
 
 var _ = Describe("Lifeline", func() {
@@ -67,7 +68,7 @@ var _ = Describe("Lifeline", func() {
 			Ω(syscall.Pipe(other)).Should(Succeed())
 			defer syscall.Close(other[0])
 			defer syscall.Close(other[1])
-			Ω(syscall.Dup2(other[0], fd)).Should(Succeed(), "the claimed descriptor is closed, and its number reused")
+			Ω(unix.Dup2(other[0], fd)).Should(Succeed(), "the claimed descriptor is closed, and its number reused")
 			defer syscall.Close(fd)
 			syscall.Write(other[1], []byte{3})
 
@@ -134,6 +135,30 @@ var _ = Describe("Lifeline", func() {
 		It("counts the end of the pipe as one interrupt", func() {
 			w.Close()
 			Eventually(lifeline.Count).Should(Equal(1))
+		})
+	})
+
+	Describe("the goroutine that reads the lifeline", func() {
+		It("is created by interrupt_handler.follow, the creator that Gomega's gleak standard filters match", func() {
+			creators := func() []string {
+				buf := make([]byte, 1<<20)
+				var found []string
+				for _, goroutine := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+					if !strings.Contains(goroutine, "(*Lifeline).follow(") {
+						continue
+					}
+					for _, line := range strings.Split(goroutine, "\n") {
+						if creator, ok := strings.CutPrefix(line, "created by "); ok {
+							creator, _, _ = strings.Cut(creator, " in goroutine ")
+							found = append(found, creator)
+						}
+					}
+				}
+				return found
+			}
+			interrupt_handler.FollowLifeline(r)
+			Eventually(creators).Should(ContainElement("github.com/onsi/ginkgo/v2/internal/interrupt_handler.follow"))
+			Ω(creators()).Should(HaveEach("github.com/onsi/ginkgo/v2/internal/interrupt_handler.follow"))
 		})
 	})
 
