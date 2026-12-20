@@ -7,10 +7,10 @@ require (
 	github.com/gkampitakis/go-snaps v0.5.26
 	github.com/go-logr/logr v1.4.4
 	github.com/go-task/slim-sprig/v3 v3.0.0
-	github.com/google/pprof v0.0.0-20261211224611-a146631e369a
+	github.com/google/pprof v0.0.0-20261213200306-ca7c90aa472b
 	github.com/joshdk/go-junit v1.0.0
 	github.com/mfridman/tparse v0.20.0
-	github.com/onsi/gomega v1.45.0
+	github.com/onsi/gomega v1.47.1
 	golang.org/x/sys v0.51.0
 	golang.org/x/tools v0.54.0
 )
