@@ -6,6 +6,7 @@
 //	HOLD=path     wait until the file at path exists
 //	FAIL=1        fail
 //	TIMEOUT=1     print the suite's timeout
+//	STDOUT=1      print whether its stdout is a regular file
 package probe
 
 import (
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
 func Define(name string) bool {
@@ -41,6 +43,11 @@ func Define(name string) bool {
 				_, err := os.Stat(path)
 				return err == nil
 			})
+		}
+		if setting("STDOUT") != "" {
+			info, err := os.Stdout.Stat()
+			Expect(err).NotTo(HaveOccurred())
+			say("%s: stdout is a file: %t\n", name, info.Mode().IsRegular())
 		}
 		if setting("FAIL") != "" {
 			Fail(name + " was told to fail")

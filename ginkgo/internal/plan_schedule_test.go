@@ -2,6 +2,7 @@ package internal_test
 
 import (
 	"bytes"
+	"os"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/ginkgo/v2/ginkgo/internal"
@@ -120,6 +121,27 @@ var _ = Describe("PlanSchedule", func() {
 		})
 	})
 
+	Describe("a compile result behind the head", func() {
+		It("waits for the head: a compile failure behind it does not stop suites listed before it", func() {
+			s := schedule(2, false, suite(2), suite(1), suite(1))
+			Ω(s.Compiled(0, TestSuiteStateCompiled)).Should(Equal(start(0)))
+			Ω(s.Compiled(1, TestSuiteStateCompiled)).Should(BeEmpty())
+			Ω(s.Compiled(2, TestSuiteStateFailedToCompile)).Should(BeEmpty())
+			Ω(s.Stopped()).Should(BeFalse())
+			Ω(s.Exited(0, false)).Should(Equal([]PlanAction{{Suite: 1, Start: true}, settle(2, TestSuiteStateFailedToCompile)}))
+			Ω(s.Stopped()).Should(BeTrue())
+		})
+
+		It("waits for the head before settling a suite with no test files", func() {
+			s := schedule(2, false, suite(2), suite(1), suite(1))
+			Ω(s.Compiled(0, TestSuiteStateCompiled)).Should(Equal(start(0)))
+			Ω(s.Compiled(1, TestSuiteStateCompiled)).Should(BeEmpty())
+			Ω(s.Compiled(2, TestSuiteStateSkippedDueToEmptyCompilation)).Should(BeEmpty())
+			Ω(s.Exited(0, false)).Should(Equal([]PlanAction{{Suite: 1, Start: true}, settle(2, TestSuiteStateSkippedDueToEmptyCompilation)}))
+			Ω(s.Stopped()).Should(BeFalse())
+		})
+	})
+
 	Describe("failure", func() {
 		It("stops starting suites at the first failure, alone ones included, and lets running suites finish", func() {
 			s := schedule(2, false, suite(1), suite(1), alone(1), suite(1))
@@ -146,6 +168,14 @@ var _ = Describe("PlanSchedule", func() {
 			Ω(s.Stopped()).Should(BeTrue())
 			Ω(s.IsRunning(0)).Should(BeTrue())
 			Ω(s.Exited(0, true)).Should(BeEmpty())
+		})
+
+		It("lets a failing suite hold its procs, and keeps going, with --keep-going", func() {
+			s := schedule(2, true, suite(2), suite(1))
+			Ω(compileAll(s, 2)).Should(Equal(start(0)))
+			Ω(s.Failing(0)).Should(BeEmpty())
+			Ω(s.Stopped()).Should(BeFalse())
+			Ω(s.Exited(0, true)).Should(Equal(start(1)))
 		})
 
 		It("keeps going with --keep-going", func() {
@@ -191,6 +221,18 @@ var _ = Describe("PlanSchedule", func() {
 	})
 
 	Describe("an interrupt", func() {
+		It("starts nothing as the running suites exit", func() {
+			s := schedule(3, false, suite(1), suite(1), suite(1), suite(1))
+			Ω(compileAll(s, 4)).Should(Equal(start(0, 1, 2)))
+			s.Interrupt()
+			Ω(s.Exited(0, false)).Should(BeEmpty())
+			Ω(s.Exited(1, true)).Should(BeEmpty())
+			Ω(s.Running()).Should(Equal(1))
+			Ω(s.Exited(2, false)).Should(BeEmpty())
+			Ω(s.Running()).Should(Equal(0))
+			Ω(s.IsRunning(3)).Should(BeFalse())
+		})
+
 		It("starts and settles nothing more, and leaves the queued suites as they are", func() {
 			s := schedule(1, false, suite(1), suite(1))
 			Ω(s.Compiled(0, TestSuiteStateCompiled)).Should(Equal(start(0)))
@@ -239,8 +281,20 @@ var _ = Describe("PlanOutput", func() {
 		Ω(stdout.String()).Should(Equal("••\nheld\n•\n"))
 	})
 
-	It("writes the CLI's own output between the suites' writes", func() {
-		plan.Stdout().Write([]byte("compiler says hi\n"))
-		Ω(stdout.String()).Should(Equal("compiler says hi\n"))
+	It("writes the CLI's own output between the suites' writes, on a line of its own", func() {
+		live := plan.NewSuiteOutput()
+		live.Stream()
+		live.SuiteOutput().Stdout.Write([]byte("••"))
+		plan.Stdout().Write([]byte("ld: warning\n"))
+		live.SuiteOutput().Stdout.Write([]byte("•\n"))
+		Ω(stdout.String()).Should(Equal("••\nld: warning\n•\n"))
+	})
+
+	It("gives suites the CLI's own stdout and stderr, holding nothing, when no two suites can run at once", func() {
+		direct := NewDirectPlanOutput()
+		suite := direct.NewSuiteOutput()
+		Ω(suite.SuiteOutput()).Should(Equal(StandardSuiteOutput()))
+		Ω(direct.Stdout()).Should(BeIdenticalTo(os.Stdout))
+		suite.Stream()
 	})
 })

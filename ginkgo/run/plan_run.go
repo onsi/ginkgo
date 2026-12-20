@@ -52,10 +52,24 @@ func runPlan(plan *selectedPlan, flags types.GinkgoFlagSet, interruptHandler *in
 		plan:             plan,
 		interruptHandler: interruptHandler,
 		additionalArgs:   additionalArgs,
-		terminal:         internal.NewPlanOutput(formatter.ColorableStdOut, formatter.ColorableStdErr),
+	}
+	if planCanOverlap(plan) {
+		r.terminal = internal.NewPlanOutput(formatter.ColorableStdOut, formatter.ColorableStdErr)
+	} else {
+		r.terminal = internal.NewDirectPlanOutput()
 	}
 	r.vet()
 	r.run()
+}
+
+// planCanOverlap reports whether two of the plan's suites could ever run at once
+func planCanOverlap(plan *selectedPlan) bool {
+	for _, entry := range plan.entries {
+		if !entry.alone && entry.procs < plan.maxProcs {
+			return true
+		}
+	}
+	return false
 }
 
 // vet checks and completes the run's configuration and each entry's, naming the entry for a problem only its flags have
@@ -220,6 +234,7 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 	compiling := make(chan struct{})
 	var stopRequested atomic.Bool
 	stopped := false
+	// StartCompiling clears the compiler's stop, so until it returns the compiling goroutine applies a stop requested here
 	stopCompiling := func() {
 		if stopped {
 			return
@@ -263,6 +278,9 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 		var actions []internal.PlanAction
 		select {
 		case event := <-events:
+			if r.interruptHandler.Status().Interrupted() {
+				schedule.Interrupt()
+			}
 			switch event.kind {
 			case planEventCompilesDone:
 				compilesDone = true

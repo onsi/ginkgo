@@ -59,17 +59,11 @@ func NewPlanSchedule(maxProcs int, keepGoing bool, expired func() bool, suites [
 	return s
 }
 
-// Compiled records a suite's compile result.  A suite that failed to compile, or had no test files, leaves the queue at once, and a compile failure counts as a failure.
+// Compiled records a suite's compile result.  A suite that failed to compile, or had no test files, leaves the queue when it reaches the head,
+// and a compile failure counts as a failure from then on.
 func (s *PlanSchedule) Compiled(idx int, state TestSuiteState) []PlanAction {
-	suite := &s.suites[idx]
-	suite.compiled = state
-	var actions []PlanAction
-	if suite.status == scheduledSuiteQueued && !s.interrupted && state.Is(TestSuiteStateFailedToCompile, TestSuiteStateSkippedDueToEmptyCompilation) {
-		suite.status = scheduledSuiteDone
-		s.failed = s.failed || state == TestSuiteStateFailedToCompile
-		actions = append(actions, PlanAction{Suite: idx, State: state})
-	}
-	return append(actions, s.advance()...)
+	s.suites[idx].compiled = state
+	return s.advance()
 }
 
 // Failing records that a running suite has failed, before it exits and gives back its procs
@@ -124,6 +118,10 @@ func (s *PlanSchedule) advance() []PlanAction {
 			break
 		}
 		switch {
+		case head.compiled.Is(TestSuiteStateFailedToCompile, TestSuiteStateSkippedDueToEmptyCompilation):
+			head.status = scheduledSuiteDone
+			s.failed = s.failed || head.compiled == TestSuiteStateFailedToCompile
+			actions = append(actions, PlanAction{Suite: s.head, State: head.compiled})
 		case s.failed && !s.keepGoing:
 			head.status = scheduledSuiteDone
 			actions = append(actions, PlanAction{Suite: s.head, State: TestSuiteStateSkippedDueToPriorFailures})
@@ -146,6 +144,7 @@ func (s *PlanSchedule) advance() []PlanAction {
 }
 
 func (s *PlanSchedule) fits(suite *scheduledSuite) bool {
+	// with nothing running any suite fits, even one that asks for more than max-procs, so that the queue cannot stall
 	if suite.Alone || s.running == 0 {
 		return s.running == 0
 	}

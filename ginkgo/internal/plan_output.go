@@ -3,6 +3,7 @@ package internal
 import (
 	"bytes"
 	"io"
+	"os"
 	"sync"
 )
 
@@ -13,14 +14,24 @@ type PlanOutput struct {
 	stdout, stderr io.Writer
 	// midLine is set when what was last written to stdout did not end a line
 	midLine bool
+	// direct is set when suites print straight to the CLI's own stdout and stderr, holding nothing
+	direct bool
 }
 
 func NewPlanOutput(stdout, stderr io.Writer) *PlanOutput {
 	return &PlanOutput{stdout: stdout, stderr: stderr}
 }
 
-// Stdout writes straight to the terminal's stdout, never in the middle of a suite's held output
+// NewDirectPlanOutput is the output of a plan whose suites can never run at once: each suite's processes get the CLI's own stdout and stderr, as without a plan
+func NewDirectPlanOutput() *PlanOutput {
+	return &PlanOutput{direct: true}
+}
+
+// Stdout writes the CLI's own output to the terminal's stdout on a line of its own, never in the middle of a suite's held output
 func (p *PlanOutput) Stdout() io.Writer {
+	if p.direct {
+		return os.Stdout
+	}
 	return planTerminalWriter{plan: p}
 }
 
@@ -41,6 +52,9 @@ type planTerminalWriter struct {
 func (w planTerminalWriter) Write(data []byte) (int, error) {
 	w.plan.lock.Lock()
 	defer w.plan.lock.Unlock()
+	if w.plan.midLine && len(data) > 0 {
+		w.plan.write(false, []byte("\n"))
+	}
 	return w.plan.write(false, data)
 }
 
@@ -63,12 +77,18 @@ func (p *PlanOutput) NewSuiteOutput() *PlanSuiteOutput {
 
 // SuiteOutput is where the suite prints everything: its processes' output, the CLI's report of it, and the CLI's diagnostics
 func (o *PlanSuiteOutput) SuiteOutput() SuiteOutput {
+	if o.plan.direct {
+		return StandardSuiteOutput()
+	}
 	stdout, stderr := planSuiteStream{output: o}, planSuiteStream{output: o, stderr: true}
 	return SuiteOutput{Stdout: stdout, Stderr: stderr, ColorStdout: stdout, ColorStderr: stderr}
 }
 
 // Stream prints what the suite has held, once, starting on a line of its own, and passes everything it prints from then on straight through
 func (o *PlanSuiteOutput) Stream() {
+	if o.plan.direct {
+		return
+	}
 	o.lock.Lock()
 	defer o.lock.Unlock()
 	o.plan.lock.Lock()

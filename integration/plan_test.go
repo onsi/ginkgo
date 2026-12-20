@@ -254,7 +254,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 			})
 
 			It("prints a suite that finishes while another streams whole, when it finishes", func() {
-				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one")},
+				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one"), "PROBE_TWO_AWAIT": "start one"},
 					"run": []any{entry(1, probe("one"), probe("two"))}})
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
 				Eventually(probeLog, time.Minute).Should(ContainElement("end two"))
@@ -263,6 +263,40 @@ var _ = Describe("Running a Plan with -plan", func() {
 				release("one")
 				Eventually(session, time.Minute).Should(gexec.Exit(0))
 				Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?s)one: started\n.*Two Suite.*two: finished\n.*one: finished`))
+			})
+
+			It("holds what a parallel suite's processes print around the suite, as well as in it", func() {
+				writePlan(map[string]any{"max-procs": 4, "env": map[string]string{"PROBE_ONE_HOLD": sentinel("one"), "PROBE_TWO_HOLD": sentinel("two")},
+					"run": []any{entry(2, probe("one"), probe("two"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(probeLog, time.Minute).Should(ConsistOf("start one", "start two"))
+				Consistently(stdout(session), time.Second).ShouldNot(ContainSubstring("two: started"), "two prints in its SynchronizedBeforeSuite, and is not the earliest running suite")
+				release("one")
+				Eventually(stdout(session), time.Minute).Should(ContainSubstring("two: started"))
+				release("two")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+			})
+
+			It("gives suites the terminal itself when no two of them can run at once, and a pipe otherwise", func() {
+				// stdoutOfProbes runs the plan with ginkgo's stdout a file, and returns what the probes found their stdout to be
+				stdoutOfProbes := func(maxProcs int) string {
+					writePlan(map[string]any{"max-procs": maxProcs, "env": map[string]string{"PROBE_ONE_STDOUT": "1", "PROBE_TWO_STDOUT": "1"},
+						"run": []any{entry(1, probe("one"), probe("two"))}})
+					out, err := os.Create(fm.PathTo("plan", "stdout.txt"))
+					Ω(err).ShouldNot(HaveOccurred())
+					cmd := ginkgoCommand(fm.PathTo("plan"), "-plan=p")
+					cmd.Stdout, cmd.Stderr = out, GinkgoWriter
+					Ω(cmd.Run()).Should(Succeed())
+					Ω(out.Close()).Should(Succeed())
+					return fm.ContentOf("plan", "stdout.txt")
+				}
+				out := stdoutOfProbes(1)
+				Ω(out).Should(ContainSubstring("one: stdout is a file: true"))
+				Ω(out).Should(ContainSubstring("two: stdout is a file: true"))
+
+				out = stdoutOfProbes(2)
+				Ω(out).Should(ContainSubstring("one: stdout is a file: false"))
+				Ω(out).Should(ContainSubstring("two: stdout is a file: false"))
 			})
 
 			It("closes with a summary of every suite: its flags, procs, time and result", func() {
@@ -291,14 +325,23 @@ var _ = Describe("Running a Plan with -plan", func() {
 		})
 
 		Describe("failure", func() {
-			// one fails once two is running, and two finishes once one has
-			failingPlan := map[string]any{"max-procs": 2,
-				"env": map[string]string{"PROBE_ONE_AWAIT": "start two", "PROBE_ONE_FAIL": "1", "PROBE_TWO_AWAIT": "end one"},
-				"run": []any{entry(1, probe("one"), probe("two")), entry(1, probe("three"))}}
+			// one fails once two is running.  two holds until the plan has seen one exit, which is when two streams what it printed.
+			var failingPlan map[string]any
+			BeforeEach(func() {
+				failingPlan = map[string]any{"max-procs": 2,
+					"env": map[string]string{"PROBE_ONE_AWAIT": "start two", "PROBE_ONE_FAIL": "1", "PROBE_TWO_HOLD": sentinel("two")},
+					"run": []any{entry(1, probe("one"), probe("two")), entry(1, probe("three"))}}
+			})
+			releaseTwoOnceOneFails := func(session *gexec.Session) {
+				GinkgoHelper()
+				Eventually(stdout(session), time.Minute).Should(ContainSubstring("two: started"))
+				release("two")
+			}
 
 			It("stops starting suites at the first failure, lets running suites finish, and reports the rest as not run", func() {
 				writePlan(failingPlan)
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--json-report=out.json")
+				releaseTwoOnceOneFails(session)
 				Eventually(session, time.Minute).Should(gexec.Exit(1))
 				Ω(probeLog()).Should(ConsistOf("start one", "start two", "end one", "end two"))
 				out := string(session.Out.Contents())
@@ -315,6 +358,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 			It("runs everything with --keep-going", func() {
 				writePlan(failingPlan)
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--keep-going")
+				releaseTwoOnceOneFails(session)
 				Eventually(session, time.Minute).Should(gexec.Exit(1))
 				Ω(probeLog()).Should(ContainElements("start three", "end three"))
 				out := string(session.Out.Contents())
@@ -354,6 +398,55 @@ var _ = Describe("Running a Plan with -plan", func() {
 				reports := fm.LoadJSONReports("plan", "out.json")
 				Ω(reports).Should(HaveLen(2))
 				Ω(reports[0].SpecialSuiteFailureReasons).Should(ContainElement(ContainSubstring("Failed to start test suite")))
+			})
+
+			It("leaves files that were there before a launch that fails", func() {
+				fm.MkEmpty("plan/probes/one/cpu.1")
+				fm.WriteFile("plan", "probes/one/cpu.1/keep.txt", "keep")
+				writePlan(map[string]any{"max-procs": 2, "run": []any{
+					map[string]any{"packages": []string{probe("one")}, "procs": 2, "flags": []string{"--exec=" + fm.AbsPathTo("plan", "no-such-program")}},
+				}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--cpuprofile=cpu")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				Ω(string(session.Err.Contents())).Should(ContainSubstring("Failed to start test suite"))
+				Ω(fm.ContentOf("plan", "probes/one/cpu.1/keep.txt")).Should(Equal("keep"))
+			})
+
+			It("reports why a suite could not run, over a report it left earlier", func() {
+				wrapper := fm.AbsPathTo("plan", "wrapper.sh")
+				fm.WriteFile("plan", "wrapper.sh", "#!/bin/sh\nrm -f \"$0\"\nexec \"$@\"\n")
+				Ω(os.Chmod(wrapper, 0o755)).Should(Succeed())
+				writePlan(map[string]any{"max-procs": 1, "run": []any{
+					map[string]any{"packages": []string{probe("one")}, "procs": 1, "flags": []string{"--exec=" + wrapper}},
+				}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--repeat=1", "--json-report=out.json")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				Ω(string(session.Out.Contents())).Should(ContainSubstring("This was attempt 1 of 2."), "the wrapper runs the first attempt, and removes itself")
+				reports := fm.LoadJSONReports("plan", "out.json")
+				Ω(reports).Should(HaveLen(1))
+				Ω(reports[0].SuiteSucceeded).Should(BeFalse())
+				Ω(reports[0].SpecialSuiteFailureReasons).Should(ContainElement(ContainSubstring("Failed to start test suite")))
+			})
+		})
+
+		Describe("plain go test packages", func() {
+			It("runs them beside Ginkgo suites", func() {
+				writePlan(map[string]any{"max-procs": 2, "run": []any{entry(1, probe("plain"), "./alpha")}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				out := string(session.Out.Contents())
+				Ω(out).Should(ContainSubstring("plain: finished"))
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/plain", 1, "passed")))
+				Ω(out).Should(MatchRegexp(summaryRow("./alpha", 1, "passed")))
+			})
+
+			It("gives them the time left before the deadline", func() {
+				writePlan(map[string]any{"max-procs": 1, "env": map[string]string{"PROBE_PLAIN_HOLD": sentinel("never")}, "run": []any{entry(1, probe("plain"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--timeout=15s")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				out := string(session.Out.Contents())
+				Ω(out).Should(ContainSubstring("panic: test timed out after"))
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/plain", 1, "FAILED")))
 			})
 		})
 

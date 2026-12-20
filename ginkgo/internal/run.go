@@ -1,8 +1,10 @@
 package internal
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,6 +47,7 @@ func RunCompiledSuiteInPlan(suite TestSuite, ginkgoConfig types.SuiteConfig, rep
 		fmt.Fprintln(out.ColorStderr, formatter.F("{{red}}{{bold}}Ginkgo could not run %s:{{/}}", suite.Path))
 		fmt.Fprintln(out.ColorStderr, formatter.Fi(1, "%s", details.Error.Error()))
 	}()
+	removeReports(suite, reporterConfig, cliConfig)
 	return runCompiledSuite(suite, ginkgoConfig, reporterConfig, cliConfig, goFlagsConfig, additionalArgs, suiteRun{env: env, out: out, inPlan: true, launchFailed: launchFailed})
 }
 
@@ -123,8 +126,8 @@ func buildCommand(suite TestSuite, execPrefix []string, run suiteRun, args []str
 	if pipeToStdout {
 		cmd.Stderr = io.MultiWriter(run.out.Stdout, buf)
 		cmd.Stdout = run.out.Stdout
-		if run.inPlan {
-			// a plan's suite prints into a pipe, which a process the suite leaves behind could hold open
+		if _, isFile := run.out.Stdout.(*os.File); run.inPlan && !isFile {
+			// a pipe that a process the suite leaves behind could hold open
 			cmd.WaitDelay = parallelProcWaitDelay
 		}
 	} else {
@@ -162,6 +165,9 @@ func runGoTest(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfig 
 
 	args, err := types.GenerateGoTestRunArgs(goFlagsConfig)
 	command.AbortIfError("Failed to generate test run arguments", err)
+	if run.inPlan && ginkgoConfig.Timeout > 0 {
+		args = append(args, "--test.timeout="+ginkgoConfig.Timeout.String())
+	}
 	cmd, buf := buildAndStartCommand(suite, execPrefix, run, args, true, cliOutputCaptureLimit(ginkgoConfig))
 
 	cmd.Wait()
@@ -284,13 +290,16 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 	reporter := &parallelSuiteReporter{Reporter: reporters.NewDefaultReporter(reporterConfig, run.out.ColorStdout)}
 	server, err := parallel_support.NewServer(numProcs, reporter)
 	command.AbortIfError("Failed to start parallel spec server", err)
+	server.SetOutputDestination(run.out.Stdout)
 	server.Start()
 	defer server.Close()
 
 	started := 0
+	launchFiles := []string{}
 	defer func() {
 		// A plan's suite that fails to start all its processes fails alone.  The processes it did start are told the others will never come, and are
 		// waited for: until they exit they still use the suite's procs.
+		// Returning before recover() is called leaves any other panic, and every panic without a plan, to unwind as if this func were not here.
 		if !run.inPlan || started == numProcs {
 			return
 		}
@@ -307,12 +316,13 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 		for _, proc := range procs[:started] {
 			<-proc.exited
 		}
-		for _, files := range [][]string{privateGoCoverDirs, coverProfiles, blockProfiles, cpuProfiles, memProfiles, mutexProfiles} {
-			for _, file := range files {
-				if file != "" {
-					os.RemoveAll(file)
-				}
+		for _, dir := range privateGoCoverDirs {
+			if dir != "" {
+				os.RemoveAll(dir)
 			}
+		}
+		for _, file := range launchFiles {
+			os.Remove(file)
 		}
 		panic(r)
 	}()
@@ -357,6 +367,10 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 		if goFlagsConfig.MutexProfile != "" {
 			procGoFlagsConfig.MutexProfile = AbsPathForGeneratedAsset(goFlagsConfig.MutexProfile, suite, cliConfig, proc)
 			mutexProfiles = append(mutexProfiles, procGoFlagsConfig.MutexProfile)
+		}
+
+		if run.inPlan {
+			launchFiles = append(launchFiles, absentProfiles(procGoFlagsConfig)...)
 		}
 
 		args, err := types.GenerateGinkgoTestRunArgs(procGinkgoConfig, reporterConfig, procGoFlagsConfig)
@@ -522,6 +536,21 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 	}
 
 	return suite
+}
+
+// absentProfiles are the profiles a process is told to write that do not exist yet
+func absentProfiles(goFlagsConfig types.GoFlagsConfig) []string {
+	paths := []string{goFlagsConfig.BlockProfile, goFlagsConfig.CPUProfile, goFlagsConfig.MemProfile, goFlagsConfig.MutexProfile}
+	if goFlagsConfig.Cover {
+		paths = append(paths, goFlagsConfig.CoverProfile)
+	}
+	absent := []string{}
+	for _, path := range paths {
+		if _, err := os.Lstat(path); path != "" && errors.Is(err, fs.ErrNotExist) {
+			absent = append(absent, path)
+		}
+	}
+	return absent
 }
 
 // Each process writes its Go binary coverage data to a directory of its own inside sharedDir: the Go runtime's

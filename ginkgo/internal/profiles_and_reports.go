@@ -73,6 +73,15 @@ func CleanupReportScratchDir() {
 	}
 }
 
+// removeReports removes the reports a suite is about to write, so that a report left by an earlier run is never taken for its own
+func removeReports(suite TestSuite, reporterConfig types.ReporterConfig, cliConfig types.CLIConfig) {
+	for _, report := range []string{reporterConfig.JSONReport, reporterConfig.GoJSONReport, reporterConfig.JUnitReport, reporterConfig.TeamcityReport} {
+		if report != "" {
+			os.Remove(AbsPathForGeneratedReport(report, suite, cliConfig))
+		}
+	}
+}
+
 func PathForMergedReport(reportName string, cliConfig types.CLIConfig) string {
 	if cliConfig.OutputDir != "" && !filepath.IsAbs(reportName) {
 		return filepath.Join(cliConfig.OutputDir, reportName)
@@ -180,7 +189,7 @@ func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIC
 		}
 	}
 
-	// A suite that could not run to the end may have written no report
+	// A suite that could not run to the end may have written no report, or one that does not say why it failed
 	for _, suite := range reportableSuites.WithState(TestSuiteStateFailed) {
 		if suite.RunError == nil {
 			continue
@@ -191,9 +200,7 @@ func FinalizeProfilesAndReportsForSuites(suites TestSuites, cliConfig types.CLIC
 			SpecialSuiteFailureReasons: []string{suite.RunError.Error()},
 		}
 		for _, format := range reportFormats {
-			if path := AbsPathForGeneratedReport(format.ReportName, suite, cliConfig); !FileExists(path) {
-				format.GenerateFunc(report, path)
-			}
+			format.GenerateFunc(report, AbsPathForGeneratedReport(format.ReportName, suite, cliConfig))
 		}
 	}
 

@@ -36,7 +36,7 @@ func BuildRunCommand() command.Command {
 		DocLink:       "running-specs",
 		Command: func(args []string, additionalArgs []string) {
 			formatter.ApplyNoColor(reporterConfig.NoColor)
-			// a plan runs in a loop of its own, so that a run without one stays exactly as it was
+			// a plan runs in a loop of its own; the loop below is only ever a run without one
 			if plan := selectPlan(flags, args, &suiteConfig, &reporterConfig, &cliConfig, &goFlagsConfig); plan != nil {
 				runPlan(plan, flags, interruptHandler, additionalArgs)
 				return

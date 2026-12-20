@@ -40,7 +40,7 @@
         "run": {
           "type": "array",
           "minItems": 1,
-          "description": "The entries to run, in order.  Required unless inherited through extends.  Their suites form one queue, in entry order.  The suite at the head of the queue starts once it has compiled and its procs fit beside the procs already running, under max-procs, and nothing behind it starts before it does.",
+          "description": "The entries to run, in order.  Required unless inherited through extends.  Their suites form one queue, in entry order.  The suite at the head of the queue starts once it has compiled and its procs fit beside the procs already running, under max-procs, and nothing behind it starts before it does.  A suite that fails to compile leaves the queue when it reaches the head.",
           "items": {"$ref": "#/$defs/entry"}
         }
       }
