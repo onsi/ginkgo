@@ -3,6 +3,7 @@ package parallel_support
 import (
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -95,4 +96,13 @@ func NewClient(serverHost string) Client {
 	} else {
 		return newRPCClient(serverHost)
 	}
+}
+
+func ServerGone(host string) bool {
+	conn, err := net.DialTimeout("tcp", strings.TrimPrefix(host, "http://"), time.Second)
+	if err != nil {
+		return true
+	}
+	conn.Close()
+	return false
 }

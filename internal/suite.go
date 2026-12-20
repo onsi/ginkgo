@@ -979,11 +979,13 @@ func (suite *Suite) runSuiteNode(node Node) {
 	case types.NodeTypeBeforeSuite, types.NodeTypeAfterSuite:
 		suite.currentSpecReport.State, suite.currentSpecReport.Failure = suite.runNode(node, time.Time{}, "")
 	case types.NodeTypeCleanupAfterSuite:
+		proceed := true
 		if suite.config.ParallelTotal > 1 && suite.config.ParallelProcess == 1 {
-			// the server fails to answer only once the CLI is gone, and then nothing can say when the other processes are done: proc 1 cleans up anyway
-			err = suite.client.BlockUntilNonprimaryProcsHaveFinished()
+			proceed, err = suite.blockUntilNonprimaryProcsHaveFinished()
 		}
-		suite.currentSpecReport.State, suite.currentSpecReport.Failure = suite.runNode(node, time.Time{}, "")
+		if proceed {
+			suite.currentSpecReport.State, suite.currentSpecReport.Failure = suite.runNode(node, time.Time{}, "")
+		}
 	case types.NodeTypeSynchronizedBeforeSuite:
 		var data []byte
 		var runAllProcs bool
@@ -1035,19 +1037,22 @@ func (suite *Suite) runSuiteNode(node Node) {
 		// run the callbacks before process #1 waits for the other processes and runs its own teardown
 		fireOnFailureIfNeeded()
 		if suite.config.ParallelProcess == 1 {
+			proceed := true
 			if suite.config.ParallelTotal > 1 {
-				err = suite.client.BlockUntilNonprimaryProcsHaveFinished()
+				proceed, err = suite.blockUntilNonprimaryProcsHaveFinished()
 				if err == nil {
 					suite.captureStdOutErr()
 					suite.outputInterceptor.StartInterceptingOutputAndForwardTo(suite.client)
 				}
 			}
 
-			node.Body = node.SynchronizedAfterSuiteProc1Body
-			node.HasContext = node.SynchronizedAfterSuiteProc1BodyHasContext
-			state, failure := suite.runNode(node, time.Time{}, "")
-			if suite.currentSpecReport.State.Is(types.SpecStatePassed) {
-				suite.currentSpecReport.State, suite.currentSpecReport.Failure = state, failure
+			if proceed {
+				node.Body = node.SynchronizedAfterSuiteProc1Body
+				node.HasContext = node.SynchronizedAfterSuiteProc1BodyHasContext
+				state, failure := suite.runNode(node, time.Time{}, "")
+				if suite.currentSpecReport.State.Is(types.SpecStatePassed) {
+					suite.currentSpecReport.State, suite.currentSpecReport.Failure = state, failure
+				}
 			}
 		}
 	}
@@ -1062,6 +1067,12 @@ func (suite *Suite) runSuiteNode(node Node) {
 	suite.currentSpecReport.EndTime = time.Now()
 	suite.currentSpecReport.RunTime = suite.currentSpecReport.EndTime.Sub(suite.currentSpecReport.StartTime)
 	suite.captureOutput()
+}
+
+func (suite *Suite) blockUntilNonprimaryProcsHaveFinished() (bool, error) {
+	err := suite.client.BlockUntilNonprimaryProcsHaveFinished()
+	// once the CLI's server is gone nothing can say when the other processes are done, so proc 1 tears down without them
+	return err == nil || parallel_support.ServerGone(suite.config.ParallelHost), err
 }
 
 func (suite *Suite) runReportSuiteNodesIfNeedBe(nodeType types.NodeType) {

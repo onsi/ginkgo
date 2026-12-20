@@ -5,6 +5,7 @@ package internal_test
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -85,6 +86,23 @@ var _ = Describe("The lifeline's environment variables", func() {
 		Ω(lines).ShouldNot(ContainElement("GINKGO_LIFELINE_ID=1:2"))
 		Ω(lines).Should(ContainElement("GINKGO_LIFELINE_MODE=kept"))
 	})
+
+	DescribeTable("says in the lifeline's ID whether only the CLI reads the process's stdout and stderr",
+		func(stdout, stderr func(*bytes.Buffer) io.Writer, pipes bool) {
+			cmd := exec.Command("sh", "-c", `echo "id=$GINKGO_LIFELINE_ID" > "$0"`, filepath.Join(GinkgoT().TempDir(), "env"))
+			output := &bytes.Buffer{}
+			cmd.Stdout, cmd.Stderr = stdout(output), stderr(output)
+			Ω(StartChildWithLifeline(cmd)).Should(Succeed())
+			Ω(WaitForChild(cmd)).Should(Succeed())
+			env, err := os.ReadFile(cmd.Args[3])
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(strings.HasSuffix(strings.TrimSpace(string(env)), interrupt_handler.LIFELINE_PIPES)).Should(Equal(pipes))
+		},
+		Entry("when both go to writers that aren't files", func(b *bytes.Buffer) io.Writer { return b }, func(b *bytes.Buffer) io.Writer { return io.MultiWriter(b) }, true),
+		Entry("when stdout is the CLI's own", func(*bytes.Buffer) io.Writer { return os.Stdout }, func(b *bytes.Buffer) io.Writer { return b }, false),
+		Entry("when stderr is the CLI's own", func(b *bytes.Buffer) io.Writer { return b }, func(*bytes.Buffer) io.Writer { return os.Stderr }, false),
+		Entry("when stderr is discarded", func(b *bytes.Buffer) io.Writer { return b }, func(*bytes.Buffer) io.Writer { return nil }, false),
+	)
 })
 
 var _ = Describe("Ending an interrupted run", func() {

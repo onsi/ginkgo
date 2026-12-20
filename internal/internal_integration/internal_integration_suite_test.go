@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"reflect"
 	"testing"
 	"time"
@@ -119,12 +120,19 @@ func (c *otherProcsBeginClient) PostSuiteWillBegin(report types.Report, specIden
 	return c.Client.PostSuiteWillBegin(report, specIdentities)
 }
 
-type unreachableServerClient struct {
+type failingWaitClient struct {
 	parallel_support.Client
 }
 
-func (c unreachableServerClient) BlockUntilNonprimaryProcsHaveFinished() error {
+func (c failingWaitClient) BlockUntilNonprimaryProcsHaveFinished() error {
 	return errors.New("connection refused")
+}
+
+func goneHost() string {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	Ω(err).ShouldNot(HaveOccurred())
+	listener.Close()
+	return listener.Addr().String()
 }
 
 func RunFixture(description string, callback func(), aroundNodes ...types.AroundNodeDecorator) (bool, bool) {

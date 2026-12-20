@@ -5,8 +5,13 @@ import "os"
 var FollowDescriptor = followDescriptor
 
 func ClaimLifeline() int {
-	fd, _ := claimLifeline()
+	fd, _, _ := claimLifeline()
 	return fd
+}
+
+func ClaimLifelinePipes() (int, bool) {
+	fd, _, pipes := claimLifeline()
+	return fd, pipes
 }
 
 func FollowLifeline(file *os.File) *Lifeline {

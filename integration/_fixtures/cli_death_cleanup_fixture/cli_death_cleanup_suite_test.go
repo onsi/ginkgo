@@ -55,6 +55,7 @@ var _ = Describe("specs", func() {
 	for i := range 6 {
 		It(fmt.Sprintf("waits %d", i), func(ctx SpecContext) {
 			record("start")
+			GinkgoWriter.Println("waiting")
 			select {
 			case <-ctx.Done():
 				record("interrupted")

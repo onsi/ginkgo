@@ -34,8 +34,17 @@ func attachLifeline(cmd *exec.Cmd, ch *child) {
 		env = cmd.Environ()
 	}
 	env = slices.DeleteFunc(slices.Clone(env), isLifelineVar)
+	if cliReadsOutput(cmd) {
+		id += interrupt_handler.LIFELINE_PIPES
+	}
 	cmd.Env = append(env, interrupt_handler.LIFELINE_FD_ENV+"="+strconv.Itoa(fd), interrupt_handler.LIFELINE_ID_ENV+"="+id)
 	ch.lifeline, ch.lifelineChildEnd = w, r
+}
+
+func cliReadsOutput(cmd *exec.Cmd) bool {
+	_, stdoutIsFile := cmd.Stdout.(*os.File)
+	_, stderrIsFile := cmd.Stderr.(*os.File)
+	return cmd.Stdout != nil && cmd.Stderr != nil && !stdoutIsFile && !stderrIsFile
 }
 
 func isLifelineVar(kv string) bool {

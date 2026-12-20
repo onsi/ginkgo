@@ -91,6 +91,14 @@ var _ = Describe("The Parallel Support Client & Server", func() {
 				DeferCleanup(client.Close)
 			})
 
+			Describe("ServerGone", func() {
+				It("is false while the server listens at its address, and true once it has closed", func() {
+					Ω(parallel_support.ServerGone(server.Address())).Should(BeFalse())
+					server.Close()
+					Ω(parallel_support.ServerGone(server.Address())).Should(BeTrue())
+				})
+			})
+
 			Describe("FinishWithMissingProcs", func() {
 				var specReportA, specReportB types.SpecReport
 

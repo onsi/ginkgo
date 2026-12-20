@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -23,23 +24,24 @@ func LifelineID(f *os.File) (string, error) {
 }
 
 // claimLifeline finds the descriptor the CLI announced, makes sure it is the CLI's, and hides it from the processes this one starts
-func claimLifeline() (int, string) {
+func claimLifeline() (int, string, bool) {
 	fdValue, id := os.Getenv(LIFELINE_FD_ENV), os.Getenv(LIFELINE_ID_ENV)
 	os.Unsetenv(LIFELINE_FD_ENV)
 	os.Unsetenv(LIFELINE_ID_ENV)
+	id, pipes := strings.CutSuffix(id, LIFELINE_PIPES)
 	if fdValue == "" || id == "" {
-		return -1, ""
+		return -1, "", false
 	}
 	fd, err := strconv.Atoi(fdValue)
 	if err != nil || fd < 3 {
-		return -1, ""
+		return -1, "", false
 	}
 	// a wrapper between the CLI and this process may have closed the CLI's descriptor and handed on another in its place
 	if !descriptorIs(fd, id) {
-		return -1, ""
+		return -1, "", false
 	}
 	syscall.CloseOnExec(fd)
-	return fd, id
+	return fd, id, pipes
 }
 
 func descriptorIs(fd int, id string) bool {

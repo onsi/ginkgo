@@ -58,6 +58,22 @@ var _ = Describe("Lifeline", func() {
 			Eventually(lifeline.Count).Should(Equal(1))
 		})
 
+		It("notes whether the announced ID says that only the CLI reads the process's stdout and stderr", func() {
+			id, err := interrupt_handler.LifelineID(r)
+			Ω(err).ShouldNot(HaveOccurred())
+			fd := announce(id + interrupt_handler.LIFELINE_PIPES)
+			claimed, pipes := interrupt_handler.ClaimLifelinePipes()
+			Ω(claimed).Should(Equal(fd))
+			Ω(pipes).Should(BeTrue())
+			syscall.Close(fd)
+
+			fd = announce(id)
+			claimed, pipes = interrupt_handler.ClaimLifelinePipes()
+			Ω(claimed).Should(Equal(fd))
+			Ω(pipes).Should(BeFalse())
+			syscall.Close(fd)
+		})
+
 		It("leaves alone a claimed descriptor that names another file by the time it is followed", func() {
 			id, err := interrupt_handler.LifelineID(r)
 			Ω(err).ShouldNot(HaveOccurred())

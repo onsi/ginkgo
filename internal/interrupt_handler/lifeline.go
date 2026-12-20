@@ -11,6 +11,7 @@ import (
 const (
 	LIFELINE_FD_ENV = "GINKGO_LIFELINE_FD"
 	LIFELINE_ID_ENV = "GINKGO_LIFELINE_ID"
+	LIFELINE_PIPES  = "/pipes"
 )
 
 // Lifeline is the pipe the Ginkgo CLI announces its interrupts on.  Each byte the CLI writes is the number of interrupts it has seen so far, with
@@ -39,27 +40,28 @@ var claimed = claim()
 
 type lifelineClaim struct {
 	sync.Mutex
-	fd int
-	id string
+	fd    int
+	id    string
+	pipes bool
 }
 
 func claim() *lifelineClaim {
-	fd, id := claimLifeline()
-	return &lifelineClaim{fd: fd, id: id}
+	fd, id, pipes := claimLifeline()
+	return &lifelineClaim{fd: fd, id: id, pipes: pipes}
 }
 
 // TakeLifeline starts reading the lifeline the Ginkgo CLI gave this process.  It returns nil when the CLI gave none, or when it has been taken already.
 func TakeLifeline() *Lifeline {
 	claimed.Lock()
-	fd, id := claimed.fd, claimed.id
+	fd, id, pipes := claimed.fd, claimed.id, claimed.pipes
 	claimed.fd = -1
 	claimed.Unlock()
 	if fd < 0 {
 		return nil
 	}
 	lifeline := followDescriptor(fd, id)
-	if lifeline != nil {
-		// the CLI's pipes on stdout and stderr break when it dies: a write to them then fails rather than kill the process before its cleanup
+	if lifeline != nil && pipes {
+		// stdout and stderr are pipes only the CLI reads, so they break only when it dies: a write then fails rather than kill the process before its cleanup
 		signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	}
 	return lifeline
