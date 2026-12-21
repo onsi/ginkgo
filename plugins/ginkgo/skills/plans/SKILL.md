@@ -59,6 +59,8 @@ A realistic plan (`ci` shows some of `ginkgo:ci`'s flags):
 - **`-plan` refuses** package arguments, `-r`, `-p`, `--procs`/`--nodes`, `--fd` and `--execution-trace`. `-plan` and `-plan-proc-scale` can only be typed; `watch` and `build` don't take them.
 - **`env`** reaches the suites' processes and `--exec` programs, never compilation or the CLI.
 - **A structural error anywhere fails every `-plan=`**: invalid JSONC, an unknown key, a wrong type, a bad plan name. **An unknown parent or a bad flag surfaces only when you run that plan or one that extends it.**
+- **Every error in a plan's packages comes before the run's first line**, a package that doesn't exist included.
+- **A warning after the start line** names an entry whose `/...` finds suites but none that are new, an entry that `--skip-package` leaves with no suites, and a package named outright that has no test files.
 
 ## Sizing it
 
@@ -71,6 +73,8 @@ A realistic plan (`ci` shows some of `ginkgo:ci`'s flags):
 ## Running it
 
 - **Without `--keep-going`** the first failure (a compile failure too) stops new starts; running suites finish and the rest are reported **NOT RUN**, more of the queue the further the plan is scaled down. Hence `--keep-going` in the everyday plan.
+- **A package that fails to compile, or has no test files, leaves the queue when it reaches the head**, so the suites listed before it still start; from then on a compile failure counts as a failure.
+- **A suite Ginkgo cannot run** (its `--exec` program is missing, say) fails on its own with the reason in its report, and counts as any other failure.
 - **`--timeout` is one deadline for the whole plan**; each suite gets the time left. Once it passes nothing starts: with `--keep-going` every waiting suite fails for the timeout, without it the first does and the rest are NOT RUN.
 - **`--randomize-suites`** shuffles the suites within each entry, never across entries.
 - **`--dry-run` previews a plan**: each suite runs in one proc, and packages without Ginkgo specs run no tests.
@@ -107,6 +111,7 @@ A realistic plan (`ci` shows some of `ginkgo:ci`'s flags):
 
   At a terminal a live panel shows each running suite's progress instead (`"panel": false` turns it off). A summary table, headed by the plan's and the typed flags, then each failed spec by suite with its state, full text and `file:line` (interrupted specs are counted apart from failures, as in `Summarizing 2 Failures and 6 Interrupted Specs in 3 suites:`; a plain `go test` package or a suite that didn't compile is listed with no specs, and counts as a failure; an interrupted suite with no specs counts as nothing, and reads `INTERRUPTED (outside a spec)` when its report held no spec, as when the interrupt came before it ran any; the first 20 specs are shown and `… and N more` counts the rest), and one exit code end the run: 1 if any suite failed, else 0 (or the programmatic-focus code).
 - **Reports**: report flags are run-wide. One report merges every Ginkgo suite, with placeholders for those NOT RUN → `ginkgo:reporting`.
+- **Suites never overwrite each other's files**: two whose profiles would share a name in `--output-dir` get the `_2` suffix their reports get; two whose reports would land on one file (`--json-report=../reports/report.json` for `./alpha` and `./beta`) get their suite prefix (`reports/alpha_report.json`); and every suite reads the `--focus-failures` report as it was when the plan started.
 - **Reproduce a CI failure** with the everyday plan, not `ci`, scaled and narrowed: `ginkgo -plan=test -plan-proc-scale=fit --focus=…` (the `ci` plan's `--fail-on-empty` fails every suite the focus empties).
 
 ## Wiring `make test`
