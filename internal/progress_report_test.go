@@ -204,6 +204,26 @@ github.com/onsi/ginkgo/v2/internal/parallel_support.(*httpClient).poll(0x1)
 	/mod/github.com/onsi/ginkgo/v2/internal/parallel_support/http_client.go:44 +0x3
 created by github.com/onsi/ginkgo/v2/internal/parallel_support.NewClient in goroutine 1
 	/mod/github.com/onsi/ginkgo/v2/internal/parallel_support/http_client.go:20 +0x4
+
+goroutine 14 [chan receive]:
+myapp/shared.Hang()
+	myapp/shared/hang.go:7 +0x1
+created by github.com/onsi/ginkgo/v2/internal.(*Suite).runNode in goroutine 1
+	/mod/github.com/onsi/ginkgo/v2/internal/suite.go:1392 +0x3
+
+goroutine 15 [select]:
+sync.runtime_Semacquire(0x1)
+	runtime/sema.go:62 +0x1
+os/signal.loop()
+	os/signal/signal_unix.go:23 +0x1
+created by github.com/onsi/ginkgo/v2/internal/interrupt_handler.NewLifeline in goroutine 1
+	/mod/github.com/onsi/ginkgo/v2/internal/interrupt_handler/lifeline.go:5 +0x2
+
+goroutine 16 [select]:
+net.(*conn).Read(0x1)
+	/home/builder/other-goroot/src/net/net.go:185 +0x1
+created by github.com/onsi/ginkgo/v2/internal/parallel_support.NewClient in goroutine 1
+	/mod/github.com/onsi/ginkgo/v2/internal/parallel_support/http_client.go:20 +0x4
 `, "GOROOT", goroot)
 	}
 
@@ -229,9 +249,9 @@ created by github.com/onsi/ginkgo/v2/internal/parallel_support.NewClient in goro
 		report := types.ProgressReport{Message: "m", LeafNodeText: "spec", Goroutines: goroutines}
 
 		filtered := internal.WithoutGinkgoGoroutines(report)
-		Ω(idsOf(filtered.Goroutines)).Should(Equal([]uint64{6, 7, 8, 10, 11, 12, 13}), "5 and 9 run only Ginkgo and the standard library, and Ginkgo started them; 6 was started by the standard library, 7 and 8 run other code, 10 is a spec's, 11 was not started by anything, 12 is the spec goroutine and 13 is of interest")
+		Ω(idsOf(filtered.Goroutines)).Should(Equal([]uint64{6, 7, 8, 10, 11, 12, 13, 14, 16}), "5, 9 and 15 run only Ginkgo and the standard library, and Ginkgo started them; 6 was started by the standard library, 7 and 8 run other code, 10 is a spec's, 11 was not started by anything, 12 is the spec goroutine, 13 is of interest, 14 runs a package of a module named myapp, and 16 runs a function of a standard library that is not under this GOROOT")
 		Ω(filtered.Message).Should(Equal("m"))
 		Ω(filtered.LeafNodeText).Should(Equal("spec"))
-		Ω(idsOf(report.Goroutines)).Should(HaveLen(9), "the report that was passed in is left as it was")
+		Ω(idsOf(report.Goroutines)).Should(HaveLen(12), "the report that was passed in is left as it was")
 	})
 })

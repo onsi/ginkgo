@@ -360,16 +360,24 @@ func isGinkgoOwnFrame(frame types.FunctionCall) bool {
 	return types.IsGinkgoFunction(frame.Function) && !isGinkgoTestCode(frame.Function)
 }
 
-// isStandardLibraryFrame is true of a function in the standard library or the runtime.  Their import paths start with no domain name, and a function without a slash in its path
-// is the standard library's when its file is under GOROOT, which the toolchain trims to a relative path under -trimpath.
+// standardLibraryPackages are the packages whose functions appear in the goroutines Ginkgo starts.
+// A package outside the list, standard or not, keeps its goroutine in the report: a module may be named like a standard package, and under -trimpath the file name of a frame
+// cannot tell its functions from the standard library's.
+var standardLibraryPackages = map[string]bool{
+	"runtime": true, "os": true, "os/signal": true, "sync": true, "sync/atomic": true, "syscall": true, "time": true, "context": true,
+	"io": true, "bufio": true, "net": true, "net/http": true, "internal/poll": true, "internal/runtime/syscall": true, "internal/syscall/unix": true,
+	"internal/singleflight": true, "internal/godebug": true, "internal/bisect": true,
+}
+
 func isStandardLibraryFrame(frame types.FunctionCall) bool {
-	if first, _, hasSlash := strings.Cut(frame.Function, "/"); hasSlash {
-		return !strings.Contains(first, ".")
-	}
-	pkg, _, _ := strings.Cut(frame.Function, ".")
-	if pkg == "main" {
+	pathEnd := strings.LastIndex(frame.Function, "/") + 1
+	pkgEnd := strings.Index(frame.Function[pathEnd:], ".")
+	if pkgEnd < 0 || !standardLibraryPackages[frame.Function[:pathEnd+pkgEnd]] {
 		return false
 	}
-	goroot := runtime.GOROOT()
-	return (goroot != "" && strings.HasPrefix(frame.Filename, goroot+"/src/")) || (!filepath.IsAbs(frame.Filename) && strings.HasPrefix(frame.Filename, pkg+"/"))
+	if filepath.IsAbs(frame.Filename) {
+		goroot := runtime.GOROOT()
+		return goroot != "" && strings.HasPrefix(frame.Filename, goroot+string(filepath.Separator))
+	}
+	return true
 }
