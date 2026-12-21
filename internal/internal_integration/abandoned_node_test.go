@@ -659,4 +659,79 @@ var _ = Describe("Deferring from a node Ginkgo has abandoned", func() {
 			})
 		})
 	})
+
+	Context("when a node Ginkgo has abandoned returns while another spec runs", func() {
+		BeforeEach(func() {
+			aReturning := make(chan struct{})
+			rt, release := rt, release
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Describe("container", func() {
+					It("A", func(_ SpecContext) {
+						rt.Run("A")
+						<-release
+						close(aReturning)
+						Fail("A failed after Ginkgo abandoned it")
+					}, NodeTimeout(50*time.Millisecond), GracePeriod(10*time.Millisecond))
+					It("B", func() {
+						rt.Run("B")
+						done := make(chan struct{})
+						go func() {
+							defer GinkgoRecover()
+							defer close(done)
+							Fail("B failed")
+						}()
+						<-done
+						close(release)
+						<-aReturning
+						time.Sleep(100 * time.Millisecond)
+						rt.Run("B-end")
+					})
+				})
+			})
+			Ω(success).Should(BeFalse())
+		})
+
+		It("leaves the failure the other spec recorded alone, and doesn't add its own", func() {
+			Ω(rt).Should(HaveTracked("A", "B", "B-end"))
+			Ω(reporter.Did.Find("A")).Should(HaveTimedOut())
+			Ω(reporter.Did.Find("B")).Should(HaveFailed("B failed"))
+			Ω(reporter.Did.Find("B").AdditionalFailures).Should(BeEmpty())
+		})
+	})
+
+	Context("when a node records a failure during its grace period and Ginkgo then abandons it", func() {
+		BeforeEach(func() {
+			rt, release := rt, release
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Describe("container", func() {
+					It("A", func(ctx SpecContext) {
+						rt.Run("A")
+						<-ctx.Done()
+						done := make(chan struct{})
+						go func() {
+							defer GinkgoRecover()
+							defer close(done)
+							Fail("A failed after its timeout")
+						}()
+						<-done
+						<-release
+					}, NodeTimeout(50*time.Millisecond), GracePeriod(100*time.Millisecond))
+					It("B", func() {
+						rt.Run("B")
+						close(release)
+					})
+				})
+			})
+			Ω(success).Should(BeFalse())
+		})
+
+		It("reports the failure with the abandoned node instead of with the next spec", func() {
+			Ω(rt).Should(HaveTracked("A", "B"))
+			Ω(reporter.Did.Find("B")).Should(HavePassed())
+			Ω(reporter.Did.Find("A")).Should(HaveTimedOut())
+			Ω(reporter.Did.Find("A").Failure.AdditionalFailure).ShouldNot(BeNil())
+			Ω(reporter.Did.Find("A").Failure.AdditionalFailure.State).Should(Equal(types.SpecStateFailed))
+			Ω(reporter.Did.Find("A").Failure.AdditionalFailure.Failure.Message).Should(Equal("A node timeout occurred and then the following failure was recorded in the timedout node before Ginkgo abandoned it:\nA failed after its timeout"))
+		})
+	})
 })

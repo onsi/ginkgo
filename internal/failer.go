@@ -81,6 +81,12 @@ func (f *Failer) Drain() (types.SpecState, types.Failure) {
 	f.lock.Lock()
 	defer f.lock.Unlock()
 
+	if outcome, ok := f.divertedOutcomeOfCaller(); ok {
+		state, failure := outcome.state, outcome.failure
+		outcome.state, outcome.failure = types.SpecStatePassed, types.Failure{}
+		return state, failure
+	}
+
 	failure := f.failure
 	outcome := f.state
 
@@ -101,8 +107,31 @@ func (f *Failer) Restore(state types.SpecState, failure types.Failure) {
 	f.lock.Lock()
 	defer f.lock.Unlock()
 
+	if outcome, ok := f.divertedOutcomeOfCaller(); ok {
+		outcome.state, outcome.failure = state, failure
+		return
+	}
+
 	f.state = state
 	f.failure = failure
+}
+
+func (f *Failer) abandon(goroutineID uint64) (types.SpecState, types.Failure) {
+	f.lock.Lock()
+	defer f.lock.Unlock()
+	if f.diverted == nil {
+		f.diverted = map[uint64]*divertedOutcome{}
+	}
+	f.diverted[goroutineID] = &divertedOutcome{state: types.SpecStatePassed}
+	state, failure := f.state, f.failure
+	f.state, f.failure = types.SpecStatePassed, types.Failure{}
+	return state, failure
+}
+
+func (f *Failer) release(goroutineID uint64) {
+	f.lock.Lock()
+	defer f.lock.Unlock()
+	delete(f.diverted, goroutineID)
 }
 
 func (f *Failer) divert(goroutineID uint64, withChildren bool) (undivert func() (types.SpecState, types.Failure)) {

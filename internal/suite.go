@@ -1283,7 +1283,7 @@ func mapTimelineOffsets(report types.SpecReport, mapOffset func(int) int) types.
 	return report
 }
 
-func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (types.SpecState, types.Failure) {
+func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (returnedOutcome types.SpecState, returnedFailure types.Failure) {
 	if node.NodeType.Is(types.NodeTypeCleanupAfterEach | types.NodeTypeCleanupAfterAll | types.NodeTypeCleanupAfterSuite) {
 		suite.cleanupNodes = suite.cleanupNodes.WithoutNode(node)
 	}
@@ -1406,12 +1406,17 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (typ
 				suite.failer.Panic(types.NewCodeLocationWithStackTrace(2), e)
 			}
 
-			outcomeFromRun, failureFromRun := suite.failer.Drain()
+			var outcomeFromRun types.SpecState
+			var failureFromRun types.Failure
 			suite.selectiveLock.Lock()
 			abandoned := run.abandoned
-			run.exited = true
+			if !abandoned {
+				run.exited = true
+				outcomeFromRun, failureFromRun = suite.failer.Drain()
+			}
 			suite.selectiveLock.Unlock()
 			if abandoned {
+				suite.failer.release(goroutineID)
 				suite.abandonedNodeReturned(goroutineID)
 				return
 			}
@@ -1426,9 +1431,23 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (typ
 
 	exited := false
 	defer func() {
-		if !exited {
-			suite.abandonNode(node, gracePeriod, <-goroutineIDC, run)
+		if exited {
+			return
 		}
+		state, recorded, abandoned := suite.abandonNode(node, gracePeriod, <-goroutineIDC, run)
+		if !abandoned || state == types.SpecStatePassed || returnedFailure.AdditionalFailure != nil {
+			return
+		}
+		additionalFailure := types.AdditionalFailure{State: state, Failure: returnedFailure}
+		additionalFailure.Failure.Location, additionalFailure.Failure.ForwardedPanic, additionalFailure.Failure.TimelineLocation = recorded.Location, recorded.ForwardedPanic, suite.generateTimelineLocation()
+		additionalFailure.Failure.ProgressReport = types.ProgressReport{}
+		if returnedOutcome == types.SpecStateTimedout {
+			additionalFailure.Failure.Message = fmt.Sprintf("A %s timeout occurred and then the following failure was recorded in the timedout node before Ginkgo abandoned it:\n%s", timeoutInPlay, recorded.Message)
+		} else {
+			additionalFailure.Failure.Message = fmt.Sprintf("An interrupt occurred and then the following failure was recorded in the interrupted node before Ginkgo abandoned it:\n%s", recorded.Message)
+		}
+		suite.reporter.EmitFailure(additionalFailure.State, additionalFailure.Failure)
+		returnedFailure.AdditionalFailure = &additionalFailure
 	}()
 
 	// progress polling timer and channel
@@ -1625,18 +1644,20 @@ func parentGoroutineID() uint64 {
 	return id
 }
 
-func (suite *Suite) abandonNode(node Node, gracePeriod time.Duration, goroutineID uint64, run *nodeGoroutine) {
+func (suite *Suite) abandonNode(node Node, gracePeriod time.Duration, goroutineID uint64, run *nodeGoroutine) (types.SpecState, types.Failure, bool) {
 	suite.selectiveLock.Lock()
 	defer suite.selectiveLock.Unlock()
 	if run.exited {
-		return
+		return types.SpecStatePassed, types.Failure{}, false
 	}
 	run.abandoned = true
+	state, failure := suite.failer.abandon(goroutineID)
 	if suite.abandonedNodes == nil {
 		suite.abandonedNodes = map[uint64]*abandonedNode{}
 	}
 	suite.abandonedNodes[goroutineID] = &abandonedNode{node: node, gracePeriod: gracePeriod}
 	suite.hasAbandonedNodes.Store(true)
+	return state, failure, true
 }
 
 func (suite *Suite) abandonedNodeReturned(goroutineID uint64) {
