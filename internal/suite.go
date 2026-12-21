@@ -1398,7 +1398,9 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (ret
 		goroutineID := currentGoroutineID()
 		goroutineIDC <- goroutineID
 		suite.selectiveLock.Lock()
-		suite.currentNodeGoroutineID = goroutineID
+		if !run.abandoned {
+			suite.currentNodeGoroutineID = goroutineID
+		}
 		suite.selectiveLock.Unlock()
 		finished := false
 		defer func() {
