@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -19,7 +20,8 @@ var _ = Describe("Compiling suites in batches", Label("build"), func() {
 		cmd := ginkgoCommand(dir, args...)
 		cmd.Env = append(cmd.Env, "GINKGO_COMPILE_BATCH="+batch)
 		session := startFixture(cmd)
-		Eventually(session).Should(gexec.Exit())
+		// a batch compiles several suites at once, which can take more than the default 30s on a loaded machine
+		Eventually(session).WithTimeout(2 * time.Minute).Should(gexec.Exit())
 		return session
 	}
 	run := func(dir string, args ...string) *gexec.Session {
