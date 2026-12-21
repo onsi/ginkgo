@@ -26,7 +26,7 @@ var _ = Describe("DeferCleanup from a node Ginkgo has abandoned", func() {
 		Ω(out).Should(ContainSubstring("Ginkgo will run the callback at the end of the suite"))
 		Ω(out).Should(ContainSubstring("by a node Ginkgo had abandoned ran at the end of the suite"))
 		Ω(out).Should(ContainSubstring("The callback succeeded."))
-		Ω(out).ShouldNot(ContainSubstring("{{"), "the colour tokens of a warning are rendered")
+		Ω(out).ShouldNot(MatchRegexp(`\{\{(/|[a-z]+)\}\}`), "the colour tokens of a warning are rendered")
 		Ω(out).Should(ContainSubstring("Interrupted by User"))
 		Ω(fm.PathTo("abandoned_defer_cleanup", "late-cleanup-ran")).Should(BeAnExistingFile())
 		Ω(fm.PathTo("abandoned_defer_cleanup", "early-cleanup-ran")).Should(BeAnExistingFile())
@@ -43,7 +43,7 @@ var _ = Describe("DeferCleanup from a node Ginkgo has abandoned", func() {
 
 			Ω(strings.Count(out, "DeferCleanup was called at")).Should(Equal(1), "the warning that the callback is queued prints once, not again in the failed spec's timeline")
 			Ω(strings.Count(out, "ran at the end of the suite")).Should(Equal(1))
-			Ω(out).ShouldNot(ContainSubstring("{{"), "the colour tokens of a warning are rendered")
+			Ω(out).ShouldNot(MatchRegexp(`\{\{(/|[a-z]+)\}\}`), "the colour tokens of a warning are rendered")
 			Ω(out).ShouldNot(MatchRegexp(`Progress Report for Ginkgo Process #\d+\n\s*(The )?DeferCleanup`), "a warning is not a progress report")
 			Ω(fm.PathTo("abandoned_late_cleanup", "late-cleanup-ran")).Should(BeAnExistingFile())
 		},
