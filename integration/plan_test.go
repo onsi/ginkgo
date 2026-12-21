@@ -1435,6 +1435,17 @@ var _ = Describe("Running a Plan with -plan", func() {
 			}
 		})
 
+		It("says no plan can run, without calling any other plan fine, when every plan in the file has a string of flags", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\n"+
+				"  \"ci\": {\"max-procs\": 1, \"flags\": \"--race --trace\", \"run\": [{\"packages\": [\"./alpha\"], \"procs\": 1}]},\n"+
+				"  \"test\": {\"max-procs\": 1, \"flags\": \"-v\", \"run\": [{\"packages\": [\"./alpha\"], \"procs\": 1}]}\n}}")
+			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=ci"))
+			Ω(output).Should(ContainSubstring(`plan "ci": flags must be a list of strings`))
+			Ω(output).Should(ContainSubstring(`plan "test": flags must be a list of strings`))
+			Ω(output).Should(ContainSubstring("No plan can run until this is fixed."))
+			Ω(output).ShouldNot(ContainSubstring("other plans are fine"))
+		})
+
 		It("takes each element of a list of flags as one argument, however many words it holds", func() {
 			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "flags": ["--no-color", "--label-filter=!a && !b", "--repeat", "1"], "run": [{"packages": ["./alpha"], "procs": 1}]}}}`)
 			session := startGinkgo(fm.PathTo("plan"), "-plan=a")

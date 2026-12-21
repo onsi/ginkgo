@@ -61,7 +61,8 @@ var _ = Describe("Parse", func() {
 			"  \"test\": {\"run\": [\n" +
 			"    {\"packages\": [\"./x\"], \"procs\": 1, \"flags\": [\"-v\"]},\n" +
 			"    {\"packages\": [\"./y\"], \"procs\": 1, \"flags\": \"--label-filter '!a && !b'\"}\n" +
-			"  ]}\n" +
+			"  ]},\n" +
+			"  \"good\": {\"run\": [{\"packages\": [\"./x\"], \"procs\": 1}]}\n" +
 			"}}"
 		_, err := parse(src)
 		Ω(err).Should(HaveOccurred())
@@ -70,6 +71,22 @@ var _ = Describe("Parse", func() {
 		Ω(lines[0]).Should(Equal(path + `:2:19: plan "ci": flags must be a list of strings, one argument each, but found a string; write "flags": ["--race", "--trace"]`))
 		Ω(lines[1]).Should(Equal(path + `:5:48: plan "test" run entry 2: flags must be a list of strings, one argument each, but found a string; write "flags": ["--label-filter", "!a && !b"] (a value with spaces is one element: "--label-filter=!a && !b")`))
 		Ω(lines[2]).Should(Equal("The file's other plans are fine, but no plan can run until this is fixed."))
+	})
+
+	It("says no plan can run, and not that the other plans are fine, when every plan has a string of flags", func() {
+		src := "{\"plans\": {\n" +
+			"  \"ci\": {\"flags\": \"--race --trace\"},\n" +
+			"  \"test\": {\"run\": [{\"packages\": [\"./y\"], \"procs\": 1, \"flags\": \"-v\"}]}\n" +
+			"}}"
+		_, err := parse(src)
+		Ω(err).Should(HaveOccurred())
+		lines := strings.Split(err.Error(), "\n")
+		Ω(lines).Should(HaveLen(3))
+		Ω(lines[2]).Should(Equal("No plan can run until this is fixed."))
+		Ω(err).Should(MatchError(Not(ContainSubstring("other plans are fine"))))
+
+		_, err = parse(`{"plans": {"only": {"flags": "--race"}}}`)
+		Ω(err).Should(MatchError(HaveSuffix("\nNo plan can run until this is fixed.")))
 	})
 
 	It("reports a string of flags once, with the note, and keeps checking the rest of the file", func() {

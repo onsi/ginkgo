@@ -170,7 +170,7 @@ func Parse(path string, src []byte) (*File, error) {
 		var root *node
 		root, err = parseTree(stripped)
 		if err == nil {
-			p := parser{path: path, src: src, flagErrors: &[]string{}}
+			p := parser{path: path, src: src, flagErrors: &[]string{}, plansWithFlagErrors: new(int), plansParsed: new(int)}
 			file, err := p.file(root)
 			return file, p.withFlagErrors(err)
 		}
@@ -186,7 +186,9 @@ type parser struct {
 	path string
 	src  []byte
 	// flagErrors holds a line for each flags that is a string, in the order the file has them.  A string of flags does not stop the parse, so that one error names them all.
-	flagErrors *[]string
+	flagErrors          *[]string
+	plansParsed         *int
+	plansWithFlagErrors *int
 }
 
 type fileError struct{ message string }
@@ -208,7 +210,10 @@ func (p parser) withFlagErrors(err error) error {
 	if err != nil {
 		return fileError{lines + "\n" + err.Error()}
 	}
-	return fileError{lines + "\nThe file's other plans are fine, but no plan can run until this is fixed."}
+	if *p.plansWithFlagErrors < *p.plansParsed {
+		return fileError{lines + "\nThe file's other plans are fine, but no plan can run until this is fixed."}
+	}
+	return fileError{lines + "\nNo plan can run until this is fixed."}
 }
 
 func (p parser) file(root *node) (*File, error) {
@@ -235,9 +240,14 @@ func (p parser) file(root *node) (*File, error) {
 				if strings.IndexFunc(c.key, unicode.IsControl) >= 0 {
 					return nil, p.errorf(c.keyPos, "plan %q cannot have a control character, such as a tab, a newline or an escape, in its name", c.key)
 				}
+				flagErrorsBefore := len(*p.flagErrors)
 				parsed, err := p.plan(c.key, c.val)
 				if err != nil {
 					return nil, err
+				}
+				*p.plansParsed++
+				if len(*p.flagErrors) > flagErrorsBefore {
+					*p.plansWithFlagErrors++
 				}
 				file.plans[c.key] = parsed
 				file.order = append(file.order, c.key)
