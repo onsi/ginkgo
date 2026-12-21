@@ -98,7 +98,7 @@ type Suite struct {
 	abandonedNodes    map[uint64]*abandonedNode
 	hasAbandonedNodes atomic.Bool
 
-	currentNodeGoroutineID uint64
+	runnerGoroutineID uint64
 
 	lateCleanups       []lateCleanup
 	lateCleanupsClosed bool
@@ -117,11 +117,6 @@ type lateCleanup struct {
 	node          Node
 	abandonedNode Node
 	callSite      types.CodeLocation
-}
-
-type nodeGoroutine struct {
-	exited    bool
-	abandoned bool
 }
 
 func NewSuite() *Suite {
@@ -719,6 +714,14 @@ func (suite *Suite) generateProgressReport(fullReport bool) types.ProgressReport
 	currentNode := suite.currentNode
 	currentNodeStartTime := suite.currentNodeStartTime
 	currentByStep := suite.currentByStep
+	runnerGoroutineID := suite.runnerGoroutineID
+	var abandonedGoroutines map[uint64]bool
+	if len(suite.abandonedNodes) > 0 {
+		abandonedGoroutines = make(map[uint64]bool, len(suite.abandonedNodes))
+		for goroutineID := range suite.abandonedNodes {
+			abandonedGoroutines[goroutineID] = true
+		}
+	}
 	gwCaptured := suite.capturedGinkgoWriterOutput.Clone()
 	gwCaptured.Append(suite.writer.Captured())
 	gwOutput := gwCaptured.String()
@@ -734,7 +737,10 @@ func (suite *Suite) generateProgressReport(fullReport bool) types.ProgressReport
 		additionalReports = append(additionalReports, currentSpecContext.QueryProgressReporters(deadline, suite.failer)...)
 	}
 	additionalReports = append(additionalReports, suite.QueryProgressReporters(deadline, suite.failer)...)
-	pr, err := NewProgressReport(suite.isRunningInParallel(), currentSpecReport, currentNode, currentNodeStartTime, currentByStep, gwOutput, timelineLocation, additionalReports, suite.config.SourceRoots, fullReport)
+	isSpecGoroutine := func(goroutine types.Goroutine) bool {
+		return !abandonedGoroutines[goroutine.ID] && isNodeGoroutine(goroutine, runnerGoroutineID)
+	}
+	pr, err := NewProgressReport(suite.isRunningInParallel(), currentSpecReport, currentNode, currentNodeStartTime, currentByStep, gwOutput, timelineLocation, additionalReports, suite.config.SourceRoots, fullReport, isSpecGoroutine)
 
 	if err != nil {
 		fmt.Printf("{{red}}Failed to generate progress report:{{/}}\n%s\n", err.Error())
@@ -813,6 +819,9 @@ func (suite *Suite) processCurrentSpecReport() {
 
 func (suite *Suite) runSpecs(description string, suiteLabels Labels, suiteSemVerConstraints SemVerConstraints, suiteComponentSemVerConstraints ComponentSemVerConstraints, suitePath string, hasProgrammaticFocus bool, specs Specs) bool {
 	numSpecsThatWillBeRun := specs.CountWithoutSkip()
+	suite.selectiveLock.Lock()
+	suite.runnerGoroutineID = currentGoroutineID()
+	suite.selectiveLock.Unlock()
 
 	suite.report = types.Report{
 		SuitePath:                       suitePath,
@@ -1299,7 +1308,6 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (ret
 		suite.selectiveLock.Lock()
 		suite.currentNode = Node{}
 		suite.currentNodeStartTime = time.Time{}
-		suite.currentNodeGoroutineID = 0
 		suite.selectiveLock.Unlock()
 	}()
 
@@ -1379,45 +1387,11 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (ret
 	}
 	var gracePeriodChannel <-chan time.Time
 
-	outcomeC := make(chan types.SpecState)
-	failureC := make(chan types.Failure)
-	goroutineIDC := make(chan uint64, 1)
-	run := &nodeGoroutine{}
+	exitedC := make(chan struct{})
 
 	go func() {
-		// the goroutine id is how a DeferCleanup or DeferOnFailure that arrives after Ginkgo abandons this node is recognized
-		goroutineID := currentGoroutineID()
-		goroutineIDC <- goroutineID
-		suite.selectiveLock.Lock()
-		if !run.abandoned {
-			suite.currentNodeGoroutineID = goroutineID
-		}
-		suite.selectiveLock.Unlock()
 		finished := false
-		defer func() {
-			if e := recover(); e != nil || !finished {
-				suite.failer.Panic(types.NewCodeLocationWithStackTrace(2), e)
-			}
-
-			var outcomeFromRun types.SpecState
-			var failureFromRun types.Failure
-			suite.selectiveLock.Lock()
-			abandoned := run.abandoned
-			if !abandoned {
-				run.exited = true
-				outcomeFromRun, failureFromRun = suite.failer.Drain()
-			}
-			suite.selectiveLock.Unlock()
-			if abandoned {
-				suite.failer.release(goroutineID)
-				suite.abandonedNodeReturned(goroutineID)
-				return
-			}
-			failureFromRun.TimelineLocation = suite.generateTimelineLocation()
-			outcomeC <- outcomeFromRun
-			failureC <- failureFromRun
-		}()
-
+		defer suite.nodeBodyExited(&finished, exitedC)
 		suite.callBody(node, types.AroundNodes{}.Append(suite.aroundNodes...).Append(node.AroundNodes...), sc)
 		finished = true
 	}()
@@ -1427,8 +1401,8 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (ret
 		if exited {
 			return
 		}
-		state, recorded, abandoned := suite.abandonNode(node, gracePeriod, <-goroutineIDC, run)
-		if !abandoned || state == types.SpecStatePassed || returnedFailure.AdditionalFailure != nil {
+		state, recorded := suite.abandonNode(node, gracePeriod, exitedC)
+		if state == types.SpecStatePassed || returnedFailure.AdditionalFailure != nil {
 			return
 		}
 		additionalFailure := types.AdditionalFailure{State: state, Failure: returnedFailure}
@@ -1462,9 +1436,10 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (ret
 	// now we wait for an outcome, an interrupt, a timeout, or a progress poll
 	for {
 		select {
-		case outcomeFromRun := <-outcomeC:
-			failureFromRun := <-failureC
+		case <-exitedC:
 			exited = true
+			outcomeFromRun, failureFromRun := suite.failer.drainNode()
+			failureFromRun.TimelineLocation = suite.generateTimelineLocation()
 			if outcome.Is(types.SpecStateInterrupted | types.SpecStateTimedout) {
 				// we've already been interrupted/timed out.  we just managed to actually exit
 				// before the grace period elapsed
@@ -1637,20 +1612,74 @@ func parentGoroutineID() uint64 {
 	return id
 }
 
-func (suite *Suite) abandonNode(node Node, gracePeriod time.Duration, goroutineID uint64, run *nodeGoroutine) (types.SpecState, types.Failure, bool) {
+func (suite *Suite) nodeBodyExited(finished *bool, exitedC chan<- struct{}) {
+	if e := recover(); e != nil || !*finished {
+		suite.failer.Panic(types.NewCodeLocationWithStackTrace(2), e)
+	}
+	exitedC <- struct{}{}
+}
+
+func (suite *Suite) abandonNode(node Node, gracePeriod time.Duration, exitedC chan struct{}) (types.SpecState, types.Failure) {
+	select {
+	case <-exitedC:
+		return suite.failer.drainNode()
+	default:
+	}
+	runnerGoroutineID := currentGoroutineID()
+	goroutines, err := extractRunningGoroutines()
+
 	suite.selectiveLock.Lock()
 	defer suite.selectiveLock.Unlock()
-	if run.exited {
-		return types.SpecStatePassed, types.Failure{}, false
+	goroutineID, found := suite.nodeGoroutineID(goroutines, runnerGoroutineID)
+	if err != nil || !found {
+		return suite.failer.drainNode()
 	}
-	run.abandoned = true
-	state, failure := suite.failer.abandon(goroutineID)
+	state, failure := suite.failer.abandon(goroutineID, func(state types.SpecState, failure types.Failure) {
+		suite.warnOfAbandonedNodeFailure(node, state, failure)
+	})
 	if suite.abandonedNodes == nil {
 		suite.abandonedNodes = map[uint64]*abandonedNode{}
 	}
 	suite.abandonedNodes[goroutineID] = &abandonedNode{node: node, gracePeriod: gracePeriod}
 	suite.hasAbandonedNodes.Store(true)
-	return state, failure, true
+	go func() {
+		<-exitedC
+		suite.abandonedNodeReturned(goroutineID)
+	}()
+	return state, failure
+}
+
+const (
+	nodeGoroutineCreatedBy = "ginkgo/v2/internal.(*Suite).runNode in goroutine "
+	nodeBodyFrame          = "ginkgo/v2/internal.(*Suite).callBody("
+	nodeBodyExitedFrame    = "ginkgo/v2/internal.(*Suite).nodeBodyExited("
+)
+
+// a node's goroutine was created by runNode on the runner goroutine and is running callBody, not yet nodeBodyExited
+func isNodeGoroutine(goroutine types.Goroutine, runnerGoroutineID uint64) bool {
+	if len(goroutine.Stack) == 0 || runnerGoroutineID == 0 || !strings.HasSuffix(goroutine.Stack[len(goroutine.Stack)-1].Function, nodeGoroutineCreatedBy+strconv.FormatUint(runnerGoroutineID, 10)) {
+		return false
+	}
+	inBody := false
+	for _, functionCall := range goroutine.Stack {
+		if strings.Contains(functionCall.Function, nodeBodyExitedFrame) {
+			return false
+		}
+		inBody = inBody || strings.Contains(functionCall.Function, nodeBodyFrame)
+	}
+	return inBody
+}
+
+func (suite *Suite) nodeGoroutineID(goroutines []types.Goroutine, runnerGoroutineID uint64) (uint64, bool) {
+	var goroutineID uint64
+	candidates := 0
+	for _, goroutine := range goroutines {
+		if _, abandoned := suite.abandonedNodes[goroutine.ID]; abandoned || !isNodeGoroutine(goroutine, runnerGoroutineID) {
+			continue
+		}
+		goroutineID, candidates = goroutine.ID, candidates+1
+	}
+	return goroutineID, candidates == 1
 }
 
 func (suite *Suite) abandonedNodeReturned(goroutineID uint64) {
@@ -1680,13 +1709,25 @@ func (suite *Suite) abandonedNodeOfGoroutine(goroutineID uint64) (Node, bool) {
 }
 
 func (suite *Suite) callerIsCurrentNode() bool {
+	goroutines, err := extractRunningGoroutines()
+	if err != nil {
+		return false
+	}
 	suite.selectiveLock.Lock()
-	currentNodeGoroutineID := suite.currentNodeGoroutineID
+	currentNodeGoroutineID, found := suite.nodeGoroutineID(goroutines, suite.runnerGoroutineID)
 	suite.selectiveLock.Unlock()
-	if currentNodeGoroutineID == 0 {
+	if !found {
 		return false
 	}
 	return currentGoroutineID() == currentNodeGoroutineID || parentGoroutineID() == currentNodeGoroutineID
+}
+
+func (suite *Suite) warnOfAbandonedNodeFailure(node Node, state types.SpecState, failure types.Failure) {
+	message := fmt.Sprintf("{{bold}}{{orange}}A failure that a node Ginkgo abandoned recorded after it moved on:{{/}} {{red}}%s{{/}}\n{{bold}}[%s]{{/}} at %s did not exit after a timeout or an interrupt and is still running in the background.  Ginkgo reports what it recorded here and does not count it against what is running now.\n{{red}}It %s at{{/}} %s", failure.Message, node.NodeType, node.CodeLocation, state, failure.Location)
+	if failure.ForwardedPanic != "" {
+		message += "\n" + failure.ForwardedPanic
+	}
+	suite.emitLateCallWarning(message)
 }
 
 // The caller holds selectiveLock.

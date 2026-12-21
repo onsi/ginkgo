@@ -706,6 +706,79 @@ var _ = Describe("Deferring from a node Ginkgo has abandoned", func() {
 			Ω(reporter.Did.Find("B")).Should(HaveFailed("B failed"))
 			Ω(reporter.Did.Find("B").AdditionalFailures).Should(BeEmpty())
 		})
+
+		It("reports the abandoned node's failure as a warning in the other spec's report", func() {
+			Ω(warnings()).Should(HaveLen(1))
+			Ω(warnings()[0]).Should(HavePrefix("{{bold}}{{orange}}A failure that a node Ginkgo abandoned recorded after it moved on:{{/}} {{red}}A failed after Ginkgo abandoned it{{/}}"))
+			Ω(reporter.Did.Find("B").ProgressReports).Should(ContainElement(HaveField("Message", warnings()[0])))
+		})
+	})
+
+	Context("when a goroutine started by a timed-out spec calls Fail while another spec runs", func() {
+		BeforeEach(func() {
+			rt, release := rt, release
+			x, failed := make(chan struct{}), make(chan struct{})
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Describe("container", func() {
+					It("A", func(_ SpecContext) {
+						rt.Run("A")
+						go func() {
+							defer close(failed)
+							defer GinkgoRecover()
+							<-x
+							Fail("late")
+						}()
+						<-release
+					}, NodeTimeout(50*time.Millisecond), GracePeriod(10*time.Millisecond))
+					It("B", func() {
+						rt.Run("B")
+						close(x)
+						<-failed
+						rt.Run("B-end")
+					})
+				})
+			})
+			close(release)
+			Ω(success).Should(BeFalse())
+		})
+
+		It("doesn't fail the spec that is running, and warns in its report", func() {
+			Ω(rt).Should(HaveTracked("A", "B", "B-end"))
+			Ω(reporter.Did.Find("A")).Should(HaveTimedOut())
+			Ω(reporter.Did.Find("B")).Should(HavePassed())
+			Ω(warnings()).Should(HaveLen(1))
+			Ω(warnings()[0]).Should(HavePrefix("{{bold}}{{orange}}A failure that a node Ginkgo abandoned recorded after it moved on:{{/}} {{red}}late{{/}}"))
+			Ω(warnings()[0]).Should(ContainSubstring("[It]{{/}} at"))
+			Ω(warnings()[0]).Should(ContainSubstring("abandoned_node_test.go:"))
+			Ω(reporter.Did.Find("B").ProgressReports).Should(ContainElement(HaveField("Message", warnings()[0])))
+		})
+	})
+
+	Context("when Ginkgo has abandoned a node and reports progress on the node running now", func() {
+		BeforeEach(func() {
+			rt, release := rt, release
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Describe("container", func() {
+					It("A", func(_ SpecContext) {
+						rt.Run("A")
+						<-release
+					}, NodeTimeout(50*time.Millisecond), GracePeriod(10*time.Millisecond))
+					It("B", func() {
+						cl = types.NewCodeLocation(0)
+						time.Sleep(200 * time.Millisecond)
+					}, PollProgressAfter(50*time.Millisecond))
+				})
+			})
+			close(release)
+			Ω(success).Should(BeFalse())
+		})
+
+		It("points the progress report at the node running now, not at the abandoned one", func() {
+			reports := reporter.Did.Find("B").ProgressReports
+			Ω(reports).ShouldNot(BeEmpty())
+			Ω(reports[0].Message).Should(ContainSubstring("Automatically polling progress"))
+			Ω(reports[0].SpecGoroutine().Stack).Should(HaveHighlightedStackLine(clLine(1)))
+		})
 	})
 
 	Context("when a node records a failure during its grace period and Ginkgo then abandons it", func() {

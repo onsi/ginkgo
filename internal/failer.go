@@ -20,6 +20,7 @@ type divertedOutcome struct {
 	state        types.SpecState
 	failure      types.Failure
 	withChildren bool
+	onAbandoned  func(types.SpecState, types.Failure)
 }
 
 func NewFailer() *Failer {
@@ -63,17 +64,22 @@ func (f *Failer) AbortSuite(message string, location types.CodeLocation) {
 
 func (f *Failer) record(state types.SpecState, failure types.Failure) {
 	f.lock.Lock()
-	defer f.lock.Unlock()
-
-	if outcome, ok := f.divertedOutcomeOfCaller(); ok {
-		if outcome.state == types.SpecStatePassed {
-			outcome.state, outcome.failure = state, failure
+	outcome, diverted := f.divertedOutcomeOfCaller()
+	if !diverted {
+		if f.state == types.SpecStatePassed {
+			f.state, f.failure = state, failure
 		}
+		f.lock.Unlock()
 		return
 	}
-
-	if f.state == types.SpecStatePassed {
-		f.state, f.failure = state, failure
+	var onAbandoned func(types.SpecState, types.Failure)
+	if outcome.state == types.SpecStatePassed && (outcome.onAbandoned == nil || state != types.SpecStateSkipped) {
+		outcome.state, outcome.failure = state, failure
+		onAbandoned = outcome.onAbandoned
+	}
+	f.lock.Unlock()
+	if onAbandoned != nil {
+		onAbandoned(state, failure)
 	}
 }
 
@@ -96,6 +102,14 @@ func (f *Failer) Drain() (types.SpecState, types.Failure) {
 	return outcome, failure
 }
 
+func (f *Failer) drainNode() (types.SpecState, types.Failure) {
+	f.lock.Lock()
+	defer f.lock.Unlock()
+	state, failure := f.state, f.failure
+	f.state, f.failure = types.SpecStatePassed, types.Failure{}
+	return state, failure
+}
+
 // Restore reinstates a state and failure previously obtained from Drain.  A passed state is a no-op.
 // A non-passed state always replaces whatever has been recorded since: the restored failure is the earlier one,
 // and the first failure is the one that wins.
@@ -116,22 +130,17 @@ func (f *Failer) Restore(state types.SpecState, failure types.Failure) {
 	f.failure = failure
 }
 
-func (f *Failer) abandon(goroutineID uint64) (types.SpecState, types.Failure) {
+func (f *Failer) abandon(goroutineID uint64, onAbandoned func(types.SpecState, types.Failure)) (types.SpecState, types.Failure) {
 	f.lock.Lock()
 	defer f.lock.Unlock()
 	if f.diverted == nil {
 		f.diverted = map[uint64]*divertedOutcome{}
 	}
-	f.diverted[goroutineID] = &divertedOutcome{state: types.SpecStatePassed}
+	f.diverted[goroutineID] = &divertedOutcome{state: types.SpecStatePassed, withChildren: true, onAbandoned: onAbandoned}
+	f.divertedWithChildren += 1
 	state, failure := f.state, f.failure
 	f.state, f.failure = types.SpecStatePassed, types.Failure{}
 	return state, failure
-}
-
-func (f *Failer) release(goroutineID uint64) {
-	f.lock.Lock()
-	defer f.lock.Unlock()
-	delete(f.diverted, goroutineID)
 }
 
 func (f *Failer) divert(goroutineID uint64, withChildren bool) (undivert func() (types.SpecState, types.Failure)) {

@@ -49,7 +49,7 @@ type ProgressStepCursor struct {
 	StartTime    time.Time
 }
 
-func NewProgressReport(isRunningInParallel bool, report types.SpecReport, currentNode Node, currentNodeStartTime time.Time, currentStep types.SpecEvent, gwOutput string, timelineLocation types.TimelineLocation, additionalReports []string, sourceRoots []string, includeAll bool) (types.ProgressReport, error) {
+func NewProgressReport(isRunningInParallel bool, report types.SpecReport, currentNode Node, currentNodeStartTime time.Time, currentStep types.SpecEvent, gwOutput string, timelineLocation types.TimelineLocation, additionalReports []string, sourceRoots []string, includeAll bool, isSpecGoroutine func(types.Goroutine) bool) (types.ProgressReport, error) {
 	pr := types.ProgressReport{
 		ParallelProcess:         report.ParallelProcess,
 		RunningInParallel:       isRunningInParallel,
@@ -108,15 +108,25 @@ func NewProgressReport(isRunningInParallel bool, report types.SpecReport, curren
 	//First, we find the SpecGoroutine - this will be the goroutine that includes `runNode`
 	specGoRoutineIdx := -1
 	runNodeFunctionCallIdx := -1
-OUTER:
-	for goroutineIdx, goroutine := range pr.Goroutines {
-		for functionCallIdx, functionCall := range goroutine.Stack {
-			if strings.Contains(functionCall.Function, "ginkgo/v2/internal.(*Suite).runNode.func") {
-				specGoRoutineIdx = goroutineIdx
-				runNodeFunctionCallIdx = functionCallIdx
-				break OUTER
+	findSpecGoroutine := func(isCandidate func(types.Goroutine) bool) {
+		for goroutineIdx, goroutine := range pr.Goroutines {
+			if isCandidate != nil && !isCandidate(goroutine) {
+				continue
+			}
+			for functionCallIdx, functionCall := range goroutine.Stack {
+				if strings.Contains(functionCall.Function, "ginkgo/v2/internal.(*Suite).runNode.func") {
+					specGoRoutineIdx = goroutineIdx
+					runNodeFunctionCallIdx = functionCallIdx
+					return
+				}
 			}
 		}
+	}
+	if isSpecGoroutine != nil {
+		findSpecGoroutine(isSpecGoroutine)
+	}
+	if specGoRoutineIdx == -1 {
+		findSpecGoroutine(nil)
 	}
 
 	//Now, we find the first non-Ginkgo function call
