@@ -17,6 +17,14 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+func recurseThenRun(depth int, f func()) int {
+	if depth == 0 {
+		f()
+		return 0
+	}
+	return recurseThenRun(depth-1, f) + 1
+}
+
 var _ = Describe("Deferring from a node Ginkgo has abandoned", func() {
 	var release, lateDone chan struct{}
 
@@ -855,6 +863,35 @@ var _ = Describe("Deferring from a node Ginkgo has abandoned", func() {
 			Ω(warnings()[0]).Should(ContainSubstring("[It]{{/}} at"))
 			Ω(warnings()[0]).Should(ContainSubstring("abandoned_node_test.go:"))
 			Ω(reporter.Did.Find("B").ProgressReports).Should(ContainElement(HaveField("Message", warnings()[0])))
+		})
+	})
+
+	Context("when a node Ginkgo has abandoned is so deep in recursion that the runtime elides frames from its stack, and fails late", func() {
+		BeforeEach(func() {
+			rt := rt
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				Describe("container", func() {
+					It("A", func(_ SpecContext) {
+						rt.Run("A")
+						recurseThenRun(300, func() {
+							defer GinkgoRecover()
+							time.Sleep(400 * time.Millisecond)
+							Fail("deep late fail")
+						})
+					}, NodeTimeout(100*time.Millisecond), GracePeriod(50*time.Millisecond))
+					It("B", func() {
+						rt.Run("B")
+						time.Sleep(700 * time.Millisecond)
+					})
+				})
+			})
+			Ω(success).Should(BeFalse())
+		})
+
+		It("doesn't fail the spec that is running", func() {
+			Ω(rt).Should(HaveTracked("A", "B"))
+			Ω(reporter.Did.Find("A")).Should(HaveTimedOut())
+			Ω(reporter.Did.Find("B")).Should(HavePassed())
 		})
 	})
 

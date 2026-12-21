@@ -131,6 +131,26 @@ var _ = Describe("Progress Reporting", func() {
 		})
 	})
 
+	Context("when progress is emitted from deep in recursion, so the runtime elides frames from the stack", func() {
+		BeforeEach(func() {
+			success, _ := RunFixture("emitting spec progress from deep in recursion", func() {
+				It("A", func() {
+					cl = types.NewCodeLocation(0)
+					recurseThenRun(300, triggerProgressSignal)
+				})
+			})
+			Ω(success).Should(BeTrue())
+		})
+
+		It("parses the stack and finds the spec goroutine", func() {
+			Ω(reporter.ProgressReports).Should(HaveLen(1))
+			pr := reporter.ProgressReports[0]
+			Ω(pr.Goroutines).ShouldNot(BeEmpty())
+			Ω(pr.SpecGoroutine().State).Should(Equal("running"))
+			Ω(pr.SpecGoroutine().Stack).Should(HaveHighlightedStackLine(clLine(1)))
+		})
+	})
+
 	Context("when progress is emitted in a setup node", func() {
 		BeforeEach(func() {
 			success, _ := RunFixture("emitting spec progress", func() {

@@ -200,9 +200,14 @@ func extractRunningGoroutines() ([]types.Goroutine, error) {
 			break
 		}
 	}
+	return ParseGoroutines(stack)
+}
+
+func ParseGoroutines(stack []byte) ([]types.Goroutine, error) {
 	r := bufio.NewReader(bytes.NewReader(stack))
 	out := []types.Goroutine{}
 	idx := -1
+	inAncestors := false
 	for {
 		line, err := r.ReadString('\n')
 		if err == io.EOF {
@@ -217,22 +222,42 @@ func extractRunningGoroutines() ([]types.Goroutine, error) {
 		}
 
 		//parse headers for new goroutine frames
-		if strings.HasPrefix(line, "goroutine") {
+		if strings.HasPrefix(line, "goroutine ") {
 			out = append(out, types.Goroutine{})
 			idx = len(out) - 1
+			inAncestors = false
 
-			line = strings.TrimPrefix(line, "goroutine ")
-			line = strings.TrimSuffix(line, ":")
-			fields := strings.SplitN(line, " ", 2)
+			header := strings.TrimPrefix(line, "goroutine ")
+			fields := strings.SplitN(header, " ", 2)
 			if len(fields) != 2 {
-				return nil, types.GinkgoErrors.FailedToParseStackTrace(fmt.Sprintf("Invalid goroutine frame header: %s", line))
+				return nil, types.GinkgoErrors.FailedToParseStackTrace(fmt.Sprintf("Invalid goroutine frame header: %s", header))
 			}
 			out[idx].ID, err = strconv.ParseUint(fields[0], 10, 64)
 			if err != nil {
-				return nil, types.GinkgoErrors.FailedToParseStackTrace(fmt.Sprintf("Invalid goroutine ID: %s", fields[1]))
+				return nil, types.GinkgoErrors.FailedToParseStackTrace(fmt.Sprintf("Invalid goroutine ID: %s", fields[0]))
 			}
 
-			out[idx].State = strings.TrimSuffix(strings.TrimPrefix(fields[1], "["), "]")
+			state := fields[1]
+			if start := strings.Index(state, "["); start >= 0 {
+				state = state[start+1:]
+				if end := strings.Index(state, "]"); end >= 0 {
+					state = state[:end]
+				}
+			}
+			out[idx].State = state
+			continue
+		}
+
+		if strings.HasPrefix(line, "[originating from goroutine ") {
+			inAncestors = true
+			continue
+		}
+		if inAncestors {
+			continue
+		}
+
+		//a deep stack's innermost and outermost frames are separated by a line like "...202 frames elided..."
+		if strings.HasPrefix(line, "...") && strings.HasSuffix(line, "frames elided...") {
 			continue
 		}
 
