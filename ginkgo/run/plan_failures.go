@@ -4,35 +4,44 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/onsi/ginkgo/v2/formatter"
 	"github.com/onsi/ginkgo/v2/ginkgo/internal"
+	"github.com/onsi/ginkgo/v2/internal/planreport"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
 const maxFailedSpecsListed = 20
 
-// failureReportName is the JSON report that the suites of a plan write for the CLI to read when the user asked for none
-func failureReportName() string {
-	return filepath.Join(os.TempDir(), fmt.Sprintf("ginkgo-plan-failures-%d.json", os.Getpid()))
+// failuresDirName is a directory that a suite of a plan makes when it writes the failed specs it reports to the CLI.  The CLI never makes it, so that a CLI that is
+// killed outright leaves nothing behind, and a suite writes nothing once it sees that the CLI is gone.
+func failuresDirName() string {
+	return filepath.Join(os.TempDir(), fmt.Sprintf("ginkgo-plan-%d-%d", os.Getpid(), time.Now().UnixNano()))
 }
 
-// collectFailures reads the failed specs of each suite that failed, from the JSON report it wrote, and removes the report if the CLI asked for it
-func (r *planRunner) collectFailures(queue []*planSuite) {
-	name := r.plan.base.reporterConfig.JSONReport
-	ours := name == ""
-	if ours {
-		name = r.failureReport
+func (ps *planSuite) env() []string {
+	if ps.failuresReport == "" {
+		return ps.entry.env
 	}
+	return append(slices.Clone(ps.entry.env), planreport.EnvVar+"="+ps.failuresReport)
+}
+
+// collectFailures reads the failed specs of each suite that failed, from the JSON report the user asked for or else from the one the suite wrote for the CLI
+func (r *planRunner) collectFailures(queue []*planSuite) {
 	for _, ps := range queue {
 		ps.failedSpecs, ps.suiteName = nil, ""
-		path := internal.AbsPathForGeneratedReport(name, ps.suite, ps.entry.cliConfig)
+		path := ps.failuresReport
+		if path == "" {
+			path = internal.AbsPathForGeneratedReport(ps.entry.reporterConfig.JSONReport, ps.suite, ps.entry.cliConfig)
+		}
 		if ps.ended && ps.suite.IsGinkgo && ps.suite.State == internal.TestSuiteStateFailed {
 			ps.suiteName, ps.failedSpecs, _ = internal.ReadFailedSpecs(path)
 		}
-		if ours {
-			os.Remove(path)
+		if ps.failuresReport != "" {
+			os.Remove(ps.failuresReport)
 		}
 	}
 }

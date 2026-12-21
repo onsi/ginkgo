@@ -16,6 +16,7 @@ import (
 	"github.com/onsi/ginkgo/v2/ginkgo/internal"
 	"github.com/onsi/ginkgo/v2/ginkgo/internal/planfile"
 	"github.com/onsi/ginkgo/v2/internal/interrupt_handler"
+	"github.com/onsi/ginkgo/v2/internal/planreport"
 	"github.com/onsi/ginkgo/v2/types"
 )
 
@@ -367,6 +368,24 @@ var _ = Describe("the summary that closes a plan's run", func() {
 		Expect(summary()).To(HavePrefix("Plan \"ci\" · plan flags: --race --trace · typed: --focus=billing -v\n  Suite"))
 		plan.flags = ""
 		Expect(summary()).To(HavePrefix("Plan \"ci\" · typed: --focus=billing -v\n  Suite"))
+	})
+
+	Describe("the report of failed specs that a suite writes for the CLI", func() {
+		It("is named in the environment of the suite, after the entry's own, only when the user asked for no JSON report", func() {
+			entry := &planEntry{env: []string{"A=1"}}
+			Ω((&planSuite{entry: entry}).env()).Should(Equal([]string{"A=1"}))
+			ps := &planSuite{entry: entry, failuresReport: "/tmp/x/0.json"}
+			Ω(ps.env()).Should(Equal([]string{"A=1", planreport.EnvVar + "=/tmp/x/0.json"}))
+			Ω(entry.env).Should(Equal([]string{"A=1"}))
+		})
+
+		It("is in a directory that the CLI does not make, named for the CLI's process, that differs from run to run", func() {
+			name := failuresDirName()
+			Ω(name).Should(HavePrefix(filepath.Join(os.TempDir(), fmt.Sprintf("ginkgo-plan-%d-", os.Getpid()))))
+			Ω(name).ShouldNot(BeADirectory())
+			time.Sleep(time.Microsecond)
+			Ω(failuresDirName()).ShouldNot(Equal(name))
+		})
 	})
 
 	Describe("the failed specs under the table", func() {

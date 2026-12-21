@@ -38,6 +38,27 @@ var _ = Describe("Lifeline", func() {
 		return fd
 	}
 
+	Describe("telling that the CLI has exited", func() {
+		It("is true once the CLI's end of the pipe closes, and not after an interrupt it announced or after the lifeline is closed by this process", func() {
+			lifeline := interrupt_handler.FollowLifeline(r)
+			interrupt_handler.SetTakenLifeline(lifeline)
+			DeferCleanup(func() { interrupt_handler.SetTakenLifeline(nil) })
+			Ω(interrupt_handler.CLIHasExited()).Should(BeFalse())
+
+			w.Write([]byte{1})
+			Eventually(lifeline.Count).Should(Equal(1))
+			Ω(interrupt_handler.CLIHasExited()).Should(BeFalse(), "the CLI announced an interrupt, so it is there")
+
+			w.Close()
+			Eventually(interrupt_handler.CLIHasExited).Should(BeTrue())
+		})
+
+		It("is false when the CLI gave this process no lifeline", func() {
+			interrupt_handler.SetTakenLifeline(nil)
+			Ω(interrupt_handler.CLIHasExited()).Should(BeFalse())
+		})
+	})
+
 	Describe("claiming the lifeline the CLI announced", func() {
 		It("claims a descriptor whose device and inode match the announced ID, and hides it from the process's children", func() {
 			id, err := interrupt_handler.LifelineID(r)

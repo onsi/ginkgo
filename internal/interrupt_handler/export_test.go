@@ -27,3 +27,13 @@ func (l *Lifeline) SIGTERM() bool {
 	_, sigterm, _ := l.status()
 	return sigterm
 }
+
+func (l *Lifeline) CLIHasExited() bool {
+	return l.cliHasExited()
+}
+
+func SetTakenLifeline(l *Lifeline) {
+	taken.Lock()
+	defer taken.Unlock()
+	taken.lifeline = l
+}

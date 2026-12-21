@@ -22,6 +22,7 @@ type Lifeline struct {
 	count   int
 	sigterm bool
 	changed chan any
+	ended   bool
 }
 
 const lifelineSIGTERM = 0x80
@@ -52,6 +53,35 @@ func claim() *lifelineClaim {
 
 // TakeLifeline starts reading the lifeline the Ginkgo CLI gave this process.  It returns nil when the CLI gave none, or when it has been taken already.
 func TakeLifeline() *Lifeline {
+	lifeline := takeLifeline()
+	if lifeline != nil {
+		taken.Lock()
+		taken.lifeline = lifeline
+		taken.Unlock()
+	}
+	return lifeline
+}
+
+var taken struct {
+	sync.Mutex
+	lifeline *Lifeline
+}
+
+// CLIHasExited is true once the lifeline this process took has ended because the Ginkgo CLI on its other end is gone.  It is false when the CLI gave none.
+func CLIHasExited() bool {
+	taken.Lock()
+	lifeline := taken.lifeline
+	taken.Unlock()
+	return lifeline != nil && lifeline.cliHasExited()
+}
+
+func (l *Lifeline) cliHasExited() bool {
+	l.lock.Lock()
+	defer l.lock.Unlock()
+	return l.ended
+}
+
+func takeLifeline() *Lifeline {
 	claimed.Lock()
 	fd, id, pipes := claimed.fd, claimed.id, claimed.pipes
 	claimed.fd = -1
@@ -84,6 +114,9 @@ func (l *Lifeline) follow() {
 			return
 		}
 		if err != nil {
+			l.lock.Lock()
+			l.ended = true
+			l.lock.Unlock()
 			l.raise(1, false)
 			return
 		}

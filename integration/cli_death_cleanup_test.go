@@ -18,7 +18,7 @@ import (
 )
 
 var _ = Describe("A CLI that goes away while a suite runs", MarkSlow, func() {
-	var log string
+	var log, scratch string
 
 	BeforeEach(func() {
 		fm.MountFixture("cli_death_cleanup")
@@ -28,6 +28,7 @@ var _ = Describe("A CLI that goes away while a suite runs", MarkSlow, func() {
 			{"packages": ["./other"], "procs": 1}
 		]}}}`)
 		log = filepath.Join(GinkgoT().TempDir(), "log")
+		scratch = GinkgoT().TempDir()
 	})
 
 	lines := func() []string {
@@ -37,7 +38,7 @@ var _ = Describe("A CLI that goes away while a suite runs", MarkSlow, func() {
 	start := func(args ...string) *gexec.Session {
 		GinkgoHelper()
 		cmd := ginkgoCommand(fm.PathTo("cli_death_cleanup"), args...)
-		cmd.Env = append(cmd.Env, "CLI_DEATH_LOG="+log)
+		cmd.Env = append(cmd.Env, "CLI_DEATH_LOG="+log, "TMPDIR="+scratch)
 		return startFixture(cmd)
 	}
 	// awaitChild returns the pid of the child the SynchronizedBeforeSuite started, which the spec kills
@@ -71,6 +72,7 @@ var _ = Describe("A CLI that goes away while a suite runs", MarkSlow, func() {
 				Ω(lines()).Should(ContainElement(fmt.Sprintf("after-suite all procs %d", proc)))
 			}
 			Ω(lines()).Should(ContainElement("after-suite proc 1 1"))
+			Consistently(func() []string { return planLeftovers(scratch) }, 2*time.Second).Should(BeEmpty(), "the suites write no report for a CLI that is gone, and the CLI left none")
 		},
 		Entry("when the CLI is killed outright", 3, func(session *gexec.Session) { session.Kill() }, "--no-color", "--procs=3"),
 		Entry("when the CLI is killed outright and output is not intercepted", 3, func(session *gexec.Session) { session.Kill() }, "--no-color", "--procs=3", "--output-interceptor-mode=none"),

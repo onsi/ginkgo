@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -27,7 +29,9 @@ type planSuite struct {
 	duration time.Duration
 	// failedSpecs and suiteName are what the suite's JSON report said once the suite failed
 	failedSpecs []types.SpecReport
-	suiteName   string
+	// failuresReport is where the suite writes its failed specs for the CLI, when the user asked for no JSON report
+	failuresReport string
+	suiteName      string
 	// ended is set once the suite has run, or settled without running, in the current pass over the queue
 	ended bool
 }
@@ -41,8 +45,6 @@ type planRunner struct {
 	panelWanted      bool
 	// terminalAbandoned is set once the panel has given up on a terminal that stopped reading
 	terminalAbandoned bool
-	// failureReport is the JSON report the suites write when the user asked for none
-	failureReport string
 }
 
 type planEventKind int
@@ -122,15 +124,17 @@ func (r *planRunner) run() {
 			queue = append(queue, &planSuite{suite: suite, entry: entry})
 		}
 	}
-	if base.reporterConfig.JSONReport == "" {
-		r.failureReport = failureReportName()
-		for _, entry := range r.plan.entries {
-			entry.reporterConfig.JSONReport = r.failureReport
-		}
-	}
 	suites := planSuites(queue)
 	internal.AssignReportPrefixes(suites)
 	internal.PrefixCollidingReports(suites, base.cliConfig, base.reporterConfig)
+	failuresDir := failuresDirName()
+	defer os.RemoveAll(failuresDir)
+	for i, ps := range queue {
+		ps.failuresReport = ""
+		if ps.entry.reporterConfig.JSONReport == "" {
+			ps.failuresReport = filepath.Join(failuresDir, strconv.Itoa(i)+".json")
+		}
+	}
 	scheduled := make([]internal.PlanScheduleSuite, len(queue))
 	for i := range queue {
 		// suites that run side by side must not share a profile's name, and the report prefix differs from the usual name only where names collide
@@ -456,7 +460,7 @@ func (r *planRunner) start(idx int, ps *planSuite, endTime time.Time, events cha
 	ps.started = time.Now()
 	go func() {
 		failing := func() { events <- planEvent{kind: planEventFailing, idx: idx} }
-		suite = internal.RunCompiledSuiteInPlan(suite, suiteConfig, reporterConfig, cliConfig, goFlagsConfig, r.additionalArgs, entry.env, out, failing, progress)
+		suite = internal.RunCompiledSuiteInPlan(suite, suiteConfig, reporterConfig, cliConfig, goFlagsConfig, r.additionalArgs, ps.env(), out, failing, progress)
 		events <- planEvent{kind: planEventExited, idx: idx, suite: suite}
 	}()
 }
