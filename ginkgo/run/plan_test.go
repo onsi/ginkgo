@@ -333,7 +333,7 @@ var _ = Describe("the summary that closes a plan's run", func() {
 	}
 
 	It("heads the table with the plan's name alone when nothing sets flags", func() {
-		Expect(summary()).To(HavePrefix("Plan \"ci\":\n  Suite"))
+		Expect(summary()).To(HavePrefix("Plan \"ci\"\n  Suite"))
 	})
 
 	It("names the plan's flags and the typed ones, leaving out whichever is empty", func() {

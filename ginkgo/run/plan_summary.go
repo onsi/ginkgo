@@ -54,8 +54,6 @@ func planSummary(plan *selectedPlan, queue []*planSuite, f formatter.Formatter) 
 		heading += " · plan flags: " + plan.flags
 	case len(plan.typed) > 0:
 		heading += " · typed: " + strings.Join(plan.typed, " ")
-	default:
-		heading += ":"
 	}
 	out.WriteString(heading + "\n")
 	out.WriteString(line(header, ""))
