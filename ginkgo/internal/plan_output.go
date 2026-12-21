@@ -298,7 +298,7 @@ func (p *PlanOutput) writeHeader(s *PlanSuiteOutput, kind string) {
 	if s.running {
 		elapsed = p.now().Sub(s.started)
 	}
-	clock := fmt.Sprintf("%d:%02d", int(elapsed/time.Minute), int(elapsed%time.Minute/time.Second))
+	clock := planClock(elapsed)
 	switch kind {
 	case "done":
 		parts = append(parts, "done", clock, s.result)
@@ -311,6 +311,15 @@ func (p *PlanOutput) writeHeader(s *PlanSuiteOutput, kind string) {
 	p.wroteHeader = true
 	s.cut, p.headed = false, s
 	p.owner, p.midLine = nil, false
+}
+
+// planClock is an elapsed time as tenths of a second under a minute, and as minutes and seconds from then on
+func planClock(elapsed time.Duration) string {
+	if elapsed < time.Minute {
+		tenths := int(max(elapsed, 0) / (100 * time.Millisecond))
+		return fmt.Sprintf("%d.%ds", tenths/10, tenths%10)
+	}
+	return fmt.Sprintf("%d:%02d", int(elapsed/time.Minute), int(elapsed%time.Minute/time.Second))
 }
 
 // A chunk that stops mid-line ends with a newline, and the suite's next [plan] line says (cont.) after the suite's name, so that dropping both rebuilds the suite's output exactly.
