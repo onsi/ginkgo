@@ -2246,6 +2246,19 @@ var _ = Describe("DefaultReporter", func() {
 			Expect(string(buf.Contents())).ShouldNot(ContainSubstring("with a detail"))
 		})
 
+		DescribeTable("renders the colour tokens of its message, and takes a percent sign as text",
+			func(conf types.ReporterConfig, expected string) {
+				reporter := reporters.NewDefaultReporter(conf, buf)
+				reporter.EmitProgressReport(PR("{{bold}}{{orange}}A warning{{/}}\n{{green}}100% done, %d %s{{/}}", true, 2))
+				out := string(buf.Contents())
+				Expect(out).ShouldNot(ContainSubstring("{{"))
+				Expect(out).Should(ContainSubstring(expected))
+				Expect(out).Should(ContainSubstring("100% done, %d %s"))
+			},
+			Entry("without colour", C(), "  A warning\n"),
+			Entry("with colour", func() types.ReporterConfig { conf := C(); conf.NoColor = false; return conf }(), "A warning"),
+		)
+
 		It("leaves a progress report that shows where a node is in the timeline", func() {
 			report := PR("A Message", types.NodeTypeIt, CurrentNodeText("My Spec"), LeafNodeText("My Spec"))
 			reporter := reporters.NewDefaultReporterUnderTest(C(), buf)

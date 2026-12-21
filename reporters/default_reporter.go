@@ -551,7 +551,7 @@ func (r *DefaultReporter) emitFailure(indent uint, state types.SpecState, failur
 func (r *DefaultReporter) EmitProgressReport(report types.ProgressReport) {
 	if isWarning(report) {
 		r.emitDelimiter(1)
-		r.emitBlock(r.fi(1, "%s", report.Message))
+		r.emitBlock(r.fi(1, report.Message))
 		r.emitDelimiter(1)
 		return
 	}
