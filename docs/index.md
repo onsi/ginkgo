@@ -6246,32 +6246,32 @@ Each suite runs as `ginkgo` runs one suite: in series when its `procs` is 1 and 
 
 #### Output and Exit Codes
 
-While one suite runs, it streams its output as it would without a plan.  While two or more run, each holds its output, and every `--plan-output-interval` (`10s` by default) Ginkgo prints, in queue order, what each has printed since its last chunk, as one chunk under a line that names the suite and its time so far: `[plan] ./pkg · Suite Name · 0:20`.  A suite that finishes prints the rest at once, under `[plan] ./pkg · Suite Name · done · 0:14 · passed`, and a suite left running alone prints what it held, then `[plan] ./pkg · Suite Name · streaming · 0:21`, and streams.  So the output of two suites is never interleaved, and dropping the `[plan]` lines leaves each suite's output whole: a chunk that stops mid-line is ended with a newline, and the suite's next `[plan]` line ends in `(cont.)`.  The `[plan]` line of a package without Ginkgo specs names just the package.  An interrupt prints what every suite holds at once, and each suite prints the rest when it finishes.  A plan whose suites can never run at once prints no `[plan]` line.
+In a plan whose suites can run side by side, every suite's output sits under a `[plan]` line that names the suite, from its first byte.  A suite running alone streams its output, under `[plan] ./pkg · Suite Name · streaming · 0:00`.  While two or more run, each holds its output, and every `--plan-output-interval` (`10s` by default) Ginkgo prints, in queue order, what each has printed since its last chunk, as one chunk under a line that names the suite and its time so far: `[plan] ./pkg · Suite Name · 0:20`.  A suite that finishes prints the rest at once, under `[plan] ./pkg · Suite Name · done · 0:14 · passed`, and a suite that finishes while it streams gets that line with nothing under it, so that every suite has a `done` line.  A suite left running alone prints what it held, under a `streaming` line, and streams.  So the output of two suites is never interleaved, and dropping the `[plan]` lines leaves each suite's output whole: a chunk that stops mid-line is ended with a newline, and the suite's next `[plan]` line says `(cont.)` after the suite's name, as in `[plan] ./pkg · Suite Name (cont.) · 0:20`.  Ginkgo's own lines, such as a compile warning or the `--repeat` message, print between chunks under no `[plan]` line, and the next output of a suite starts with a new one.  The `[plan]` line of a package without Ginkgo specs names just the package.  An interrupt prints what every suite holds at once, and the chunks go on at every interval, so that a suite's cleanup shows as it prints.  A plan whose suites can never run at once prints no `[plan]` line.
 
 Here is what a plan that runs `./integration` at 2 procs beside `./alpha` and `./billing` at 1, with `"flags": ["--randomize-all"]`, prints when stdout isn't a terminal, run with `--no-color --plan-output-interval=1s`.  `./integration` streams until the others start, and `./billing` streams once it runs alone; the summary table follows its header:
 
 ```
 Running plan "sample" from /src/shop: max-procs 4
   ./integration 2 · ./alpha, ./billing 1
+[plan] ./integration · Integration Suite · streaming · 0:00
 [1797808916] Integration Suite - 12/12 specs - 2 procs ••
-[plan] ./integration · Integration Suite · 0:00 (cont.)
+[plan] ./integration · Integration Suite (cont.) · 0:00
 ••
 [plan] ./alpha · Alpha Suite · 0:00
 [1797808916] Alpha Suite - 6/6 specs •
 [plan] ./billing · Billing Suite · 0:00
 [1797808916] Billing Suite - 8/8 specs •
-[plan] ./integration · Integration Suite · done · 0:01 · passed (cont.)
+[plan] ./integration · Integration Suite (cont.) · done · 0:01 · passed
 •••••••• SUCCESS! 1.513907s 
-[plan] ./alpha · Alpha Suite · 0:01 (cont.)
+[plan] ./alpha · Alpha Suite (cont.) · 0:01
 •••
-[plan] ./billing · Billing Suite · 0:01 (cont.)
+[plan] ./billing · Billing Suite (cont.) · 0:01
 •••
-[plan] ./alpha · Alpha Suite · done · 0:01 · passed (cont.)
+[plan] ./alpha · Alpha Suite (cont.) · done · 0:01 · passed
 •• SUCCESS! 1.8133205s PASS
-[plan] ./billing · Billing Suite · 0:01 (cont.)
-••
-[plan] ./billing · Billing Suite · streaming · 0:01 (cont.)
-•• SUCCESS! 2.417042333s PASS
+[plan] ./billing · Billing Suite (cont.) · streaming · 0:01
+•••• SUCCESS! 2.417042333s PASS
+[plan] ./billing · Billing Suite · done · 0:02 · passed
 
 Plan "sample" · plan flags: --randomize-all · typed: --no-color --plan-output-interval=1s
 ```

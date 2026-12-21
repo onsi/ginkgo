@@ -22,8 +22,6 @@ type PlanOutput struct {
 	midLine, midStderr bool
 	owner              *PlanSuiteOutput
 	headed             *PlanSuiteOutput
-	mixed              bool
-	interrupted        bool
 }
 
 func NewPlanOutput(stdout, stderr io.Writer, now func() time.Time) *PlanOutput {
@@ -60,6 +58,7 @@ func (w planTerminalWriter) Write(data []byte) (int, error) {
 		return 0, err
 	}
 	p.wrote(nil, false, data)
+	p.headed = nil
 	return len(data), nil
 }
 
@@ -140,16 +139,14 @@ func (o *PlanSuiteOutput) Finish(result string) {
 	o.held = nil
 	o.lock.Unlock()
 	if streamed {
+		if len(held) > 0 {
+			p.writeHeader(o, "streaming")
+			p.writeHeld(o, held)
+		}
+		p.writeHeader(o, "done")
 		return
 	}
-	if !p.mixed && p.runningCount() > 0 {
-		p.mixed = true
-	}
-	if p.mixed {
-		p.writeChunk(o, held, "done")
-	} else {
-		p.writeHeld(o, held)
-	}
+	p.writeChunk(o, held, "done")
 }
 
 func (p *PlanOutput) Reconcile() {
@@ -166,7 +163,6 @@ func (p *PlanOutput) Reconcile() {
 	}
 	switch {
 	case len(running) >= 2:
-		p.mixed = true
 		for _, s := range running {
 			if !s.streaming {
 				continue
@@ -182,16 +178,17 @@ func (p *PlanOutput) Reconcile() {
 		s := running[0]
 		s.lock.Lock()
 		held := s.held
-		s.held, s.streaming = nil, true
+		if !s.namePending() {
+			s.held = nil
+		} else {
+			held = nil
+		}
+		s.streaming = true
 		s.lock.Unlock()
-		if !p.mixed {
-			p.writeHeld(s, held)
-			return
-		}
 		if len(held) > 0 {
-			p.writeChunk(s, held, "")
+			p.writeHeader(s, "streaming")
+			p.writeHeld(s, held)
 		}
-		p.writeHeader(s, "streaming")
 	}
 }
 
@@ -201,9 +198,7 @@ func (p *PlanOutput) Tick() {
 	}
 	p.term.Lock()
 	defer p.term.Unlock()
-	if !p.interrupted {
-		p.flushHeld()
-	}
+	p.flushHeld()
 }
 
 func (p *PlanOutput) Interrupt() {
@@ -212,10 +207,6 @@ func (p *PlanOutput) Interrupt() {
 	}
 	p.term.Lock()
 	defer p.term.Unlock()
-	if p.interrupted {
-		return
-	}
-	p.interrupted = true
 	p.flushHeld()
 }
 
@@ -231,25 +222,18 @@ func (p *PlanOutput) Flush() {
 func (p *PlanOutput) flushHeld() {
 	for _, s := range p.suites {
 		s.lock.Lock()
-		held := s.held
-		if !s.streaming {
-			s.held = nil
-		}
+		held, streaming := s.held, s.streaming
+		s.held = nil
 		s.lock.Unlock()
-		if !s.streaming && len(held) > 0 {
+		switch {
+		case len(held) == 0:
+		case streaming:
+			p.writeHeader(s, "streaming")
+			p.writeHeld(s, held)
+		default:
 			p.writeChunk(s, held, "")
 		}
 	}
-}
-
-func (p *PlanOutput) runningCount() int {
-	count := 0
-	for _, s := range p.suites {
-		if s.running {
-			count += 1
-		}
-	}
-	return count
 }
 
 func (o *PlanSuiteOutput) hasHeld() bool {
@@ -290,6 +274,9 @@ func (p *PlanOutput) writeHeader(s *PlanSuiteOutput, kind string) {
 	if name != "" {
 		parts = append(parts, name)
 	}
+	if s.cut {
+		parts[len(parts)-1] += " (cont.)"
+	}
 	elapsed := s.elapsed
 	if s.running {
 		elapsed = p.now().Sub(s.started)
@@ -303,16 +290,12 @@ func (p *PlanOutput) writeHeader(s *PlanSuiteOutput, kind string) {
 	default:
 		parts = append(parts, clock)
 	}
-	line := strings.Join(parts, " · ")
-	if s.cut {
-		line += " (cont.)"
-	}
-	p.stdout.Write([]byte(line + "\n"))
-	s.cut, p.headed, p.mixed = false, s, true
+	p.stdout.Write([]byte(strings.Join(parts, " · ") + "\n"))
+	s.cut, p.headed = false, s
 	p.owner, p.midLine = nil, false
 }
 
-// A chunk that stops mid-line ends with a newline, and the suite's next [plan] line says (cont.), so that dropping both rebuilds the suite's output exactly.
+// A chunk that stops mid-line ends with a newline, and the suite's next [plan] line says (cont.) after the suite's name, so that dropping both rebuilds the suite's output exactly.
 func (p *PlanOutput) writeChunk(s *PlanSuiteOutput, held []heldWrite, kind string) {
 	p.writeHeader(s, kind)
 	p.writeHeld(s, held)
@@ -360,11 +343,19 @@ func (w planSuiteStream) Write(data []byte) (int, error) {
 	defer p.term.Unlock()
 	o.lock.Lock()
 	held = o.hold(w.stderr, data)
+	withheld := o.held
+	if !held {
+		o.held = nil
+	}
 	o.lock.Unlock()
 	if held {
 		return len(data), nil
 	}
-	if o.cut || (p.mixed && p.headed != o) {
+	if len(withheld) > 0 {
+		p.writeHeader(o, "streaming")
+		p.writeHeld(o, withheld)
+	}
+	if o.cut || p.headed != o {
 		p.writeHeader(o, "streaming")
 	}
 	if err := p.writeStream(o, w.stderr, data); err != nil {
@@ -374,7 +365,7 @@ func (w planSuiteStream) Write(data []byte) (int, error) {
 }
 
 func (o *PlanSuiteOutput) hold(stderr bool, data []byte) bool {
-	if o.streaming {
+	if o.streaming && !o.namePending() {
 		return false
 	}
 	if n := len(o.held); n > 0 && o.held[n-1].stderr == stderr {
@@ -386,10 +377,23 @@ func (o *PlanSuiteOutput) hold(stderr bool, data []byte) bool {
 }
 
 var (
-	ansiEscapePattern   = regexp.MustCompile("\x1b\\[[0-9;]*m")
-	succinctNamePattern = regexp.MustCompile(`^\[\d+\] (.+?) (?:\[[^\]]*\] )*- \d+/\d+ specs`)
-	verboseNamePattern  = regexp.MustCompile(`^Running Suite: (.+) - .+$`)
+	ansiEscapePattern    = regexp.MustCompile("\x1b\\[[0-9;]*m")
+	succinctNamePattern  = regexp.MustCompile(`^\[\d+\] (.+?) (?:\[[^\]]*\] )*- \d+/\d+ specs`)
+	succinctStartPattern = regexp.MustCompile(`^\[\d*$|^\[\d+\] `)
+	verboseNamePattern   = regexp.MustCompile(`^Running Suite: (.+) - .+$`)
 )
+
+// namePending is whether what the suite has printed so far is the start of a line that names the suite, which a streaming suite's first [plan] line waits for
+func (o *PlanSuiteOutput) namePending() bool {
+	if o.nameDone || len(o.scanned) == 0 {
+		return false
+	}
+	text := strings.TrimLeft(ansiEscapePattern.ReplaceAllString(string(o.scanned), ""), "\n")
+	if text == "" || strings.Contains(text, "\n") {
+		return false
+	}
+	return succinctStartPattern.MatchString(text) || strings.HasPrefix("Running Suite: ", text) || strings.HasPrefix(text, "Running Suite: ")
+}
 
 func (o *PlanSuiteOutput) noteName(data []byte) {
 	if o.nameDone {

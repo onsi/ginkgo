@@ -52,22 +52,86 @@ var _ = Describe("PlanOutput", func() {
 	}
 
 	Describe("while one suite runs", func() {
-		It("streams it as it prints, with no [plan] line", func() {
+		It("streams it as it prints, under a [plan] line from its first byte, and ends with a done line", func() {
 			a := plan.NewSuiteOutput("./a")
-			say(a, "held before it began ")
 			begin(a)
-			Ω(printed()).Should(Equal("held before it began "))
+			Ω(printed()).Should(BeEmpty(), "the [plan] line waits for the suite's first byte, and so for its name")
 			say(a, "[1700000000] A Suite - 1/1 specs ")
 			say(a, "•")
-			Ω(printed()).Should(Equal("[1700000000] A Suite - 1/1 specs •"))
+			Ω(printed()).Should(Equal("[plan] ./a · A Suite · streaming · 0:00\n[1700000000] A Suite - 1/1 specs •"))
 			advance(10 * time.Second)
 			plan.Tick()
 			say(a, " SUCCESS! PASS\n")
-			finish(a, "passed")
 			Ω(printed()).Should(Equal(" SUCCESS! PASS\n"))
+			finish(a, "passed")
+			Ω(printed()).Should(Equal("[plan] ./a · A Suite · done · 0:10 · passed\n"))
 		})
 
-		It("prints no [plan] line in a plan whose suites never run at once, settled suites included", func() {
+		It("waits for the line that names the suite when the suite's first write stops short of it, and prints the pieces in order", func() {
+			a := plan.NewSuiteOutput("./a")
+			begin(a)
+			say(a, "[1700000000] \x1b[1mA Suite\x1b[0m ")
+			Ω(printed()).Should(BeEmpty())
+			_, err := fmt.Fprint(a.SuiteOutput().Stderr, "warning\n")
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(printed()).Should(BeEmpty())
+			say(a, "- 1/1 specs •")
+			Ω(printed()).Should(Equal("[plan] ./a · A Suite · streaming · 0:00\n[1700000000] \x1b[1mA Suite\x1b[0m warning\n- 1/1 specs •"))
+			say(a, "•")
+			Ω(printed()).Should(Equal("•"))
+		})
+
+		It("waits for the verbose banner the same way, and prints a line that only looks like the start of one at the next tick", func() {
+			a, b := plan.NewSuiteOutput("./a"), plan.NewSuiteOutput("./b")
+			begin(a)
+			say(a, "Running Suite")
+			Ω(printed()).Should(BeEmpty())
+			say(a, ": A Suite - /src/a\n")
+			Ω(printed()).Should(Equal("[plan] ./a · A Suite · streaming · 0:00\nRunning Suite: A Suite - /src/a\n"))
+			a.Finish("passed")
+			plan.Reconcile()
+			printed()
+			begin(b)
+			say(b, "[1234] connecting")
+			Ω(printed()).Should(BeEmpty())
+			advance(time.Second)
+			plan.Tick()
+			Ω(printed()).Should(Equal("[plan] ./b · streaming · 0:01\n[1234] connecting"))
+			say(b, "...\n")
+			Ω(printed()).Should(Equal("...\n"), "the line has been printed under its [plan] line")
+			finish(b, "passed")
+			Ω(printed()).Should(Equal("[plan] ./b · done · 0:01 · passed\n"))
+		})
+
+		It("prints what a streaming suite withheld when it finishes", func() {
+			a := plan.NewSuiteOutput("./a")
+			begin(a)
+			say(a, "[1700000000] A Suite ")
+			a.Finish("FAILED")
+			Ω(printed()).Should(Equal("[plan] ./a · streaming · 0:00\n[1700000000] A Suite \n[plan] ./a (cont.) · done · 0:00 · FAILED\n"))
+		})
+
+		It("prints what a suite held before it began under a [plan] line", func() {
+			a := plan.NewSuiteOutput("./a")
+			say(a, "held before it began ")
+			begin(a)
+			Ω(printed()).Should(Equal("[plan] ./a · streaming · 0:00\nheld before it began "))
+		})
+
+		It("heads a suite that runs alone the same way in every iteration, however many ran side by side before", func() {
+			a, b := plan.NewSuiteOutput("./a"), plan.NewSuiteOutput("./b")
+			begin(a, b)
+			finish(a, "passed")
+			finish(b, "passed")
+			printed()
+			again := plan.NewSuiteOutput("./a")
+			begin(again)
+			Ω(printed()).Should(BeEmpty())
+			say(again, "[1700000000] A Suite - 1/1 specs •\n")
+			Ω(printed()).Should(Equal("[plan] ./a · A Suite · streaming · 0:00\n[1700000000] A Suite - 1/1 specs •\n"))
+		})
+
+		It("heads every suite, those that run one at a time and those that never begin included", func() {
 			a, b, c, d := plan.NewSuiteOutput("./a"), plan.NewSuiteOutput("./b"), plan.NewSuiteOutput("./c"), plan.NewSuiteOutput("./d")
 			begin(a)
 			say(a, "[1] A Suite - 1/1 specs •")
@@ -85,7 +149,10 @@ var _ = Describe("PlanOutput", func() {
 			say(d, "compile error\n")
 			finish(d, "FAILED TO COMPILE")
 			plan.Flush()
-			Ω(terminal.String()).Should(Equal("[1] A Suite - 1/1 specs • SUCCESS!\nSkipping ./b (no test files)\n=== RUN   TestC\nPASS\ncompile error\n"))
+			Ω(terminal.String()).Should(Equal("[plan] ./a · A Suite · streaming · 0:00\n[1] A Suite - 1/1 specs • SUCCESS!\n[plan] ./a · A Suite · done · 0:10 · passed\n" +
+				"[plan] ./b · done · 0:00 · no test files\nSkipping ./b (no test files)\n" +
+				"[plan] ./c · streaming · 0:00\n=== RUN   TestC\nPASS\n[plan] ./c · done · 0:00 · passed\n" +
+				"[plan] ./d · done · 0:00 · FAILED TO COMPILE\ncompile error\n"))
 		})
 	})
 
@@ -123,7 +190,7 @@ var _ = Describe("PlanOutput", func() {
 			Ω(printed()).Should(Equal("[plan] ./c · done · 0:15 · FAILED\n"), "a suite with nothing left still says it is done")
 		})
 
-		It("ends a chunk that stops mid-line with a newline, and marks the suite's next [plan] line (cont.)", func() {
+		It("ends a chunk that stops mid-line with a newline, and marks the suite's next [plan] line (cont.) after its name", func() {
 			say(a, "[1700000000] A Suite - 2/2 specs •")
 			advance(10 * time.Second)
 			plan.Tick()
@@ -131,10 +198,10 @@ var _ = Describe("PlanOutput", func() {
 			say(a, "•")
 			advance(10 * time.Second)
 			plan.Tick()
-			Ω(printed()).Should(Equal("[plan] ./a · A Suite · 0:20 (cont.)\n•\n"))
+			Ω(printed()).Should(Equal("[plan] ./a · A Suite (cont.) · 0:20\n•\n"))
 			say(a, " SUCCESS!\n")
 			a.Finish("passed")
-			Ω(printed()).Should(Equal("[plan] ./a · A Suite · done · 0:20 · passed (cont.)\n SUCCESS!\n"))
+			Ω(printed()).Should(Equal("[plan] ./a · A Suite (cont.) · done · 0:20 · passed\n SUCCESS!\n"))
 		})
 
 		It("prints the CLI's own lines between chunks, never inside one", func() {
@@ -149,21 +216,38 @@ var _ = Describe("PlanOutput", func() {
 			Ω(printed()).Should(Equal("[plan] ./a · A Suite · 0:10\n[1700000000] A Suite - 1/1 specs •\nld: another warning\n"))
 		})
 
-		It("prints every suite's held output at an interrupt, and then each suite's output only when it finishes", func() {
+		It("prints every suite's held output at an interrupt, and keeps printing what each suite holds at every tick", func() {
 			say(a, "a: interrupted\n")
 			say(b, "b: interrupted")
 			advance(3 * time.Second)
 			plan.Interrupt()
 			Ω(printed()).Should(Equal("[plan] ./a · 0:03\na: interrupted\n[plan] ./b · 0:03\nb: interrupted\n"))
 			plan.Interrupt()
+			Ω(printed()).Should(BeEmpty())
 			say(a, "a: cleaning up\n")
 			advance(10 * time.Second)
 			plan.Tick()
-			Ω(printed()).Should(BeEmpty())
+			Ω(printed()).Should(Equal("[plan] ./a · 0:13\na: cleaning up\n"))
+			say(b, "b: still cleaning\n")
+			advance(10 * time.Second)
+			plan.Tick()
+			Ω(printed()).Should(Equal("[plan] ./b (cont.) · 0:23\nb: still cleaning\n"))
 			b.Finish("INTERRUPTED")
-			Ω(printed()).Should(Equal("[plan] ./b · done · 0:13 · INTERRUPTED (cont.)\n"))
+			Ω(printed()).Should(Equal("[plan] ./b · done · 0:23 · INTERRUPTED\n"))
 			a.Finish("INTERRUPTED")
-			Ω(printed()).Should(Equal("[plan] ./a · done · 0:13 · INTERRUPTED\na: cleaning up\n"))
+			Ω(printed()).Should(Equal("[plan] ./a · done · 0:23 · INTERRUPTED\n"))
+		})
+
+		It("starts a suite's next [plan] line after the CLI's own lines, and never gives the CLI a line of its own", func() {
+			say(a, "[1700000000] A Suite - 1/1 specs •\n")
+			advance(10 * time.Second)
+			plan.Tick()
+			_, err := plan.Stdout().Write([]byte("All tests passed...\n"))
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(printed()).Should(Equal("[plan] ./a · A Suite · 0:10\n[1700000000] A Suite - 1/1 specs •\nAll tests passed...\n"))
+			say(a, "more\n")
+			a.Finish("passed")
+			Ω(printed()).Should(Equal("[plan] ./a · A Suite · done · 0:10 · passed\nmore\n"))
 		})
 	})
 
@@ -172,7 +256,7 @@ var _ = Describe("PlanOutput", func() {
 			a, b := plan.NewSuiteOutput("./a"), plan.NewSuiteOutput("./b")
 			begin(a)
 			say(a, "[1700000000] A Suite - 3/3 specs •")
-			Ω(printed()).Should(Equal("[1700000000] A Suite - 3/3 specs •"))
+			Ω(printed()).Should(Equal("[plan] ./a · A Suite · streaming · 0:00\n[1700000000] A Suite - 3/3 specs •"))
 			advance(5 * time.Second)
 			begin(b)
 			Ω(printed()).Should(Equal("\n"))
@@ -181,27 +265,27 @@ var _ = Describe("PlanOutput", func() {
 			Ω(printed()).Should(BeEmpty())
 			advance(5 * time.Second)
 			plan.Tick()
-			Ω(printed()).Should(Equal("[plan] ./a · A Suite · 0:10 (cont.)\n•\n[plan] ./b · B Suite · 0:05\n[1700000000] B Suite - 1/1 specs • SUCCESS!\n"))
+			Ω(printed()).Should(Equal("[plan] ./a · A Suite (cont.) · 0:10\n•\n[plan] ./b · B Suite · 0:05\n[1700000000] B Suite - 1/1 specs • SUCCESS!\n"))
 			say(a, "•")
 			advance(2 * time.Second)
 			finish(b, "passed")
-			Ω(printed()).Should(Equal("[plan] ./b · B Suite · done · 0:07 · passed\n[plan] ./a · A Suite · 0:12 (cont.)\n•\n[plan] ./a · A Suite · streaming · 0:12 (cont.)\n"))
+			Ω(printed()).Should(Equal("[plan] ./b · B Suite · done · 0:07 · passed\n[plan] ./a · A Suite (cont.) · streaming · 0:12\n•"))
 			say(a, " SUCCESS!\n")
 			Ω(printed()).Should(Equal(" SUCCESS!\n"))
 			finish(a, "passed")
-			Ω(printed()).Should(BeEmpty(), "a streaming suite has nothing left when it finishes")
+			Ω(printed()).Should(Equal("[plan] ./a · A Suite · done · 0:12 · passed\n"), "a streaming suite has a done line and nothing left to print")
 		})
 
-		It("streams a suite that runs alone after suites ran side by side, under a streaming line", func() {
+		It("says nothing about a suite left to stream until it prints", func() {
 			a, b, c := plan.NewSuiteOutput("./a"), plan.NewSuiteOutput("./b"), plan.NewSuiteOutput("./c")
 			begin(a, b)
 			a.Finish("passed")
 			finish(b, "passed")
-			printed()
+			Ω(printed()).Should(Equal("[plan] ./a · done · 0:00 · passed\n[plan] ./b · done · 0:00 · passed\n"), "b streams for a moment and prints nothing")
 			begin(c)
-			Ω(printed()).Should(Equal("[plan] ./c · streaming · 0:00\n"))
+			Ω(printed()).Should(BeEmpty())
 			say(c, "[1700000000] C Suite - 1/1 specs •\n")
-			Ω(printed()).Should(Equal("[1700000000] C Suite - 1/1 specs •\n"))
+			Ω(printed()).Should(Equal("[plan] ./c · C Suite · streaming · 0:00\n[1700000000] C Suite - 1/1 specs •\n"))
 		})
 
 		It("does not stream a suite left alone for a moment, when another begins before Reconcile", func() {
@@ -221,11 +305,21 @@ var _ = Describe("PlanOutput", func() {
 			_, err := plan.Stdout().Write([]byte("ld: warning\n"))
 			Ω(err).ShouldNot(HaveOccurred())
 			say(a, "•")
-			Ω(printed()).Should(Equal("[1700000000] A Suite - 2/2 specs •\nld: warning\n[plan] ./a · A Suite · streaming · 0:00 (cont.)\n•"))
+			Ω(printed()).Should(Equal("[plan] ./a · A Suite · streaming · 0:00\n[1700000000] A Suite - 2/2 specs •\nld: warning\n[plan] ./a · A Suite (cont.) · streaming · 0:00\n•"))
 			say(b, "compile error\n")
 			finish(b, "FAILED TO COMPILE")
 			say(a, " SUCCESS!\n")
-			Ω(printed()).Should(Equal("\n[plan] ./b · done · 0:00 · FAILED TO COMPILE\ncompile error\n[plan] ./a · A Suite · streaming · 0:00 (cont.)\n SUCCESS!\n"))
+			Ω(printed()).Should(Equal("\n[plan] ./b · done · 0:00 · FAILED TO COMPILE\ncompile error\n[plan] ./a · A Suite (cont.) · streaming · 0:00\n SUCCESS!\n"))
+		})
+
+		It("puts a streaming line before what the streaming suite prints after a CLI line that ended a line", func() {
+			a := plan.NewSuiteOutput("./a")
+			begin(a)
+			say(a, "[1700000000] A Suite - 2/2 specs •\n")
+			_, err := plan.Stdout().Write([]byte("ld: warning\n"))
+			Ω(err).ShouldNot(HaveOccurred())
+			say(a, "next\n")
+			Ω(printed()).Should(Equal("[plan] ./a · A Suite · streaming · 0:00\n[1700000000] A Suite - 2/2 specs •\nld: warning\n[plan] ./a · A Suite · streaming · 0:00\nnext\n"))
 		})
 	})
 
@@ -266,7 +360,7 @@ var _ = Describe("PlanOutput", func() {
 			for _, path := range paths {
 				suites[path], wrote[path] = plan.NewSuiteOutput(path), &strings.Builder{}
 			}
-			pieces := []string{"•", "x", "\n", "\nline\n", "word ", "end\n"}
+			pieces := []string{"•", "x", "\n", "\nline\n", "word ", "end\n", "[1] Name ", "- 1/1 specs ", "Running Suite: Name - /p\n"}
 			write := func(path string) {
 				piece := pieces[r.Intn(len(pieces))]
 				stream := suites[path].SuiteOutput().Stdout
@@ -301,18 +395,20 @@ var _ = Describe("PlanOutput", func() {
 			plan.Flush()
 
 			rebuilt := map[string][]byte{}
-			current := "./a"
+			current := ""
 			for _, line := range strings.SplitAfter(terminal.String(), "\n") {
 				if header, ok := strings.CutPrefix(line, "[plan] "); ok {
 					current, _, _ = strings.Cut(header, " · ")
-					if strings.HasSuffix(line, " (cont.)\n") {
-						Ω(rebuilt[current]).Should(HaveSuffix("\n"), "seed %d", seed)
+					current = strings.TrimSuffix(current, " (cont.)")
+					if strings.Contains(line, " (cont.) · ") {
+						Ω(rebuilt[current]).Should(HaveSuffix("\n"), "seed %d in:\n%s", seed, terminal.String())
 						rebuilt[current] = rebuilt[current][:len(rebuilt[current])-1]
 					}
 					continue
 				}
 				rebuilt[current] = append(rebuilt[current], line...)
 			}
+			Ω(rebuilt).ShouldNot(HaveKey(""), "seed %d: every byte a suite prints is under one of its [plan] lines, in:\n%s", seed, terminal.String())
 			for _, path := range paths {
 				Ω(string(rebuilt[path])).Should(Equal(wrote[path].String()), "seed %d, %s, in:\n%s", seed, path, terminal.String())
 			}
