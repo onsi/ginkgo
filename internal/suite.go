@@ -1808,6 +1808,15 @@ func (suite *Suite) runLateCleanups() {
 			RunningInParallel: suite.isRunningInParallel(),
 		}
 		suite.selectiveLock.Unlock()
+
+		if suite.interruptHandler.Status().Level >= interrupt_handler.InterruptLevelReportOnly {
+			message := fmt.Sprintf("{{bold}}{{orange}}The DeferCleanup called at %s by a node Ginkgo had abandoned was not run because the suite was interrupted again{{/}}\n{{bold}}[%s]{{/}} at %s did not exit after a timeout or an interrupt, so Ginkgo queued the callback to run after the suite's own cleanup, and another interrupt skips cleanup.", lateCleanup.callSite, lateCleanup.abandonedNode.NodeType, lateCleanup.abandonedNode.CodeLocation)
+			if lateCleanup.abandonedNode.IsZero() {
+				message = fmt.Sprintf("{{bold}}{{orange}}The DeferCleanup called at %s while a node Ginkgo had abandoned was still running was not run because the suite was interrupted again{{/}}\nGinkgo took the call to come from that node's code, so it queued the callback to run after the suite's own cleanup, and another interrupt skips cleanup.", lateCleanup.callSite)
+			}
+			suite.emitLateCallWarning(message)
+			continue
+		}
 		state, failure := suite.runNode(lateCleanup.node, time.Time{}, "")
 
 		message := fmt.Sprintf("{{bold}}{{orange}}The DeferCleanup called at %s by a node Ginkgo had abandoned ran at the end of the suite{{/}}\n{{bold}}[%s]{{/}} at %s did not exit after a timeout or an interrupt, so Ginkgo queued the callback and ran it after the suite's own cleanup.", lateCleanup.callSite, lateCleanup.abandonedNode.NodeType, lateCleanup.abandonedNode.CodeLocation)
@@ -1823,12 +1832,21 @@ func (suite *Suite) waitForLateCalls() {
 		return
 	}
 	interruptStatus := suite.interruptHandler.Status()
-	if interruptStatus.Level >= interrupt_handler.InterruptLevelReportOnly {
+	if interruptStatus.Interrupted() {
 		return
 	}
 
 	start := time.Now()
-	inFlightDeadline := start.Add(suite.config.GracePeriod)
+	if !suite.deadline.IsZero() && !start.Before(suite.deadline) {
+		return
+	}
+	withinDeadline := func(t time.Time) time.Time {
+		if !suite.deadline.IsZero() && t.After(suite.deadline) {
+			return suite.deadline
+		}
+		return t
+	}
+	inFlightDeadline := withinDeadline(start.Add(suite.config.GracePeriod))
 	announced := false
 	for {
 		now := time.Now()
@@ -1840,7 +1858,7 @@ func (suite *Suite) waitForLateCalls() {
 				continue
 			}
 			if abandoned.waitUntil.IsZero() {
-				abandoned.waitUntil = start.Add(abandoned.gracePeriod)
+				abandoned.waitUntil = withinDeadline(start.Add(abandoned.gracePeriod))
 			}
 			if now.Before(abandoned.waitUntil) {
 				running += 1

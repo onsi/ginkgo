@@ -119,6 +119,35 @@ var _ = Describe("Deferring from a node Ginkgo has abandoned", func() {
 		})
 	})
 
+	Context("when the suite is interrupted again before the queued cleanup runs", func() {
+		BeforeEach(func() {
+			rt, release, lateDone, interruptHandler := rt, release, lateDone, interruptHandler
+			success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+				BeforeSuite(func() {
+					rt.Run("before-suite")
+					DeferCleanup(func() {
+						rt.Run("cleanup")
+						awaitLate()
+						interruptHandler.Interrupt(interrupt_handler.InterruptCauseSignal)
+					})
+					interruptHandler.Interrupt(interrupt_handler.InterruptCauseSignal)
+					<-release
+					DeferCleanup(rt.T("late-cleanup"))
+					close(lateDone)
+				})
+				It("A", rt.T("A"))
+			})
+			Ω(success).Should(BeFalse())
+		})
+
+		It("doesn't run it, and says that it didn't because of the second interrupt", func() {
+			Ω(rt).Should(HaveTracked("before-suite", "cleanup"))
+			Ω(warnings()).Should(HaveLen(2))
+			Ω(warnings()[1]).Should(ContainSubstring("by a node Ginkgo had abandoned was not run because the suite was interrupted again"))
+			Ω(warnings()[1]).ShouldNot(ContainSubstring("ran at the end of the suite"))
+		})
+	})
+
 	Context("when a goroutine two levels below an interrupted BeforeSuite calls DeferCleanup while a cleanup node runs", func() {
 		BeforeEach(func() {
 			rt, release, lateDone, interruptHandler := rt, release, lateDone, interruptHandler
@@ -585,12 +614,42 @@ var _ = Describe("Deferring from a node Ginkgo has abandoned", func() {
 			var elapsed time.Duration
 			BeforeEach(func() {
 				start := time.Now()
-				rt, interruptHandler, stuck := rt, interruptHandler, stuck
+				rt, stuck := rt, stuck
 				success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
 					It("A", func(_ SpecContext) {
 						rt.Run("A")
 						<-stuck
 					}, NodeTimeout(50*time.Millisecond), GracePeriod(200*time.Millisecond))
+					Describe("container", func() {
+						BeforeEach(func() {
+							rt.Run("B-before")
+							<-stuck
+						})
+						It("B", func(_ SpecContext) {
+							rt.Run("B")
+						}, SpecTimeout(50*time.Millisecond))
+					})
+				})
+				elapsed = time.Since(start)
+				Ω(success).Should(BeFalse())
+			})
+
+			It("waits no longer than the node's grace period, and not at all for a node without a context", func() {
+				Ω(rt).Should(HaveTracked("A", "B-before"))
+				Ω(elapsed).Should(BeElapsedAround(250*time.Millisecond+50*time.Millisecond+200*time.Millisecond, 0))
+			})
+		})
+
+		Context("when the suite was interrupted", func() {
+			var elapsed time.Duration
+			BeforeEach(func() {
+				start := time.Now()
+				rt, interruptHandler, stuck := rt, interruptHandler, stuck
+				success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+					It("A", func(_ SpecContext) {
+						rt.Run("A")
+						<-stuck
+					}, NodeTimeout(50*time.Millisecond), GracePeriod(400*time.Millisecond))
 					It("B", func() {
 						rt.Run("B")
 						interruptHandler.Interrupt(interrupt_handler.InterruptCauseSignal)
@@ -601,9 +660,54 @@ var _ = Describe("Deferring from a node Ginkgo has abandoned", func() {
 				Ω(success).Should(BeFalse())
 			})
 
-			It("waits no longer than the node's grace period, and not at all for a node without a context", func() {
+			It("doesn't wait, as the nodes had their grace period at the interrupt", func() {
 				Ω(rt).Should(HaveTracked("A", "B"))
-				Ω(elapsed).Should(BeElapsedAround(250*time.Millisecond+200*time.Millisecond, 0))
+				Ω(elapsed).Should(BeElapsedAround(450*time.Millisecond, 0))
+			})
+		})
+
+		Context("when the suite's timeout has passed", func() {
+			var elapsed time.Duration
+			BeforeEach(func() {
+				conf.Timeout = 100 * time.Millisecond
+				start := time.Now()
+				rt, stuck := rt, stuck
+				success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+					It("A", func(_ SpecContext) {
+						rt.Run("A")
+						<-stuck
+					}, GracePeriod(500*time.Millisecond))
+				})
+				elapsed = time.Since(start)
+				Ω(success).Should(BeFalse())
+			})
+
+			It("doesn't wait", func() {
+				Ω(rt).Should(HaveTracked("A"))
+				Ω(reporter.Did.Find("A")).Should(HaveTimedOut("A suite timeout occurred"))
+				Ω(elapsed).Should(BeElapsedAround(600*time.Millisecond, 0))
+			})
+		})
+
+		Context("when the suite's timeout comes before the node's grace period ends", func() {
+			var elapsed time.Duration
+			BeforeEach(func() {
+				conf.Timeout = 800 * time.Millisecond
+				start := time.Now()
+				rt, stuck := rt, stuck
+				success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
+					It("A", func(_ SpecContext) {
+						rt.Run("A")
+						<-stuck
+					}, NodeTimeout(50*time.Millisecond), GracePeriod(600*time.Millisecond))
+				})
+				elapsed = time.Since(start)
+				Ω(success).Should(BeFalse())
+			})
+
+			It("waits only until the suite's timeout", func() {
+				Ω(rt).Should(HaveTracked("A"))
+				Ω(elapsed).Should(BeElapsedAround(800*time.Millisecond, 0))
 			})
 		})
 
