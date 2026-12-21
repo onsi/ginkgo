@@ -15,6 +15,13 @@
     // CI (.github/workflows/test.yml), which runs it with -plan-proc-scale=fit and types --github-output.
     "ci": {
       "extends": "test",
+      // On GitHub's 4-core runners, suites side by side push ./integration's 30s waits past their
+      // deadlines, so CI runs one suite at a time at 2 procs, as `ginkgo -r -procs=2` did.
+      "max-procs": 2,
+      "run": [
+        {"packages": ["./integration"], "procs": 2},
+        {"packages": ["./..."], "procs": 2}
+      ],
       "flags": ["--randomize-suites", "--race", "--trace", "--poll-progress-after=10s", "--poll-progress-interval=10s"]
     }
   }
