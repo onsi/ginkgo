@@ -25,6 +25,9 @@ type planSuite struct {
 	panel    *panelSuite
 	started  time.Time
 	duration time.Duration
+	// failedSpecs and suiteName are what the suite's JSON report said once the suite failed
+	failedSpecs []types.SpecReport
+	suiteName   string
 	// ended is set once the suite has run, or settled without running, in the current pass over the queue
 	ended bool
 }
@@ -38,6 +41,8 @@ type planRunner struct {
 	panelWanted      bool
 	// terminalAbandoned is set once the panel has given up on a terminal that stopped reading
 	terminalAbandoned bool
+	// failureReport is the JSON report the suites write when the user asked for none
+	failureReport string
 }
 
 type planEventKind int
@@ -115,6 +120,12 @@ func (r *planRunner) run() {
 		for _, suite := range entry.suites {
 			suite.SuiteConfig = &entry.suiteConfig
 			queue = append(queue, &planSuite{suite: suite, entry: entry})
+		}
+	}
+	if base.reporterConfig.JSONReport == "" {
+		r.failureReport = failureReportName()
+		for _, entry := range r.plan.entries {
+			entry.reporterConfig.JSONReport = r.failureReport
 		}
 	}
 	suites := planSuites(queue)
@@ -209,6 +220,7 @@ func (r *planRunner) run() {
 			ps.ended = true
 		}
 	}
+	r.collectFailures(queue)
 	suites = planSuites(queue)
 	internal.Cleanup(base.goFlagsConfig, suites...)
 

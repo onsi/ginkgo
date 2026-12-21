@@ -105,7 +105,7 @@ A realistic plan (`ci` shows some of `ginkgo:ci`'s flags):
   [plan] summary
   ```
 
-  At a terminal a live panel shows each running suite's progress instead (`"panel": false` turns it off). A summary table, headed by the plan's and the typed flags, and one exit code end the run: 1 if any suite failed, else 0 (or the programmatic-focus code).
+  At a terminal a live panel shows each running suite's progress instead (`"panel": false` turns it off). A summary table, headed by the plan's and the typed flags, then each failed spec by suite with its state, full text and `file:line` (a plain `go test` package or a suite that didn't compile is listed with no specs, the first 20 specs are shown and `… and N more` counts the rest), and one exit code end the run: 1 if any suite failed, else 0 (or the programmatic-focus code).
 - **Reports**: report flags are run-wide. One report merges every Ginkgo suite, with placeholders for those NOT RUN → `ginkgo:reporting`.
 - **Reproduce a CI failure** with the everyday plan, not `ci`, scaled and narrowed: `ginkgo -plan=test -plan-proc-scale=fit --focus=…` (the `ci` plan's `--fail-on-empty` fails every suite the focus empties).
 

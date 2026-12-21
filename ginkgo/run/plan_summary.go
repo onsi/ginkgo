@@ -66,6 +66,7 @@ func planSummary(plan *selectedPlan, queue []*planSuite, f formatter.Formatter) 
 	case dryRuns > 0:
 		out.WriteString("  dry run: each suite with --dry-run ran in 1 proc\n")
 	}
+	out.WriteString(planFailures(queue, f))
 	return out.String()
 }
 

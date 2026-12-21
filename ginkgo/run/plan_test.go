@@ -369,6 +369,58 @@ var _ = Describe("the summary that closes a plan's run", func() {
 		Expect(summary()).To(HavePrefix("Plan \"ci\" · typed: --focus=billing -v\n  Suite"))
 	})
 
+	Describe("the failed specs under the table", func() {
+		spec := func(state types.SpecState, text string, line int) types.SpecReport {
+			return types.SpecReport{
+				ContainerHierarchyTexts: []string{"Billing"},
+				LeafNodeType:            types.NodeTypeIt,
+				LeafNodeText:            text,
+				LeafNodeLocation:        types.CodeLocation{FileName: "/src/b/b_test.go", LineNumber: 10},
+				State:                   state,
+				Failure:                 types.Failure{Location: types.CodeLocation{FileName: "/src/b/b_test.go", LineNumber: line}, FailureNodeContext: types.FailureNodeIsLeafNode, FailureNodeType: types.NodeTypeIt},
+			}
+		}
+
+		It("lists nothing when nothing failed", func() {
+			queue[1].suite.State = internal.TestSuiteStatePassed
+			Expect(summary()).NotTo(ContainSubstring("Summarizing"))
+		})
+
+		It("lists each failed spec under its suite, with its state, its full text and where it failed, and lists a suite with no specs by its result", func() {
+			queue[1].failedSpecs = []types.SpecReport{spec(types.SpecStateFailed, "pays", 42), spec(types.SpecStatePanicked, "refunds", 57), spec(types.SpecStateTimedout, "voids", 60)}
+			queue[1].suiteName = "Billing Suite"
+			queue[0].suite.State = internal.TestSuiteStateFailedToCompile
+			Expect(summary()).To(ContainSubstring("\nSummarizing 4 Failures in 2 suites:\n" +
+				"  ./a · FAILED TO COMPILE\n" +
+				"  ./b · Billing Suite\n" +
+				"    [FAIL] Billing [It] pays\n" +
+				"      /src/b/b_test.go:42\n" +
+				"    [PANICKED!] Billing [It] refunds\n" +
+				"      /src/b/b_test.go:57\n" +
+				"    [TIMEDOUT] Billing [It] voids\n" +
+				"      /src/b/b_test.go:60\n"))
+			Expect(summary()).NotTo(ContainSubstring("./c ·"), "a suite that was not run is not listed")
+		})
+
+		It("lists a go test package that failed, with no specs", func() {
+			queue[1].suite.State = internal.TestSuiteStatePassed
+			queue[0].suite.State = internal.TestSuiteStateFailed
+			Expect(summary()).To(ContainSubstring("\nSummarizing 1 Failure in 1 suite:\n  ./a · FAILED\n"))
+		})
+
+		It("stops at 20 specs, and says how many more there are", func() {
+			specs := []types.SpecReport{}
+			for i := 1; i <= 23; i++ {
+				specs = append(specs, spec(types.SpecStateFailed, fmt.Sprintf("spec %d", i), i))
+			}
+			queue[1].failedSpecs = specs
+			out := summary()
+			Expect(out).To(ContainSubstring("Summarizing 23 Failures in 1 suite:"))
+			Expect(strings.Count(out, "[FAIL]")).To(Equal(20))
+			Expect(out).To(ContainSubstring("  … and 3 more\n"))
+		})
+	})
+
 	It("shows INTERRUPTED for a suite that was running when the run was interrupted, and FAILED for one that failed on its own", func() {
 		queue[2].ended, queue[2].suite.State, queue[2].suite.Interrupted = true, internal.TestSuiteStateFailed, true
 		Expect(summary()).To(MatchRegexp(`\n  \./b +1 +- +FAILED\n  \./c +1 +- +INTERRUPTED\n`))
@@ -380,13 +432,13 @@ var _ = Describe("the summary that closes a plan's run", func() {
 		for _, ps := range queue {
 			ps.entry.suiteConfig.DryRun = true
 		}
-		Expect(summary()).To(HaveSuffix("\n  dry run: each suite ran in 1 proc\n"))
+		Expect(summary()).To(ContainSubstring("\n  dry run: each suite ran in 1 proc\n\nSummarizing"))
 	})
 
 	It("notes only the suites that dry-ran when others did not", func() {
 		queue[1].entry = &planEntry{procs: 2}
 		queue[0].entry.suiteConfig.DryRun = true
-		Expect(summary()).To(HaveSuffix("\n  dry run: each suite with --dry-run ran in 1 proc\n"))
+		Expect(summary()).To(ContainSubstring("\n  dry run: each suite with --dry-run ran in 1 proc\n\nSummarizing"))
 	})
 
 	It("counts the suites that ran when some did not", func() {

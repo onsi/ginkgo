@@ -835,6 +835,48 @@ var _ = Describe("Running a Plan with -plan", func() {
 				Ω(ran[0].State).Should(Equal(types.SpecStateFailed))
 			})
 
+			It("lists the failed specs under the summary table, by suite, and a suite that did not compile without any, and leaves no report behind", func() {
+				fm.WriteFile("plan", "alpha/fails_test.go", "package alpha_test\n\nimport . \"github.com/onsi/ginkgo/v2\"\n\nvar _ = It(\"fails\", func() { Fail(\"always\") })\n\nvar _ = It(\"panics\", func() { panic(\"boom\") })\n")
+				fm.WriteFile("plan", "beta/broken_test.go", "package beta_test\n\nthis does not compile\n")
+				writePlan(map[string]any{"max-procs": 1, "run": []any{entry(1, "./alpha", "./beta", "./probes/two")}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--keep-going", "--no-color")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				out := string(session.Out.Contents())
+				Ω(out).Should(MatchRegexp(`(?m)^Summarizing 3 Failures in 2 suites:\n  \./alpha · Alpha Suite\n`))
+				Ω(out).Should(MatchRegexp(`(?m)^    \[FAIL\] \[It\] fails\n      \S*alpha/fails_test\.go:\d+\n`))
+				Ω(out).Should(MatchRegexp(`(?m)^    \[PANICKED!\] \[It\] panics\n      \S*alpha/fails_test\.go:\d+\n`))
+				Ω(out).Should(MatchRegexp(`(?m)^  \./beta · FAILED TO COMPILE\n`))
+				Ω(out).ShouldNot(ContainSubstring("./probes/two ·"), "a suite that passed is not listed")
+				Ω(fm.ListDir("plan", "alpha")).ShouldNot(ContainElement(HaveSuffix(".json")), "the report the suites wrote for the CLI is not left in their directory")
+				leftovers, err := filepath.Glob(filepath.Join(os.TempDir(), "ginkgo-plan-failures-*"))
+				Ω(err).ShouldNot(HaveOccurred())
+				Ω(leftovers).Should(BeEmpty())
+			})
+
+			It("shows nothing of the report that the suites write for the CLI, at -v", func() {
+				writePlan(map[string]any{"max-procs": 1, "run": []any{entry(1, "./alpha")}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "-v")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("ReportAfterSuite"))
+			})
+
+			It("lists the failed specs from the reports the user asked for, and leaves what they hold alone", func() {
+				fm.WriteFile("plan", "alpha/fails_test.go", "package alpha_test\n\nimport . \"github.com/onsi/ginkgo/v2\"\n\nvar _ = It(\"fails\", func() { Fail(\"always\") })\n")
+				writePlan(map[string]any{"max-procs": 1, "run": []any{entry(1, "./alpha", "./beta")}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--keep-going", "--no-color", "--json-report=out.json", "--junit-report=junit.xml")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?m)^Summarizing 1 Failure in 1 suite:\n  \./alpha · Alpha Suite\n    \[FAIL\] \[It\] fails\n`))
+				reports := fm.LoadJSONReports("plan", "out.json")
+				Ω(reports).Should(HaveLen(2))
+				Ω(fm.PathTo("plan", "junit.xml")).Should(BeAnExistingFile())
+				Ω(fm.ListDir("plan", "alpha")).ShouldNot(ContainElement("out.json"))
+
+				session = startGinkgo(fm.PathTo("plan"), "-plan=p", "--keep-going", "--no-color", "--json-report=sep.json", "--keep-separate-reports")
+				Eventually(session, time.Minute).Should(gexec.Exit(1))
+				Ω(string(session.Out.Contents())).Should(ContainSubstring("Summarizing 1 Failure in 1 suite:"))
+				Ω(fm.ListDir("plan", "alpha")).Should(ContainElement("sep.json"), "the reports the user asked to keep are kept")
+			})
+
 			It("gives suites whose relative report paths would land on the same file distinct names, and leaves the others' alone", func() {
 				writePlan(map[string]any{"max-procs": 2, "run": []any{entry(1, "./alpha", "./beta")}})
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--json-report=../reports/result.json", "--junit-report=junit.xml", "--keep-separate-reports")
