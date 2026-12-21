@@ -1507,7 +1507,7 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (ret
 				outcome = types.SpecStateInterrupted
 				failure.Message, failure.Location, failure.TimelineLocation = interruptStatus.Message(), node.CodeLocation, failureTimelineLocation
 				if interruptStatus.ShouldIncludeProgressReport() {
-					failure.ProgressReport = progressReport.WithoutCapturedGinkgoWriterOutput()
+					failure.ProgressReport = WithoutGinkgoGoroutines(progressReport.WithoutCapturedGinkgoWriterOutput())
 					failure.ProgressReport.Message = "{{bold}}This is the Progress Report generated when the interrupt was received:{{/}}"
 				}
 				suite.reporter.EmitFailure(outcome, failure)

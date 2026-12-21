@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -326,4 +327,49 @@ func fetchSource(filename string, lineNumber int, span int, configuredSourceRoot
 	}
 	highlightIndex := lineNumber - 1 - startIndex
 	return lines[startIndex:endIndex], highlightIndex
+}
+
+var createdByGoroutineRE = regexp.MustCompile(` in goroutine \d+$`)
+
+// WithoutGinkgoGoroutines drops the goroutines of a progress report that run only Ginkgo's own code and that Ginkgo's own code started.
+// The spec goroutine, the goroutines of interest and every goroutine that runs any other code stay.
+func WithoutGinkgoGoroutines(report types.ProgressReport) types.ProgressReport {
+	out := report
+	out.Goroutines = slices.DeleteFunc(slices.Clone(report.Goroutines), isGinkgoOwnGoroutine)
+	return out
+}
+
+func isGinkgoOwnGoroutine(goroutine types.Goroutine) bool {
+	if goroutine.IsSpecGoroutine || goroutine.HasHighlights() || len(goroutine.Stack) == 0 {
+		return false
+	}
+	// the parser keeps the frame that started the goroutine as the last one, and its function ends with the goroutine that started it
+	createdBy := goroutine.Stack[len(goroutine.Stack)-1]
+	if !createdByGoroutineRE.MatchString(createdBy.Function) || !isGinkgoOwnFrame(createdBy) {
+		return false
+	}
+	for _, frame := range goroutine.Stack {
+		if !isGinkgoOwnFrame(frame) && !isStandardLibraryFrame(frame) {
+			return false
+		}
+	}
+	return true
+}
+
+func isGinkgoOwnFrame(frame types.FunctionCall) bool {
+	return types.IsGinkgoFunction(frame.Function) && !isGinkgoTestCode(frame.Function)
+}
+
+// isStandardLibraryFrame is true of a function in the standard library or the runtime.  Their import paths start with no domain name, and a function without a slash in its path
+// is the standard library's when its file is under GOROOT, which the toolchain trims to a relative path under -trimpath.
+func isStandardLibraryFrame(frame types.FunctionCall) bool {
+	if first, _, hasSlash := strings.Cut(frame.Function, "/"); hasSlash {
+		return !strings.Contains(first, ".")
+	}
+	pkg, _, _ := strings.Cut(frame.Function, ".")
+	if pkg == "main" {
+		return false
+	}
+	goroot := runtime.GOROOT()
+	return (goroot != "" && strings.HasPrefix(frame.Filename, goroot+"/src/")) || (!filepath.IsAbs(frame.Filename) && strings.HasPrefix(frame.Filename, pkg+"/"))
 }
