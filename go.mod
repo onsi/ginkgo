@@ -10,7 +10,7 @@ require (
 	github.com/google/pprof v0.0.0-20261213200306-ca7c90aa472b
 	github.com/joshdk/go-junit v1.0.0
 	github.com/mfridman/tparse v0.20.0
-	github.com/onsi/gomega v1.47.1
+	github.com/onsi/gomega v1.47.2
 	golang.org/x/sys v0.51.0
 	golang.org/x/tools v0.54.0
 )
