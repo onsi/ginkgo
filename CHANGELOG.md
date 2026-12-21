@@ -1,5 +1,13 @@
 ## Unreleased
 
+### Features
+
+### Fixes
+
+### Maintenance
+
+## 2.40.0
+
 This release addresses three deep, long-standing Ginkgo limitations.
 
 First, while Ginkgo has strong support for in-suite parallelism - splitting a single suite across multiple processes - it has always only run one suite at a time.  This is fine for integration suites, but terrible for projects with many small unit test suites.  **Plans** introduce support for suite concurrency and allow you to control and orchestrate how the suites share a pool of compute.  
