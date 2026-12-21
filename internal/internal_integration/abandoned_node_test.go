@@ -610,24 +610,33 @@ var _ = Describe("Deferring from a node Ginkgo has abandoned", func() {
 		Context("when the suite is interrupted while it waits", func() {
 			var elapsed time.Duration
 			BeforeEach(func() {
+				rt, release, interruptHandler, stuck := rt, release, interruptHandler, stuck
+				started := make(chan struct{})
 				start := time.Now()
-				rt, interruptHandler, stuck := rt, interruptHandler, stuck
 				success, _ := RunFixture(CurrentSpecReport().LeafNodeText, func() {
 					It("A", func(_ SpecContext) {
 						rt.Run("A")
+						<-release
+						DeferCleanup(func() {
+							close(started)
+							<-stuck
+						})
+					}, NodeTimeout(50*time.Millisecond), GracePeriod(10*time.Millisecond))
+					ReportAfterSuite("report", func(_ Report) {
+						close(release)
+						<-started
 						go func() {
 							time.Sleep(300 * time.Millisecond)
 							interruptHandler.Interrupt(interrupt_handler.InterruptCauseSignal)
 						}()
-						<-stuck
-					}, NodeTimeout(50*time.Millisecond), GracePeriod(100*time.Millisecond))
+					})
 				})
 				elapsed = time.Since(start)
 				Ω(success).Should(BeFalse())
 			})
 
 			It("stops waiting", func() {
-				Ω(elapsed).Should(BeNumerically("<", 2*time.Second))
+				Ω(elapsed).Should(BeElapsedAround(360*time.Millisecond, 0))
 			})
 		})
 
