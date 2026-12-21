@@ -38,7 +38,12 @@ func main() {
 				log.Fatal(err)
 			}
 		}
-		if err := os.WriteFile(os.Getenv("CUSTOM_GO_PID_FILE"), []byte(fmt.Sprint(os.Getpid())), 0666); err != nil {
+		// written aside and renamed, so a spec reading the pid file never sees it empty
+		pidFile := os.Getenv("CUSTOM_GO_PID_FILE")
+		if err := os.WriteFile(pidFile+".tmp", []byte(fmt.Sprint(os.Getpid())), 0666); err != nil {
+			log.Fatal(err)
+		}
+		if err := os.Rename(pidFile+".tmp", pidFile); err != nil {
 			log.Fatal(err)
 		}
 		if release := os.Getenv("CUSTOM_GO_HANG_UNTIL"); release != "" {

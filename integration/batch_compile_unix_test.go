@@ -240,14 +240,15 @@ func hangOn(text string) string {
 }
 
 func hungPid(pidFile string) int {
-	Eventually(func() string {
-		content, _ := os.ReadFile(pidFile)
-		return string(content)
-	}).ShouldNot(BeEmpty())
-	content, err := os.ReadFile(pidFile)
-	Ω(err).ShouldNot(HaveOccurred())
-	pid, err := strconv.Atoi(string(content))
-	Ω(err).ShouldNot(HaveOccurred())
+	pid := 0
+	Eventually(func() error {
+		content, err := os.ReadFile(pidFile)
+		if err != nil {
+			return err
+		}
+		pid, err = strconv.Atoi(string(content))
+		return err
+	}).Should(Succeed())
 	return pid
 }
 
