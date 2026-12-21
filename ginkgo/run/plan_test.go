@@ -438,6 +438,88 @@ var _ = Describe("the summary that closes a plan's run", func() {
 			Expect(strings.Count(out, "[FAIL]")).To(Equal(20))
 			Expect(out).To(ContainSubstring("  … and 3 more\n"))
 		})
+
+		Describe("when the run was interrupted", func() {
+			interruptSuite := func(ps *planSuite) {
+				ps.ended, ps.suite.State, ps.suite.Interrupted = true, internal.TestSuiteStateFailed, true
+			}
+
+			It("counts the interrupted specs apart from the failures", func() {
+				queue[1].failedSpecs = []types.SpecReport{spec(types.SpecStateFailed, "pays", 42), spec(types.SpecStateInterrupted, "refunds", 57), spec(types.SpecStateInterrupted, "voids", 60)}
+				queue[1].suiteName = "Billing Suite"
+				interruptSuite(queue[2])
+				queue[2].failedSpecs = []types.SpecReport{spec(types.SpecStatePanicked, "ships", 7), spec(types.SpecStateInterrupted, "returns", 9)}
+				Expect(summary()).To(ContainSubstring("\nSummarizing 2 Failures and 3 Interrupted Specs in 2 suites:\n" +
+					"  ./b · Billing Suite\n" +
+					"    [FAIL] Billing [It] pays\n" +
+					"      /src/b/b_test.go:42\n" +
+					"    [INTERRUPTED] Billing [It] refunds\n" +
+					"      /src/b/b_test.go:57\n" +
+					"    [INTERRUPTED] Billing [It] voids\n" +
+					"      /src/b/b_test.go:60\n" +
+					"  ./c\n" +
+					"    [PANICKED!] Billing [It] ships\n"))
+			})
+
+			It("names only the interrupted specs when nothing else failed", func() {
+				queue[1].failedSpecs = []types.SpecReport{spec(types.SpecStateInterrupted, "pays", 42), spec(types.SpecStateInterrupted, "refunds", 57)}
+				Expect(summary()).To(ContainSubstring("\nSummarizing 2 Interrupted Specs in 1 suite:\n"))
+				queue[1].failedSpecs = queue[1].failedSpecs[:1]
+				Expect(summary()).To(ContainSubstring("\nSummarizing 1 Interrupted Spec in 1 suite:\n"))
+			})
+
+			It("lists a suite that was interrupted with no specs, outside a spec when its report held none, and counts it as nothing", func() {
+				queue[1].suite.State = internal.TestSuiteStatePassed
+				interruptSuite(queue[2])
+				queue[2].reported, queue[2].suiteName = true, "Cache Suite"
+				Expect(summary()).To(ContainSubstring("\nSummarizing 1 Interrupted Suite:\n  ./c · Cache Suite · INTERRUPTED (outside a spec)\n"))
+
+				interruptSuite(queue[1])
+				queue[1].reported = true
+				Expect(summary()).To(ContainSubstring("\nSummarizing 2 Interrupted Suites:\n  ./b · INTERRUPTED (outside a spec)\n  ./c · Cache Suite · INTERRUPTED (outside a spec)\n"))
+			})
+
+			It("does not call a suite outside a spec when it has no report, or did not fail from the interrupt", func() {
+				queue[1].suite.State = internal.TestSuiteStatePassed
+				interruptSuite(queue[2])
+				Expect(summary()).To(ContainSubstring("\nSummarizing 1 Interrupted Suite:\n  ./c · INTERRUPTED\n"))
+
+				queue[2].suite.State, queue[2].suite.Interrupted, queue[2].reported = internal.TestSuiteStateFailed, false, true
+				Expect(summary()).To(ContainSubstring("\nSummarizing 1 Failure in 1 suite:\n  ./c · FAILED\n"))
+			})
+
+			It("counts a suite with no specs that was not interrupted as a failure, beside one that was", func() {
+				queue[0].suite.State = internal.TestSuiteStateFailedToCompile
+				queue[1].failedSpecs = []types.SpecReport{spec(types.SpecStateInterrupted, "pays", 42)}
+				interruptSuite(queue[2])
+				queue[2].reported = true
+				Expect(summary()).To(ContainSubstring("\nSummarizing 1 Failure and 1 Interrupted Spec in 3 suites:\n" +
+					"  ./a · FAILED TO COMPILE\n" +
+					"  ./b\n" +
+					"    [INTERRUPTED] Billing [It] pays\n" +
+					"      /src/b/b_test.go:42\n" +
+					"  ./c · INTERRUPTED (outside a spec)\n"))
+			})
+
+			It("counts the specs left unlisted, whatever their state, and none for a suite with no specs", func() {
+				specs := []types.SpecReport{}
+				for i := 1; i <= 23; i++ {
+					state := types.SpecStateFailed
+					if i%2 == 0 {
+						state = types.SpecStateInterrupted
+					}
+					specs = append(specs, spec(state, fmt.Sprintf("spec %d", i), i))
+				}
+				queue[1].failedSpecs = specs
+				interruptSuite(queue[2])
+				queue[2].reported = true
+				out := summary()
+				Expect(out).To(ContainSubstring("Summarizing 12 Failures and 11 Interrupted Specs in 2 suites:"))
+				Expect(strings.Count(out, "[FAIL]") + strings.Count(out, "[INTERRUPTED]")).To(Equal(20))
+				Expect(out).To(ContainSubstring("  … and 3 more\n"))
+				Expect(out).To(ContainSubstring("  ./c · INTERRUPTED (outside a spec)\n"))
+			})
+		})
 	})
 
 	It("shows INTERRUPTED for a suite that was running when the run was interrupted, and FAILED for one that failed on its own", func() {

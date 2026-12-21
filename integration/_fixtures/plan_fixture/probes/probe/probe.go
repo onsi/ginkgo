@@ -4,6 +4,7 @@
 //
 //	AWAIT=line    wait until $PROBE_LOG holds line, such as "start two"
 //	HOLD=path     wait until the file at path exists
+//	TREEHOLD=path wait until the file at path exists, while the suite is still being set up, before it runs any spec or suite-level node
 //	FAIL=1        fail
 //	TIMEOUT=1     print the suite's timeout
 //	STDOUT=1      print whether its stdout is a regular file
@@ -26,6 +27,15 @@ import (
 func Define(name string) bool {
 	setting := func(key string) string {
 		return os.Getenv("PROBE_" + strings.ToUpper(name) + "_" + key)
+	}
+
+	if path := setting("TREEHOLD"); path != "" {
+		say("%s: building\n", name)
+		for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			if _, err := os.Stat(path); err == nil {
+				break
+			}
+		}
 	}
 
 	SynchronizedBeforeSuite(func() {

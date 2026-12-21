@@ -27,8 +27,9 @@ type planSuite struct {
 	panel    *panelSuite
 	started  time.Time
 	duration time.Duration
-	// failedSpecs and suiteName are what the suite's JSON report said once the suite failed
+	// failedSpecs and suiteName are what the suite's JSON report said once the suite failed, and reported is whether the CLI read that report
 	failedSpecs []types.SpecReport
+	reported    bool
 	// failuresReport is where the suite writes its failed specs for the CLI, when the user asked for no JSON report
 	failuresReport string
 	suiteName      string

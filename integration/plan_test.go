@@ -1079,6 +1079,23 @@ var _ = Describe("Running a Plan with -plan", func() {
 				out := string(session.Out.Contents())
 				Ω(out).Should(MatchRegexp(summaryRow("./probes/one", 1, "FAILED")))
 				Ω(out).Should(MatchRegexp(summaryRow("./probes/two", 1, "INTERRUPTED")))
+				Ω(out).Should(MatchRegexp(`(?m)^Summarizing 1 Failure and 1 Interrupted Spec in 2 suites:\n  \./probes/one · One Suite\n    \[FAIL\] \[It\] probes\n.*\n  \./probes/two · Two Suite\n    \[INTERRUPTED\] \[It\] probes\n`))
+			})
+
+			It("names a suite that the interrupt found before it ran a spec, and counts it as no failure", func() {
+				writePlan(map[string]any{"max-procs": 2, "flags": []string{"--no-color", "--keep-going"}, "env": map[string]string{"PROBE_ONE_FAIL": "1", "PROBE_TWO_TREEHOLD": sentinel("two")},
+					"run": []any{entry(1, probe("one"), probe("two"))}})
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p")
+				Eventually(probeLog, time.Minute).Should(ConsistOf("start one", "end one"))
+				Eventually(stdout(session), time.Minute).Should(ContainSubstring("two: building"))
+				session.Interrupt()
+				// the CLI hands the interrupt to the suite's process on a goroutine of its own, and the suite must have it before it goes on to run its specs
+				time.Sleep(time.Second)
+				release("two")
+				Eventually(session, time.Minute).Should(gexec.Exit(130), "gexec reports death by SIGINT as 130")
+				out := string(session.Out.Contents())
+				Ω(out).Should(MatchRegexp(summaryRow("./probes/two", 1, "INTERRUPTED")))
+				Ω(out).Should(MatchRegexp(`(?m)^Summarizing 1 Failure in 2 suites:\n  \./probes/one · One Suite\n    \[FAIL\] \[It\] probes\n.*\n  \./probes/two · Two Suite · INTERRUPTED \(outside a spec\)\n`))
 			})
 		})
 
