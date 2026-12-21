@@ -424,6 +424,25 @@ var _ = Describe("Running a Plan with -plan", func() {
 				}
 			})
 
+			It("ends every suite's output with its done line, and the last suite's with a plain [plan] summary line before the summary", func() {
+				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_AWAIT": "start two"},
+					"run": []any{entry(1, probe("one"), probe("two"))}})
+				cmd := ginkgoCommand(fm.PathTo("plan"), "-plan=p", "--plan-output-interval=1h")
+				cmd.Env = append(slices.DeleteFunc(cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, "GINKGO_NO_COLOR=") }), "CLAUDECODE=1")
+				session := startFixture(cmd)
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				out := string(session.Out.Contents())
+				for _, name := range []string{"one", "two"} {
+					finished := strings.Index(out, name+": finished\n")
+					done := regexp.MustCompile(`(?m)^\[plan\] \./probes/` + name + `( \(cont\.\))? · \S+ Suite( \(cont\.\))? · done · `).FindStringIndex(out)
+					Ω(finished).Should(BeNumerically(">=", 0))
+					Ω(done).ShouldNot(BeNil())
+					Ω(done[0]).Should(BeNumerically(">", finished), "the done line follows the suite's output")
+				}
+				Ω(out).Should(MatchRegexp(`(?m)^\[plan\] summary\n\n(\x1b\[[0-9;]*m)*Plan "p"`), "the line is plain, though the summary under it is coloured")
+				Ω(out[strings.LastIndex(out, "[plan] "):]).Should(HavePrefix("[plan] summary\n"), "no [plan] line follows it")
+			})
+
 			It("heads a suite the same way in every iteration of --repeat, and starts a suite's output with a [plan] line after the CLI's own lines", func() {
 				writePlan(map[string]any{"max-procs": 2, "env": map[string]string{"PROBE_ONE_AWAIT": "start two"},
 					"run": []any{entry(1, probe("one"), probe("two"))}})
@@ -441,7 +460,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 					"run": []any{entry(1, probe("one"), probe("two"))}})
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--plan-output-interval=1h")
 				Eventually(probeLog, time.Minute).Should(ContainElement("end two"))
-				Eventually(stdout(session), time.Minute).Should(MatchRegexp(`(?m)^\[plan\] \./probes/two · Two Suite · done · \d:\d\d · passed\n\[\d+\] Two Suite - 1/1 specs two: started\ntwo: finished\n`))
+				Eventually(stdout(session), time.Minute).Should(MatchRegexp(`(?m)^\[plan\] \./probes/two · Two Suite · \d:\d\d\n\[\d+\] Two Suite - 1/1 specs two: started\ntwo: finished\n(.*\n)*\[plan\] \./probes/two · Two Suite( \(cont\.\))? · done · \d:\d\d · passed\n`))
 				Eventually(stdout(session)).Should(MatchRegexp(`(?m)^\[plan\] \./probes/one · One Suite( \(cont\.\))? · streaming · \d:\d\d\n`))
 				Ω(stdout(session)()).ShouldNot(ContainSubstring("one: finished"))
 				release("one")
@@ -469,7 +488,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--plan-output-interval=50ms")
 				Eventually(session, time.Minute).Should(gexec.Exit(0))
 				out := string(session.Out.Contents())
-				Ω(out).ShouldNot(ContainSubstring("[plan]"))
+				Ω(out).ShouldNot(ContainSubstring("[plan]"), "and no [plan] summary line")
 				Ω(out).Should(ContainSubstring(numbered("one", 5)))
 				Ω(out).Should(ContainSubstring(numbered("two", 5)))
 			})

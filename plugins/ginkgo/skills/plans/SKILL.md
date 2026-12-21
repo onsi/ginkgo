@@ -76,7 +76,7 @@ A realistic plan (`ci` shows some of `ginkgo:ci`'s flags):
 - **`--dry-run` previews a plan**: each suite runs in one proc, and packages without Ginkgo specs run no tests.
 - **Packages without Ginkgo specs run with `go test`**, ignoring `--focus`, `--label-filter` and `--fail-on-empty`.
 - **To compare a plan's timing with `ginkgo -r -p`**, use the same CLI: multi-suite runs compile in batches.
-- **Output** is never interleaved. Without the panel (output not a terminal, or `CLAUDECODE` or `CI` set, as for agents; or `GINKGO_NO_PANEL=1`), in a plan whose suites can run side by side every suite's output sits under a `[plan] ./pkg · Suite Name · …` line from its first byte: `streaming · 0:00` while it runs alone. Suites running side by side hold their output and print what is new every `--plan-output-interval` (10s; run-wide, so in a plan's `flags` or typed), one chunk per suite under `[plan] ./pkg · Suite Name · 0:20`; a finishing suite prints the rest at once under `[plan] … · done · 0:14 · passed` (a suite that finishes while streaming gets a done line with no body, so `· done ·` finds every suite), and a suite left alone prints `[plan] … · streaming · 0:21` and streams. An interrupt prints what every suite holds at once, and the chunks go on every interval. Ginkgo's own lines, like a compile warning or `--repeat`'s `This was attempt 1 of 2.`, print between chunks under no `[plan]` line. A plan whose suites can never run at once prints no `[plan]` line. **To read one suite's output**, take what follows each `[plan]` line that names its package, up to the next `[plan]` line, apart from Ginkgo's own lines; `Suite Name (cont.)` means the suite's previous chunk was cut mid-line and ended with an added newline:
+- **Output** is never interleaved. Without the panel (output not a terminal, or `CLAUDECODE` or `CI` set, as for agents; or `GINKGO_NO_PANEL=1`), in a plan whose suites can run side by side every suite's output sits under a `[plan] ./pkg · Suite Name · …` line from its first byte: `streaming · 0:00` while it runs alone. Suites running side by side hold their output and print what is new every `--plan-output-interval` (10s; run-wide, so in a plan's `flags` or typed; a `kill -9` of the CLI loses what is held since the last tick, so lower it if that matters, as in CI with hard kills, while `SIGTERM`, `SIGINT` and a suite finishing flush at once), one chunk per suite under `[plan] ./pkg · Suite Name · 0:20`; a finishing suite prints the rest at once under a `[plan] … · 0:14` line, and every suite ends with a footer, `[plan] … · done · 0:14 · passed` (with no body when its output was already printed, so `· done ·` finds every suite), and a suite left alone prints `[plan] … · streaming · 0:21` and streams. An interrupt prints what every suite holds at once, and the chunks go on every interval. Ginkgo's own lines, like a compile warning or `--repeat`'s `This was attempt 1 of 2.`, print between chunks under no `[plan]` line. A plan whose suites can never run at once prints no `[plan]` line. A `[plan] summary` line, with no colour, precedes the summary table. **To read one suite's output**, take what follows each `[plan]` line that names its package, up to the next `[plan]` line (the `done` line and `[plan] summary` end it), apart from Ginkgo's own lines; `Suite Name (cont.)` means the suite's previous chunk was cut mid-line and ended with an added newline:
 
   ```
   Running plan "sample" from /src/shop: max-procs 4
@@ -89,17 +89,20 @@ A realistic plan (`ci` shows some of `ginkgo:ci`'s flags):
   [1797808916] Alpha Suite - 6/6 specs •
   [plan] ./billing · Billing Suite · 0:00
   [1797808916] Billing Suite - 8/8 specs •
-  [plan] ./integration · Integration Suite (cont.) · done · 0:01 · passed
+  [plan] ./integration · Integration Suite (cont.) · 0:01
   •••••••• SUCCESS! 1.513907s 
+  [plan] ./integration · Integration Suite · done · 0:01 · passed
   [plan] ./alpha · Alpha Suite (cont.) · 0:01
   •••
   [plan] ./billing · Billing Suite (cont.) · 0:01
   •••
-  [plan] ./alpha · Alpha Suite (cont.) · done · 0:01 · passed
+  [plan] ./alpha · Alpha Suite (cont.) · 0:01
   •• SUCCESS! 1.8133205s PASS
+  [plan] ./alpha · Alpha Suite · done · 0:01 · passed
   [plan] ./billing · Billing Suite (cont.) · streaming · 0:01
   •••• SUCCESS! 2.417042333s PASS
   [plan] ./billing · Billing Suite · done · 0:02 · passed
+  [plan] summary
   ```
 
   At a terminal a live panel shows each running suite's progress instead (`"panel": false` turns it off). A summary table, headed by the plan's and the typed flags, and one exit code end the run: 1 if any suite failed, else 0 (or the programmatic-focus code).

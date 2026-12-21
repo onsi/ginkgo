@@ -80,6 +80,7 @@ A `SIGTERM` or `SIGINT` that reaches only the `ginkgo` CLI (a CI timeout, `docke
 - **`go run` dies on `SIGTERM` without passing it on.** Run the built binary.
 - **The signal reaches the suites' processes, not the ones your specs start.** A server or `gexec` session outlives `ginkgo` unless the spec stops it in cleanup (`DeferCleanup(func() { session.Kill().Wait() })`). `^C` reaches them, as does signalling the process group (`kill -INT -<pgid>`).
 - **An `--exec` wrapper must keep file descriptor 3 open** (`sudo` closes inherited descriptors by default) and `exec` the test binary rather than run it as a child: the CLI kills only the process it started.
+- **A plan holds the output of suites running side by side until the next `--plan-output-interval` tick** (10s). A `kill -9` of the CLI loses that much; a `SIGTERM`, `SIGINT` or a suite finishing flushes at once. Lower the interval if hard kills are routine (→ `ginkgo:plans`).
 - **Suites built with an older Ginkgo, and bare test binaries**, hear only signals that reach them directly; the CLI still reports and exits by the signal, on Windows too.
 
 → `ginkgo:timeouts-and-async` for what a suite does when interrupted.

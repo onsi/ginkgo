@@ -22,6 +22,7 @@ type PlanOutput struct {
 	midLine, midStderr bool
 	owner              *PlanSuiteOutput
 	headed             *PlanSuiteOutput
+	wroteHeader        bool
 }
 
 func NewPlanOutput(stdout, stderr io.Writer, now func() time.Time) *PlanOutput {
@@ -146,7 +147,23 @@ func (o *PlanSuiteOutput) Finish(result string) {
 		p.writeHeader(o, "done")
 		return
 	}
-	p.writeChunk(o, held, "done")
+	if len(held) > 0 {
+		p.writeChunk(o, held, "")
+	}
+	p.writeHeader(o, "done")
+}
+
+// SummaryMarker is the [plan] line that ends the last suite's output and precedes the plan's summary, or "" when the plan printed no [plan] line
+func (p *PlanOutput) SummaryMarker() string {
+	if p.direct {
+		return ""
+	}
+	p.term.Lock()
+	defer p.term.Unlock()
+	if !p.wroteHeader {
+		return ""
+	}
+	return "[plan] summary\n"
 }
 
 func (p *PlanOutput) Reconcile() {
@@ -291,6 +308,7 @@ func (p *PlanOutput) writeHeader(s *PlanSuiteOutput, kind string) {
 		parts = append(parts, clock)
 	}
 	p.stdout.Write([]byte(strings.Join(parts, " · ") + "\n"))
+	p.wroteHeader = true
 	s.cut, p.headed = false, s
 	p.owner, p.midLine = nil, false
 }

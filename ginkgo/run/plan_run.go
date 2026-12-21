@@ -218,7 +218,7 @@ func (r *planRunner) run() {
 			ended = append(ended, ps.suite)
 		}
 	}
-	summary := "\n" + planSummary(r.plan, queue, formatter.NewWithNoColorBool(base.reporterConfig.NoColor))
+	summary := r.terminal.SummaryMarker() + "\n" + planSummary(r.plan, queue, formatter.NewWithNoColorBool(base.reporterConfig.NoColor))
 	if interrupted {
 		r.endInterrupted(ended, suites, summary, time.Since(t))
 	}

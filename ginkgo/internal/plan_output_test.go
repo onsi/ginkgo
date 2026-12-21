@@ -150,9 +150,25 @@ var _ = Describe("PlanOutput", func() {
 			finish(d, "FAILED TO COMPILE")
 			plan.Flush()
 			Ω(terminal.String()).Should(Equal("[plan] ./a · A Suite · streaming · 0:00\n[1] A Suite - 1/1 specs • SUCCESS!\n[plan] ./a · A Suite · done · 0:10 · passed\n" +
-				"[plan] ./b · done · 0:00 · no test files\nSkipping ./b (no test files)\n" +
+				"[plan] ./b · 0:00\nSkipping ./b (no test files)\n[plan] ./b · done · 0:00 · no test files\n" +
 				"[plan] ./c · streaming · 0:00\n=== RUN   TestC\nPASS\n[plan] ./c · done · 0:00 · passed\n" +
-				"[plan] ./d · done · 0:00 · FAILED TO COMPILE\ncompile error\n"))
+				"[plan] ./d · 0:00\ncompile error\n[plan] ./d · done · 0:00 · FAILED TO COMPILE\n"))
+		})
+	})
+
+	Describe("the line that ends the last suite's output", func() {
+		It("is a [plan] summary line once any [plan] line was printed, with no colour in it", func() {
+			a := plan.NewSuiteOutput("./a")
+			Ω(plan.SummaryMarker()).Should(BeEmpty(), "nothing has printed a [plan] line yet")
+			begin(a)
+			say(a, "[1] A Suite - 1/1 specs • SUCCESS!\n")
+			finish(a, "passed")
+			Ω(plan.SummaryMarker()).Should(Equal("[plan] summary\n"))
+		})
+
+		It("is empty for a plan whose suites never run at once", func() {
+			direct := NewDirectPlanOutput()
+			Ω(direct.SummaryMarker()).Should(BeEmpty())
 		})
 	})
 
@@ -180,11 +196,11 @@ var _ = Describe("PlanOutput", func() {
 			Ω(printed()).Should(Equal("[plan] ./b · 1:25\n=== RUN   TestB\n"))
 		})
 
-		It("prints a finishing suite's remainder at once, under a done line with its time and result", func() {
+		It("prints a finishing suite's remainder at once, before a done line with its time and result", func() {
 			say(b, "[1700000000] B Suite - 1/1 specs • SUCCESS!\n")
 			advance(14 * time.Second)
 			b.Finish("passed")
-			Ω(printed()).Should(Equal("[plan] ./b · B Suite · done · 0:14 · passed\n[1700000000] B Suite - 1/1 specs • SUCCESS!\n"))
+			Ω(printed()).Should(Equal("[plan] ./b · B Suite · 0:14\n[1700000000] B Suite - 1/1 specs • SUCCESS!\n[plan] ./b · B Suite · done · 0:14 · passed\n"))
 			advance(time.Second)
 			c.Finish("FAILED")
 			Ω(printed()).Should(Equal("[plan] ./c · done · 0:15 · FAILED\n"), "a suite with nothing left still says it is done")
@@ -201,7 +217,7 @@ var _ = Describe("PlanOutput", func() {
 			Ω(printed()).Should(Equal("[plan] ./a · A Suite (cont.) · 0:20\n•\n"))
 			say(a, " SUCCESS!\n")
 			a.Finish("passed")
-			Ω(printed()).Should(Equal("[plan] ./a · A Suite (cont.) · done · 0:20 · passed\n SUCCESS!\n"))
+			Ω(printed()).Should(Equal("[plan] ./a · A Suite (cont.) · 0:20\n SUCCESS!\n[plan] ./a · A Suite · done · 0:20 · passed\n"))
 		})
 
 		It("prints the CLI's own lines between chunks, never inside one", func() {
@@ -247,7 +263,7 @@ var _ = Describe("PlanOutput", func() {
 			Ω(printed()).Should(Equal("[plan] ./a · A Suite · 0:10\n[1700000000] A Suite - 1/1 specs •\nAll tests passed...\n"))
 			say(a, "more\n")
 			a.Finish("passed")
-			Ω(printed()).Should(Equal("[plan] ./a · A Suite · done · 0:10 · passed\nmore\n"))
+			Ω(printed()).Should(Equal("[plan] ./a · A Suite · 0:10\nmore\n[plan] ./a · A Suite · done · 0:10 · passed\n"))
 		})
 	})
 
@@ -309,7 +325,7 @@ var _ = Describe("PlanOutput", func() {
 			say(b, "compile error\n")
 			finish(b, "FAILED TO COMPILE")
 			say(a, " SUCCESS!\n")
-			Ω(printed()).Should(Equal("\n[plan] ./b · done · 0:00 · FAILED TO COMPILE\ncompile error\n[plan] ./a · A Suite (cont.) · streaming · 0:00\n SUCCESS!\n"))
+			Ω(printed()).Should(Equal("\n[plan] ./b · 0:00\ncompile error\n[plan] ./b · done · 0:00 · FAILED TO COMPILE\n[plan] ./a · A Suite (cont.) · streaming · 0:00\n SUCCESS!\n"))
 		})
 
 		It("puts a streaming line before what the streaming suite prints after a CLI line that ended a line", func() {
