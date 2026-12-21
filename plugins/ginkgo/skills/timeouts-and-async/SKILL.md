@@ -35,7 +35,11 @@ On timeout or interrupt, Ginkgo **cancels the context** to tell the node to stop
 
 - **`SpecTimeout` can only be more lenient than a node's `NodeTimeout`** — it caps the sum of all nodes (`BeforeEach`+`It`+`AfterEach`); a per-node `NodeTimeout` inside it is always more stringent.
 - **Cleanup still runs after a timeout.** When `SpecTimeout` fires, Ginkgo cancels the current node, runs any `DeferOnFailure` callbacks (not bound by the expired `SpecTimeout`), then runs `AfterEach`/`AfterAll`/`DeferCleanup` (each under its own `NodeTimeout`/grace). The timeout is a "mark failed" threshold, not a hard kill.
-- **A node that ignores cancellation is "leaked," not killed.** After the grace period Ginkgo gives up waiting and moves on. Leaking beats hanging forever — **but a leaked goroutine keeps running and can call `Fail`/`AddReportEntry` and pollute a *later* spec.** Always make blocking code respond to `ctx.Done()`.
+- **A node that ignores cancellation is "leaked," not killed.** After the grace period Ginkgo gives up waiting and moves on. Always make blocking code respond to `ctx.Done()`. Ginkgo identifies the leaked node's goroutine and handles its late calls:
+  - A failure from the node, or a goroutine it started directly, no longer counts against the running spec. Ginkgo emits the first such failure per leaked node as a warning; a failure during its grace period is reported as an additional failure of the leaked node.
+  - A `DeferCleanup` from the node (or such a goroutine) is queued and runs at the end of the suite; a `DeferOnFailure`, or a `DeferCleanup` after the queue has run, runs at once.
+  - Before running the queue Ginkgo waits for still-running leaked nodes, each up to its grace period, never past `--timeout`, and not after an interrupt.
+  - Limits: goroutines further down aren't followed (their failures still fail the running spec); only the first late failure per leaked node is reported; `AddReportEntry` and other global callbacks still land on the running spec; if Ginkgo can't identify the goroutine, a late `Fail` can hit a later spec.
 - `DeferCleanup`/`DeferOnFailure`/`DescribeTable` entries are interruptible too — give the cleanup/entry func a `ctx` first arg; don't capture and reuse the *parent* node's `ctx` (it's already cancelled by cleanup time).
 
 ## Interrupting the whole suite
