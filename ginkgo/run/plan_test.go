@@ -126,8 +126,32 @@ var _ = Describe("selectPlan", func() {
 		}}`
 		selected, _, aborted := selectOutcome(plan)
 		Expect(aborted).NotTo(HaveOccurred())
-		Expect(selected.flags).To(Equal(`--json-report=b.json --label-filter="!a && !b" --timeout=15m0s`))
+		Expect(selected.flags).To(Equal(`--label-filter="!a && !b" --timeout=15m --json-report=b.json`))
 		Expect(selected.entries[0].flags).To(Equal(`--focus="x y"`))
+	})
+
+	It("describes the plan's flags as the file spelled them, in the file's order with the ancestors first, and the typed flags in the order typed", func() {
+		plan := `{"plans": {
+			"base": {"max-procs": 2, "flags": ["--timeout=90s", "--seed=3", "--grace-period=1m"], "run": [{"packages": ["./a"], "procs": 1}]},
+			"p": {"extends": "base", "flags": ["--poll-progress-after=1500ms", "--keep-going"]}
+		}}`
+		selected, _, aborted := selectOutcome(plan, "--v", "--repeat=1", "--no-color", "--output-dir=out")
+		Expect(aborted).NotTo(HaveOccurred())
+		Expect(selected.flags).To(Equal(`--timeout=90s --seed=3 --grace-period=1m --poll-progress-after=1500ms --keep-going`))
+		Expect(selected.typed).To(Equal([]string{"-v", "--repeat=1", "--no-color", "--output-dir=out"}))
+	})
+
+	It("leaves a plan's flag out of the plan's flags when a typed flag replaces it, so only the winning value shows", func() {
+		plan := `{"plans": {
+			"base": {"max-procs": 2, "flags": ["--output-dir=a", "--timeout=8m", "--focus=x", "--focus=y"], "run": [{"packages": ["./a"], "procs": 1, "flags": ["--label-filter=slow"]}]},
+			"p": {"extends": "base", "flags": ["--repeat=2"]}
+		}}`
+		selected, _, aborted := selectOutcome(plan, "--output-dir=b", "--focus=z", "--label-filter=fast")
+		Expect(aborted).NotTo(HaveOccurred())
+		Expect(selected.flags).To(Equal("--timeout=8m --repeat=2"))
+		Expect(selected.typed).To(Equal([]string{"--output-dir=b", "--focus=z", "--label-filter=fast"}))
+		Expect(selected.entries[0].flags).To(BeEmpty())
+		Expect(selected.entries[0].suiteConfig.FocusStrings).To(Equal([]string{"z"}))
 	})
 
 	It("warns, naming where the entry is written, of an entry whose suites --skip-package skips, typed or in the plan's flags", func() {

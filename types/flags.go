@@ -131,6 +131,9 @@ type GinkgoFlagSet struct {
 
 	// names of flags that a plan layer set, which flagSet itself never saw
 	layeredSet map[string]bool
+
+	// the flags flagSet was given, in order, as spelled
+	spelling *[]spelledFlag
 }
 
 // Call NewGinkgoFlagSet to create GinkgoFlagSet that creates and binds to it's own *flag.FlagSet
@@ -154,6 +157,7 @@ func NewAttachedGinkgoFlagSet(flagSet *flag.FlagSet, flags GinkgoFlags, bindings
 
 func bindFlagSet(f GinkgoFlagSet, flagSet *flag.FlagSet) (GinkgoFlagSet, error) {
 	f.layeredSet = map[string]bool{}
+	f.spelling = &[]spelledFlag{}
 	if flagSet == nil {
 		f.flagSet = flag.NewFlagSet("", flag.ContinueOnError)
 		//suppress all output as Ginkgo is responsible for formatting usage
@@ -236,6 +240,12 @@ func bindFlagSet(f GinkgoFlagSet, flagSet *flag.FlagSet) (GinkgoFlagSet, error) 
 			}
 		default:
 			return GinkgoFlagSet{}, fmt.Errorf("unsupported type %T", iface)
+		}
+
+		for _, spelled := range []string{name, deprecatedName} {
+			if set := f.flagSet.Lookup(spelled); spelled != "" && set != nil {
+				set.Value = &spellingValue{Value: set.Value, name: spelled, keyPath: flag.KeyPath, record: f.spelling}
+			}
 		}
 	}
 

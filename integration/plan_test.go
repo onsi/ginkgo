@@ -506,7 +506,7 @@ var _ = Describe("Running a Plan with -plan", func() {
 				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--randomize-all", "--label-filter=!x")
 				Eventually(session, time.Minute).Should(gexec.Exit(0))
 				out := string(session.Out.Contents())
-				Ω(out).Should(MatchRegexp(`\n\nPlan "p" · plan flags: --no-color · typed: --compilers=\d+ --label-filter=!x --randomize-all\n  Suite +Flags +Procs +Time +Result\n`))
+				Ω(out).Should(MatchRegexp(`\n\nPlan "p" · plan flags: --no-color · typed: --compilers=\d+ --randomize-all --label-filter=!x\n  Suite +Flags +Procs +Time +Result\n`))
 				Ω(out).Should(MatchRegexp(`(?m)^  \./alpha +--focus=pass +2 +[\d.]+(µs|ms|s) +passed$`))
 				Ω(out).Should(MatchRegexp(summaryRow("./beta", 1, "passed")))
 				Ω(out).Should(MatchRegexp(`\n\nGinkgo ran 2 suites in .*\nTest Suite Passed\n$`))
@@ -520,10 +520,21 @@ var _ = Describe("Running a Plan with -plan", func() {
 				session := startGinkgo(fm.PathTo("plan"), "-plan=child", "--dry-run", "--seed=1")
 				Eventually(session, time.Minute).Should(gexec.Exit(0))
 				out := string(session.Out.Contents())
-				Ω(out).Should(MatchRegexp(`\nPlan "child" · plan flags: --json-report=b.json --label-filter="!a && !b" --no-color --timeout=15m0s · typed: --compilers=\d+ --dry-run --seed=1\n`))
+				Ω(out).Should(MatchRegexp(`\nPlan "child" · plan flags: --no-color --label-filter="!a && !b" --timeout=15m --json-report=b.json · typed: --compilers=\d+ --dry-run --seed=1\n`))
 				Ω(out).ShouldNot(ContainSubstring("timeout=8m"))
 				Ω(out).ShouldNot(ContainSubstring("a.json"))
 				Ω(out).Should(MatchRegexp(`(?m)^  \./alpha +--focus="pass pass" +1 +`))
+			})
+
+			It("shows only the winning value of a plan flag that a typed flag replaces, and each plan flag as the file spelled it, in the file's order", func() {
+				fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {
+					"p": {"max-procs": 2, "flags": ["--timeout=15m", "--output-dir=a", "--no-color", "--grace-period=45s"], "run": [{"packages": ["./alpha"], "procs": 1}]}
+				}}`)
+				session := startGinkgo(fm.PathTo("plan"), "-plan=p", "--seed=1", "--output-dir=b", "--dry-run")
+				Eventually(session, time.Minute).Should(gexec.Exit(0))
+				out := string(session.Out.Contents())
+				Ω(out).Should(MatchRegexp(`\nPlan "p" · plan flags: --timeout=15m --no-color --grace-period=45s · typed: --compilers=\d+ --seed=1 --output-dir=b --dry-run\n`))
+				Ω(out).ShouldNot(ContainSubstring("--output-dir=a"))
 			})
 
 			Describe("the panel", func() {

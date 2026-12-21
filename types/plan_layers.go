@@ -3,6 +3,7 @@ package types
 import (
 	"flag"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -160,82 +161,111 @@ func dashed(name string) string {
 	return "--" + name
 }
 
-// typedFlags lists the flags that were typed, other than the ones that choose a plan, in name order, each as name=value.
-// The value is what the flag parsed to, so it can be spelled differently from what was typed (a duration of 5m comes back as 5m0s).
+// typedFlags lists the flags that were typed, other than the ones that choose a plan, each as it was typed, in the order typed.
+// A flag typed more than once appears once, at its last value, unless it is a list, which lists every value.
 // A value that holds whitespace is quoted.
 func (f GinkgoFlagSet) typedFlags() []string {
-	typed := []string{}
-	for _, set := range f.setFlags() {
+	typed := []spelledFlag{}
+	for _, set := range f.spelled() {
 		if set.name != "plan" && set.name != "plan-proc-scale" {
-			typed = append(typed, set.texts...)
+			typed = append(typed, set)
 		}
 	}
-	return typed
+	return spelledTexts(f, typed)
 }
 
-// describeLayers lists the flags the layers set, each once, at the value that wins when the layers merge in order
+// describeLayers lists the flags the layers set, as each layer spelled them, in the order the layers give them.
+// A flag appears once, at the value that wins when the layers merge in order, and a flag that was typed does not appear, as the typed value replaces it.
 func (f GinkgoFlagSet) describeLayers(layers []planlayers.Layer) []string {
-	winning := map[string]setFlag{}
+	typedKeyPaths := map[string]bool{}
+	for _, set := range f.spelled() {
+		typedKeyPaths[set.keyPath] = true
+	}
+	described := []spelledFlag{}
 	for _, layer := range layers {
 		layerFlags, err := bindFlagSet(GinkgoFlagSet{flags: f.flags, bindings: newPlanLayerBindings(), sections: f.sections}, nil)
 		if err != nil || layerFlags.flagSet.Parse(layer.Args) != nil {
 			return nil
 		}
-		for _, set := range layerFlags.setFlags() {
-			winning[set.keyPath] = set
-		}
+		set := layerFlags.spelled()
+		described = slices.DeleteFunc(described, func(earlier spelledFlag) bool {
+			return slices.ContainsFunc(set, func(s spelledFlag) bool { return s.keyPath == earlier.keyPath })
+		})
+		described = append(described, set...)
 	}
-	sets := make([]setFlag, 0, len(winning))
-	for _, set := range winning {
-		sets = append(sets, set)
-	}
-	slices.SortFunc(sets, func(a, b setFlag) int { return strings.Compare(a.name, b.name) })
-	described := []string{}
-	for _, set := range sets {
-		described = append(described, set.texts...)
-	}
-	return described
+	described = slices.DeleteFunc(described, func(s spelledFlag) bool { return typedKeyPaths[s.keyPath] })
+	return spelledTexts(f, described)
 }
 
-// setFlag is a flag that was set, with its text as name=value, once for each value of a list
-type setFlag struct {
+// spelledFlag is a flag as it was set: by its name and the text of its value
+type spelledFlag struct {
 	name    string
 	keyPath string
-	texts   []string
+	raw     string
+	isBool  bool
 }
 
-// setFlags lists the flags that were set, in name order
-func (f GinkgoFlagSet) setFlags() []setFlag {
-	sets := []setFlag{}
-	f.flagSet.Visit(func(set *flag.Flag) {
-		for _, gf := range f.flags {
-			if gf.Name != set.Name && gf.DeprecatedName != set.Name {
+func (s spelledFlag) text() string {
+	if s.isBool && s.raw == "true" {
+		return dashed(s.name)
+	}
+	return dashed(s.name) + "=" + quotedIfSpaced(s.raw)
+}
+
+// spelledTexts is the text of each flag, with all but the last value of a flag that is not a list dropped
+func spelledTexts(f GinkgoFlagSet, sets []spelledFlag) []string {
+	texts := []string{}
+	for i, set := range sets {
+		if value, ok := valueAtKeyPath(f.bindings, set.keyPath); ok && value.Kind() != reflect.Slice {
+			if slices.ContainsFunc(sets[i+1:], func(later spelledFlag) bool { return later.keyPath == set.keyPath }) {
 				continue
 			}
-			value, ok := valueAtKeyPath(f.bindings, gf.KeyPath)
-			if !ok {
-				return
-			}
-			flagSet := setFlag{name: set.Name, keyPath: gf.KeyPath}
-			switch v := value.Interface().(type) {
-			case bool:
-				if v {
-					flagSet.texts = append(flagSet.texts, dashed(set.Name))
-				} else {
-					flagSet.texts = append(flagSet.texts, dashed(set.Name)+"=false")
-				}
-			case []string:
-				for _, elem := range v {
-					flagSet.texts = append(flagSet.texts, dashed(set.Name)+"="+quotedIfSpaced(elem))
-				}
-			default:
-				flagSet.texts = append(flagSet.texts, dashed(set.Name)+"="+quotedIfSpaced(fmt.Sprint(v)))
-			}
-			sets = append(sets, flagSet)
-			return
 		}
-	})
-	return sets
+		texts = append(texts, set.text())
+	}
+	return texts
+}
+
+// spelled lists the flags that were set through f's flag set, in the order they were set
+func (f GinkgoFlagSet) spelled() []spelledFlag {
+	if f.spelling == nil {
+		return nil
+	}
+	return slices.Clone(*f.spelling)
+}
+
+// spellingValue records the text each Set call receives, in the order the calls come
+type spellingValue struct {
+	flag.Value
+	name, keyPath string
+	record        *[]spelledFlag
+}
+
+func (v *spellingValue) Set(s string) error {
+	if err := v.Value.Set(s); err != nil {
+		return err
+	}
+	*v.record = append(*v.record, spelledFlag{name: v.name, keyPath: v.keyPath, raw: s, isBool: v.IsBoolFlag()})
+	return nil
+}
+
+func (v *spellingValue) String() string {
+	if v.Value == nil {
+		return ""
+	}
+	return v.Value.String()
+}
+
+func (v *spellingValue) IsBoolFlag() bool {
+	b, ok := v.Value.(interface{ IsBoolFlag() bool })
+	return ok && b.IsBoolFlag()
+}
+
+func (v *spellingValue) Get() any {
+	if g, ok := v.Value.(flag.Getter); ok {
+		return g.Get()
+	}
+	return nil
 }
 
 func quotedIfSpaced(value string) string {

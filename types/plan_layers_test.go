@@ -87,11 +87,16 @@ var _ = Describe("ApplyPlanLayers", func() {
 		Ω(cliConfig).Should(Equal(types.NewDefaultCLIConfig()))
 	})
 
-	It("lists the typed flags in name order, leaving out the ones that choose a plan", func() {
+	It("lists the typed flags in the order typed, leaving out the ones that choose a plan", func() {
 		typing("-plan=ci", "-plan-proc-scale=fit", "--focus=a", "--focus=b b", "-v", "--race=false", "--label-filter=!x && !y", "--repeat=2")
-		Ω(planlayers.Typed(flags)).Should(Equal([]string{"--focus=a", `--focus="b b"`, `--label-filter="!x && !y"`, "--race=false", "--repeat=2", "-v"}))
+		Ω(planlayers.Typed(flags)).Should(Equal([]string{"--focus=a", `--focus="b b"`, "-v", "--race=false", `--label-filter="!x && !y"`, "--repeat=2"}))
 		typing()
 		Ω(planlayers.Typed(flags)).Should(BeEmpty())
+	})
+
+	It("lists a typed flag as it was typed, and once at its last value unless it is a list", func() {
+		typing("--timeout=15m", "--repeat=1", "--output-dir", "out", "--repeat=2", "--skip=a", "--skip=b")
+		Ω(planlayers.Typed(flags)).Should(Equal([]string{"--timeout=15m", "--output-dir=out", "--repeat=2", "--skip=a", "--skip=b"}))
 	})
 
 	It("describes the flags of layers once each, at the value that wins, with a value that holds a space in quotes", func() {
@@ -99,10 +104,29 @@ var _ = Describe("ApplyPlanLayers", func() {
 			{Name: "parent", Args: []string{"--timeout=8m", "--json-report=a.json", "--label-filter", "!a && !b", "--focus=x", "--race"}},
 			{Name: "child", Args: []string{"--timeout=15m", "--json-report=b.json", "--focus=y y", "--race=false", "-v"}},
 		}
-		Ω(planlayers.Describe(flags, layers)).Should(Equal([]string{"--focus=\"y y\"", "--json-report=b.json", `--label-filter="!a && !b"`, "--race=false", "--timeout=15m0s", "-v"}))
-		Ω(planlayers.Describe(flags, layers[:1])).Should(Equal([]string{"--focus=x", "--json-report=a.json", `--label-filter="!a && !b"`, "--race", "--timeout=8m0s"}))
+		Ω(planlayers.Describe(flags, layers)).Should(Equal([]string{`--label-filter="!a && !b"`, "--timeout=15m", "--json-report=b.json", `--focus="y y"`, "--race=false", "-v"}))
+		Ω(planlayers.Describe(flags, layers[:1])).Should(Equal([]string{"--timeout=8m", "--json-report=a.json", `--label-filter="!a && !b"`, "--focus=x", "--race"}))
 		Ω(planlayers.Describe(flags, nil)).Should(BeEmpty())
 		Ω(planlayers.Describe(flags, []planlayers.Layer{{Name: "bad", Args: []string{"--nonesuch"}}})).Should(BeNil())
+	})
+
+	It("describes the flags of layers as the file spelled them, in the order the layers give them", func() {
+		layers := []planlayers.Layer{
+			{Name: "parent", Args: []string{"--timeout=90s", "--seed=7", "--grace-period", "1m0s"}},
+			{Name: "child", Args: []string{"--slow-spec-threshold=1500ms", "--race", "--focus=a", "--focus=b"}},
+		}
+		Ω(planlayers.Describe(flags, layers)).Should(Equal([]string{"--timeout=90s", "--seed=7", "--grace-period=1m0s", "--slow-spec-threshold=1500ms", "--race", "--focus=a", "--focus=b"}))
+	})
+
+	It("leaves out a flag that was typed, as the typed value replaces it, and keeps a flag that was not", func() {
+		typing("--output-dir=b", "--focus=c", "--timeout=10m")
+		layers := []planlayers.Layer{
+			{Name: "parent", Args: []string{"--output-dir=a", "--focus=x", "--focus=y", "--repeat=2"}},
+			{Name: "child", Args: []string{"--timeout=15m", "--label-filter=slow", "--output-dir=a2"}},
+		}
+		Ω(planlayers.Describe(flags, layers)).Should(Equal([]string{"--repeat=2", "--label-filter=slow"}))
+		Ω(planlayers.Typed(flags)).Should(Equal([]string{"--output-dir=b", "--focus=c", "--timeout=10m"}))
+		Ω(planlayers.Describe(flags, layers[:1])).Should(Equal([]string{"--repeat=2"}))
 	})
 
 	It("takes each element of a layer as one argument, a flag and its value as two", func() {
