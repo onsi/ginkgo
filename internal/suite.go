@@ -766,20 +766,11 @@ func (suite *Suite) isRunningInParallel() bool {
 	return suite.config.ParallelTotal > 1
 }
 
-// The caller holds selectiveLock.
-func (suite *Suite) snapshotCurrentSpecReport() types.SpecReport {
-	report := suite.currentSpecReport
-	report.ProgressReports = slices.Clone(report.ProgressReports)
-	report.ReportEntries = slices.Clone(report.ReportEntries)
-	report.SpecEvents = slices.Clone(report.SpecEvents)
-	return report
-}
-
 // willRun announces that the current spec or suite node is about to run.  It must be followed by exactly one processCurrentSpecReport.
 func (suite *Suite) willRun() {
 	suite.selectiveLock.Lock()
 	suite.resetCapturedOutput()
-	report := suite.snapshotCurrentSpecReport()
+	report := suite.currentSpecReport
 	suite.selectiveLock.Unlock()
 	suite.reporter.WillRun(report)
 	if suite.isRunningInParallel() {
@@ -801,7 +792,7 @@ func (suite *Suite) willRun() {
 func (suite *Suite) processCurrentSpecReport() {
 	suite.selectiveLock.Lock()
 	suite.currentSpecReport = suite.withTimelineInCapturedOutput(suite.currentSpecReport, suite.capturedGinkgoWriterOutput)
-	report := suite.snapshotCurrentSpecReport()
+	report := suite.currentSpecReport
 	suite.selectiveLock.Unlock()
 	suite.reporter.DidRun(report)
 	if suite.isRunningInParallel() {
@@ -1388,8 +1379,8 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (ret
 	}
 	var gracePeriodChannel <-chan time.Time
 
-	outcomeC := make(chan types.SpecState, 1)
-	failureC := make(chan types.Failure, 1)
+	outcomeC := make(chan types.SpecState)
+	failureC := make(chan types.Failure)
 	goroutineIDC := make(chan uint64, 1)
 	run := &nodeGoroutine{}
 
