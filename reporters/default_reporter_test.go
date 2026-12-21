@@ -2203,12 +2203,46 @@ var _ = Describe("DefaultReporter", func() {
 		),
 	)
 
+	Describe("a warning that was emitted as a progress report", func() {
+		It("is not repeated in the timeline of the spec it was emitted during", func() {
+			warning := PR("{{bold}}{{orange}}A warning{{/}}\nwith a detail", true, 2)
+			reporter := reporters.NewDefaultReporterUnderTest(C(), buf)
+			reporter.EmitProgressReport(warning)
+			Expect(string(buf.Contents())).Should(ContainSubstring("A warning"))
+			Expect(string(buf.Contents())).ShouldNot(ContainSubstring("Progress Report for Ginkgo Process"))
+			buf.Clear()
+
+			reporter.DidRun(S(types.NodeTypeIt, "A", cl0, types.SpecStateFailed, GW("some output\n"), warning,
+				F("failure\nmessage", cl1, types.FailureNodeIsLeafNode, FailureNodeLocation(cl0), types.NodeTypeIt)))
+			Expect(string(buf.Contents())).Should(ContainSubstring("Timeline >>"))
+			Expect(string(buf.Contents())).Should(ContainSubstring("some output"))
+			Expect(string(buf.Contents())).ShouldNot(ContainSubstring("A warning"))
+			Expect(string(buf.Contents())).ShouldNot(ContainSubstring("with a detail"))
+		})
+
+		It("leaves a progress report that shows where a node is in the timeline", func() {
+			report := PR("A Message", types.NodeTypeIt, CurrentNodeText("My Spec"), LeafNodeText("My Spec"))
+			reporter := reporters.NewDefaultReporterUnderTest(C(), buf)
+			reporter.DidRun(S(types.NodeTypeIt, "A", cl0, types.SpecStateFailed, GW("some output\n"), report,
+				F("failure\nmessage", cl1, types.FailureNodeIsLeafNode, FailureNodeLocation(cl0), types.NodeTypeIt)))
+			Expect(string(buf.Contents())).Should(ContainSubstring("A Message"))
+		})
+	})
+
 	DescribeTable("EmitProgressReport",
 		func(conf types.ReporterConfig, report types.ProgressReport, expected ...any) {
 			reporter := reporters.NewDefaultReporterUnderTest(conf, buf)
 			reporter.EmitProgressReport(report)
 			Expect(string(buf.Contents())).Should(MatchLines(expected...))
 		},
+		Entry("With a message and no node, which is a warning that carries no progress report heading, in parallel too",
+			C(),
+			PR("{{bold}}{{orange}}A warning{{/}}\nwith a detail, and 100% of a percent sign", true, 2),
+			INDENTED_DELIMITER,
+			"  {{bold}}{{orange}}A warning{{/}}",
+			"  with a detail, and 100% of a percent sign",
+			INDENTED_DELIMITER,
+			""),
 		//just headers to start
 		Entry("With a suite node",
 			C(),

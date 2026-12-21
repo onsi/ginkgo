@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -247,7 +248,7 @@ func (r *DefaultReporter) DidRun(report types.SpecReport) {
 	var timeline types.Timeline
 	showTimeline := !timelineHasBeenStreaming && (v.GTE(types.VerbosityLevelVerbose) || report.Failed())
 	if showTimeline {
-		timeline = report.Timeline().WithoutHiddenReportEntries()
+		timeline = withoutWarnings(report.Timeline().WithoutHiddenReportEntries())
 		keepVeryVerboseSpecEvents := v.Is(types.VerbosityLevelVeryVerbose) ||
 			(v.Is(types.VerbosityLevelVerbose) && r.conf.ShowNodeEvents) ||
 			(report.Failed() && r.conf.ShowNodeEvents)
@@ -533,6 +534,12 @@ func (r *DefaultReporter) emitFailure(indent uint, state types.SpecState, failur
 }
 
 func (r *DefaultReporter) EmitProgressReport(report types.ProgressReport) {
+	if isWarning(report) {
+		r.emitDelimiter(1)
+		r.emitBlock(r.fi(1, "%s", report.Message))
+		r.emitDelimiter(1)
+		return
+	}
 	r.emitDelimiter(1)
 
 	if report.RunningInParallel {
@@ -541,6 +548,18 @@ func (r *DefaultReporter) EmitProgressReport(report types.ProgressReport) {
 	shouldEmitGW := report.RunningInParallel || r.conf.Verbosity().LT(types.VerbosityLevelVerbose)
 	r.emitProgressReport(1, shouldEmitGW, true, report)
 	r.emitDelimiter(1)
+}
+
+// isWarning is true of a report that Ginkgo emits to say something about the run, rather than to show where a node is
+func isWarning(report types.ProgressReport) bool {
+	return report.Message != "" && report.IsZero() && report.LeafNodeText == "" && len(report.Goroutines) == 0
+}
+
+func withoutWarnings(timeline types.Timeline) types.Timeline {
+	return slices.DeleteFunc(slices.Clone(timeline), func(entry types.TimelineEvent) bool {
+		report, ok := entry.(types.ProgressReport)
+		return ok && isWarning(report)
+	})
 }
 
 func (r *DefaultReporter) emitProgressReport(indent uint, emitGinkgoWriterOutput, emitGroup bool, report types.ProgressReport) {

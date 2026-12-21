@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -29,4 +30,22 @@ var _ = Describe("DeferCleanup from a node Ginkgo has abandoned", func() {
 		Ω(fm.PathTo("abandoned_defer_cleanup", "late-cleanup-ran")).Should(BeAnExistingFile())
 		Ω(fm.PathTo("abandoned_defer_cleanup", "early-cleanup-ran")).Should(BeAnExistingFile())
 	})
+
+	DescribeTable("a spec that ignores its context and calls DeferCleanup after an interrupt",
+		func(args ...string) {
+			fm.MountFixture("abandoned_late_cleanup")
+			session := startGinkgo(fm.PathTo("abandoned_late_cleanup"), append([]string{"--no-color"}, args...)...)
+			Eventually(fm.PathTo("abandoned_late_cleanup", "blocking"), time.Minute).Should(BeAnExistingFile())
+			session.Interrupt()
+			Eventually(session, time.Minute).Should(gexec.Exit(130))
+			out := string(session.Out.Contents())
+
+			Ω(strings.Count(out, "DeferCleanup was called at")).Should(Equal(1), "the warning that the callback is queued prints once, not again in the failed spec's timeline")
+			Ω(strings.Count(out, "ran at the end of the suite")).Should(Equal(1))
+			Ω(out).ShouldNot(MatchRegexp(`Progress Report for Ginkgo Process #\d+\n\s*(The )?DeferCleanup`), "a warning is not a progress report")
+			Ω(fm.PathTo("abandoned_late_cleanup", "late-cleanup-ran")).Should(BeAnExistingFile())
+		},
+		Entry("in a serial run"),
+		Entry("in a parallel run", "--procs=2"),
+	)
 })
