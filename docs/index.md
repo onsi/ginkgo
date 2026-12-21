@@ -3542,7 +3542,7 @@ Interruptible nodes and the `SpecTimeout`/`NodeTimeout` decorators allow you to 
 
 When a node times out, Ginkgo cancels its `SpecContext` and then waits for it to exit for a period of time called the **Grace Period**.  If the node exits within the Grace Period, Ginkgo will continue with the relevant portions of the spec (specifically, Ginkgo will behave as if a failure occurred and skip any subsequent setup or subject nodes and, instead, simply run through the cleanup nodes).  If, however, the node does not exit within the Grace Period, Ginkgo will allow the node to _leak_ and proceed with the relevant portion of the spec.
 
-A leaked node continues to run in the background - and this can, potentially, be a source of confusion for future specs as a leaked node can interact with Ginkgo's global callbacks (e.g. `Fail`, or `AddReportEntry`) and pollute the currently running spec.  For this reason, it's important to write specs that respond to cancelled contexts and exit as soon as possible.  Nonetheless, Ginkgo takes the opinion that it is better to potentially leak a node and continue with the suite than to allow the suite to hang forever.  When a node is leaked due to a timeout and elapsed Grace Period, Ginkgo will emit a message stating that the node has leaked along with a [Progress Report](#getting-visibility-into-long-running-specs) that shows the currently running code in the leaked goroutine.
+A leaked node continues to run in the background.  Ginkgo identifies its goroutine and keeps what it does away from later specs as far as it can: a failure from the node, or from a goroutine it started directly, is reported once as a warning instead of failing the running spec, and its `DeferCleanup`s are queued to run at the end of the suite.  Before running that queue, and again before `RunSpecs` returns, Ginkgo waits for leaked nodes that are still running, each up to its Grace Period, but never past `--timeout` or after an interrupt.  A second interrupt skips the queue.  This is best effort: Ginkgo doesn't follow goroutines any further down, other callbacks such as `AddReportEntry` still land on the running spec, and if Ginkgo can't identify the node's goroutine (it looks for exactly one goroutine still running a node body that it hasn't already leaked), its late calls are treated as the running spec's.  For these reasons, it's important to write specs that respond to cancelled contexts and exit as soon as possible.  Nonetheless, Ginkgo takes the opinion that it is better to potentially leak a node and continue with the suite than to allow the suite to hang forever.  When a node is leaked due to a timeout and elapsed Grace Period, Ginkgo will emit a message stating that the node has leaked along with a [Progress Report](#getting-visibility-into-long-running-specs) that shows the currently running code in the leaked goroutine.
 
 The Grace Period can be configured on a per-node basis using the `GracePeriod` decorator (which can be applied to any interruptible node) and/or globally with the `--grace-period=<DURATION>` cli flag.
 
@@ -4005,7 +4005,7 @@ Now Ginkgo will walk the file tree and search for spec suites.  It will compile 
 
 As with `go test ./...`, a recursive walk (`ginkgo -r` or `ginkgo ./...`, and likewise `ginkgo build` and `ginkgo watch`) skips a package whose files are all excluded by build constraints, such as a package guarded by `//go:build e2e` when you don't pass `--tags=e2e`.  Ginkgo takes the tags from `--tags`, or from `-tags` in `GOFLAGS` when you omit it.  A package you name explicitly is not skipped, so `ginkgo ./e2e` fails to compile without the tag, as `go test ./e2e` does.
 
-When there are multiple suites to run, Ginkgo compiles them while it runs them, and runs them in series one after another (to run them concurrently you’ll need to set up a [plan](#running-suites-concurrently-and-sharing-configuration-with-plans)).  Ginkgo compiles the first suite on its own, so that it can start running right away, then compiles the rest of the suites in batched `go test -c` invocations.  This batching is new as of Ginkgo 2.40.0 - prior versions compiled individual suites in parallel yielding poor performance compated to `go test -c`; the `—compilers` flag used to control how many parallel compilations occured at once, it now controls how many batches of `go test -c` run at once.
+When there are multiple suites to run, Ginkgo compiles them while it runs them, and runs them in series one after another (to run them concurrently you’ll need to set up a [plan](#running-suites-concurrently-and-sharing-configuration-with-plans)).  Ginkgo compiles the first suite on its own, so that it can start running right away, then compiles the rest of the suites in batched `go test -c` invocations.  This batching is new as of Ginkgo 2.40.0 - prior versions compiled individual suites in parallel yielding poor performance compared to `go test -c`; the `--compilers` flag used to control how many parallel compilations occurred at once, it now controls how many batches of `go test -c` run at once.
 
 A few setups still compile one suite at a time, notably `ginkgo build -o`, `ginkgo watch`, `GINKGO_GOBINARY`, and go flags such as `-toolexec` or `-overlay` that depend on the directory `go test -c` runs in.
 
@@ -4067,41 +4067,43 @@ and here's how you run it:
 ginkgo -plan=test
 ```
 
-Ginkgo lines the suites up in a queue, in the order the entries list them, and starts each one once it has compiled and if its procs fit under `max-procs`.  Here `./db` comes first; it is marked `alone` which ensures it runs in isolation without any other suites running concurrently - perhaps its specs use a fixed port, or a database the other suites also touch, or maybe it reads the source tree while another suite writes into it.  `alone` allows you to identify suites that must run exclusively of all others.  Note that running `alone` does not mean running serially and `./db` is given `2` proces to run.
+Ginkgo lines the suites up in a queue, in the order the entries list them, and starts each one once it has compiled and if its procs fit under `max-procs`.  Here `./db` comes first; it is marked `alone` which ensures it runs in isolation without any other suites running concurrently - perhaps its specs use a fixed port, or a database the other suites also touch, or maybe it reads the source tree while another suite writes into it.  `alone` allows you to identify suites that must run exclusively of all others.  Note that running `alone` does not mean running serially and `./db` is given `2` procs to run.
 
-After `./db` ,`./integration` starts with 16 procs, and every other suite in the module runs at 4 procs a suite, two at a time beside `./integration` and six at a time once it finishes; `./...` doesn't run `./db` or `./integration` a second time.  
+After `./db`, `./integration` starts with 16 procs, and every other suite in the module runs at 4 procs a suite, two at a time beside `./integration` and six at a time once it finishes; `./...` doesn't run `./db` or `./integration` a second time.  
 
-The output of two suites is never interleaved: a suite running alone streams, and suites running side by side print theirs in chunks, each under a `[plan]` line that names the suite.  At an interactive terminal a live panel  shows each running suite's progress instead, and every suite prints whole as it finishes.  The run ends with one summary table listing each suite with its flags, its procs, how long it took and its result.
+Managing output for concurrent test suites is tricky… A suite running alone always streams.  But when multiple suites are running concurrently, the behavior of the output depends on the context.  In an interactive terminal a live panel streams each running suite's progress in an independent section of the terminal.  In a CI/agentic/non-terminal context each suite’s output is emitted periodically in chunks that begin wtih a `[plan]` line with the name of the suite.  These chunks can interleave, but the contents of a chunk are guaranteed to be the output of just the named suite.   In eithe case, the run ends with one summary table listing each suite and its result, and under it the specs that failed.
 
-A plan is often the first time your suites run at the same time, and suites that passed one after another can collide over a port, a file or a database that nothing marked as shared.  Run a new plan a few times, with `--randomize-suites` to vary the order within each entry, before you trust it, and either mark the suites that collide `alone` or identify different sharding patterns to isolate them adequately.
+A plan is often the first time your suites run at the same time, and suites that passed running serially can collide over a port, a file or a database that is inadvertantly shared across suties.  Run a new plan a few times, with `--randomize-suites` to vary the order within each entry, before you trust it, and either mark the suites that collide `alone` or identify different sharding patterns to isolate them adequately.
 
-Plans are reusable sets of configuration.  The `race` plan `extends` `test`: it inherits the same packages and procs and adds `--race`, so `ginkgo -plan=race` is the same run with the race detector on.  The `env` setting reaches every suite's processes; setting `GOMAXPROCS` is worth doing when many procs share the machine.
+In addition to definiting a concurrent poool of suites, plans are reusable sets of configuration.  In the example above, the `race` plan `extends` `test`: it inherits the same packages and procs and adds `--race`.  The `env` setting reaches every suite's processes; note that setting `GOMAXPROCS`, in particular, is worth doing when many procs share the machine.
 
-To move an invocation you already run into a plan, drop `-r`, `-p` and any `--procs`, put its other flags in the plan's `flags`, and end `run` with a `./...` entry after the entries for the suites that need procs of their own.  Some things stay outside the plan:
+We recommend measuring and experimenting when adopting plans.  You’ll often find an efficient mix of inter-suite concurrency and intra-suite parallelism that depends on the characteristics of each suite.  For example, heavy integration sutites often saturate a machine’s resoures at `procs <` the number of cores and are best left to run alone or with at most one or two concurrent unit test lanes.  Small unit tests may run more efficiently with small core counts but high concurrency.  Mixing and matching among these is now possible with the `plan` abstraction.  If you use a coding agent, ask it to read the Ginkgo skills and explore the parameter space to optimize your suite’s total runtime.
 
-- Environment your Makefile or CI script computes stays there: the suites inherit the environment of the `ginkgo` CLI, and a plan's `env` adds to it, overriding a variable of the same name, but can't remove one.
-- A plan's packages are written in the file, so a lane that picks its packages when it runs, say from what changed, stays an ordinary `ginkgo` invocation.
-- A plan runs packages without Ginkgo specs with `go test` and its Ginkgo suites with the CLI, so if you also run your Ginkgo suites under `go test ./...`, keep that line after the plan.
+Plans hard-code the number of `max-procs` and are typically written to run optimally on a given class of machine.  For exmaple, you might invest some effort to find an optimal plan for a 24-core CI machine.  This plan can thenbe automatically scaled to run on a smaller machne using the `-plan-proc-scale` flag. 
 
-`--skip-package` works in a plan's `flags` as it does when typed: it applies to the whole plan, and drops the packages it matches from every entry.
-
-The flags you type are layered on top of the plan's, so you can narrow a plan without editing it:
-
-```bash
-ginkgo -plan=test --focus=billing -v
-```
-
-A flag you type replaces the plan's value for that flag whole.  If the plan's `flags` hold a guard such as `--label-filter=!flaky`, typing `--label-filter=billing` runs the flaky specs too, so narrow with `--focus` instead, or repeat the guard: `--label-filter='billing && !flaky'`.
-
-A plan written for a 24-core CI machine can be automatically scaled to run on a smaller one.  `-plan-proc-scale=fit` scales `max-procs` and every entry's `procs` down to the cores Ginkgo sees, and never scales them up:
+`-plan-proc-scale=fit` scales `max-procs` and every entry's `procs` down to the number of cores Ginkgo sees (it never scales them up):
 
 ```bash
 ginkgo -plan=test -plan-proc-scale=fit
 ```
 
-Set `max-procs` to the core count of the largest machine that runs the plan, or lower when that machine is shared with other work or the repo already caps how many procs its tests may use.  On a smaller machine, an entry that scales down to 1 proc runs its suites in series, so read the summary table's Time column there too: the suite that dominates a scaled run may not be the one that dominates the full one.
+Alternatively, if you intend to share a machine across multiple independent projects (say you have multiple agents working) you can alloce a numeric `-plan-proc-scale` to each project.  `-plan-proc-scale=0.25`, for example, will scale down `max-procs` and every entery’s `procs` by a factor of `4`.    You can even scale them up if you happen to run on a larger machine - e.g. `-plan-proc-scale=2.5`.
+
+A reasonable pattern is to set `max-procs` to the core count of the largest machine that runs the plan and tune the individual `procs` accordingly.  On a smaller machine you can then use `fit` or a fraction of your choice to scale the plan down.  
 
 For the file format, every key, how flags are layered, and how failures, timeouts, output and reports work in a plan, see [Running Plans: Shared Configuration and Concurrent Suites](#running-plans-shared-configuration-and-concurrent-suites) in the CLI chapter.
+
+Finally, a few more notes about how flags interact with `plan`:
+
+`--skip-package` works in a plan's `flags` just like it does when typed on the command line: it applies to the whole plan, and drops the packages it matches from every entry.  This lets you easily filter out specific packages while still using `./…` in the plan.
+
+The flags you type when invoking the CLI are layered on top of the plan's.  This let’s you arrow a plan without editing it:
+
+```bash
+ginkgo -plan=test --focus=billing -v
+```
+
+Note, however, that a flag you type *always* replaces the plan's value for that flag whole.  If the plan's `flags` hold a guard such as `--label-filter=!slow`, typing `--label-filter=billing` runs the slow specs too.  You can either narrow it with `--focus` instead, or repeat the guard: `--label-filter='billing && !slow'`.
 
 #### Running Multiple Suites in a Single Test Process
 
@@ -4499,7 +4501,7 @@ go build -o bin/ginkgo github.com/onsi/ginkgo/v2/ginkgo
 
 Build the binary rather than invoking the CLI with `go run`: `go run` catches `SIGINT` but dies on a `SIGTERM` without passing it on, so a CI system that stops a job with `SIGTERM` would leave your suites running.  See [Interrupting, Aborting, and Timing Out Suites](#interrupting-aborting-and-timing-out-suites).
 
-Once you have `ginkgo` running on CI, you'll want to pick and choose the optimal set of flags for your test runs.  We recommend the following set of flags when running in a continuous integration environment:
+Once you have `ginkgo` running on CI, you'll want to pick and choose the optimal set of flags for your test runs.  To get started, we recommend the following set of flags when running in a continuous integration environment:
 
 ```bash
 bin/ginkgo -r -p --randomize-all --randomize-suites --fail-on-pending --fail-on-empty --keep-going --cover --coverprofile=cover.profile --race --trace --json-report=report.json --timeout=TIMEOUT --poll-progress-after=Xs --poll-progress-interval=Ys
@@ -4508,7 +4510,7 @@ bin/ginkgo -r -p --randomize-all --randomize-suites --fail-on-pending --fail-on-
 Here's why:
 
 - `-r` will recursively find and run all suites in the current directory.
-- `-p` will run each suite in parallel.  This can substantially speed up suites.  As of 2.23.4 the correct number of available CPUs is identified when running in a linux container - but if you see Ginkgo using the wrong number of CPUs on a shared machine/container you should run with `--procs=N` and `--compilers=N` to manually control the number of CPIs used.
+- `-p` will run each suite in parallel.  This is a decent starting point, however we recommend in investing in a CI-specific plan tailored to your CI machines (see below).
 - `--randomize-all` and `--randomize-suites` will randomize all specs and randomize the order in which suites run.  This will help you suss out spec pollution early!
 - `--fail-on-pending` will fail the suite if it contains any pending specs.  These are generally only used while developing the suite and should not be committed.
 - `--fail-on-empty` will fail the suite if it contains no specs or if all specs have been filtered out.  This can help you ensure that the CLI filters have not filtered out all specs (which typically means the filters are malformed).
@@ -4520,11 +4522,48 @@ Here's why:
 - `--timeout` allows you to specify a timeout for the `ginkgo` run.  The default duration is one hour, which may or may not be enough!
 - `--poll-progress-after` and `--poll-progress-interval` will allow you to learn where long-running specs are getting stuck.  Choose a values for `X` and `Y` that are appropriate to your suite.  A long-running integration suite, for example, might set `X` to `120s` and `Y` to `30s` - whereas a quicker set of unit tests might not need this setting.  Note that if you precompile suites and run them from a different directory relative to your source code, you may also need to set `--source-root` to enable Ginkgo to emit source code lines when generating progress reports.
 
-If your repo has a [plan](#running-suites-concurrently-and-sharing-configuration-with-plans), run it in CI in place of `-r -p`: put the CI-only flags in a `ci` plan that `extends` the everyday one, and run `bin/ginkgo -plan=ci -plan-proc-scale=fit`.  On a runner with fewer cores than the plan's `max-procs`, `fit` reshapes the everyday split: on a 4-core runner the example plan's `./integration` gets 3 procs and every other suite 1.  To keep the shape CI already has instead, give the `ci` plan its own `max-procs` and `run`.
-
 If running on Github actions: `--github-output` will make the output more readable in the Github actions console.
 
 If your CI system will only flush if a newline character is seen, you may want to set `--force-newlines` to ensure that the output is flushed correctly.
+
+You’ll often see significant performance and stability improvements by tuning the blend of suite concurrency (how many and which suites run at the same time) and suite parallelism (how many parallel processes each individual suite runs across).  We recommend investing some effort in establishing a `ci` specific [plan](#running-suites-concurrently-and-sharing-configuration-with-plans) tailored to your CI runners.  Here is an example plan that incorporates all the flags described above but more carefully delineates concurrency and parallelism for an 8-core CI worker:
+
+```jsonc
+// .ginkgo/plans.jsonc
+{
+  "$schema": "https://raw.githubusercontent.com/onsi/ginkgo/master/docs/schema/plans.v1.json",
+  "plans": {
+    "ci": {
+      "max-procs": 8,
+      "flags": [
+        "--randomize-all", "--randomize-suites",
+        "--fail-on-pending", "--fail-on-empty", "--keep-going",
+        "--cover", "--coverprofile=cover.profile",
+        "--race", "--trace",
+        "--json-report=report.json",
+        "--timeout=30m",
+        "--poll-progress-after=30s", "--poll-progress-interval=10s"
+      ],
+      "env": {"GORACE": "atexit_sleep_ms=0"},
+      "run": [
+        {
+          "packages": ["./integration"], "procs": 6,
+          "flags": ["--poll-progress-after=120s", "--poll-progress-interval=30s"]
+        },
+        {"packages": ["./..."], "procs": 2}
+      ]
+    }
+  }
+}
+```
+
+The entries take the place of `-r` and `-p`, which a plan doesn't accept: `./integration` gets 6 procs, so it runs beside one 2-proc unit suite at a time, and once it finishes four unit suites run side by side.  Its entry's `flags` give it longer progress polling than the unit suites, and `env` sets `GORACE=atexit_sleep_ms=0` to remove the race detector's fixed cost per suite.  `--timeout=30m` is one deadline for the whole plan.  Run it with the CLI you built:
+
+```bash
+bin/ginkgo -plan=ci
+```
+
+On a runner with fewer cores, add `-plan-proc-scale=fit` to scale the plan down to the cores Ginkgo sees.
 
 ### Supporting Custom Suite Configuration
 
@@ -6176,134 +6215,105 @@ Ginkgo then runs `sudo -E ./netns/netns.test <ARGS>` for every parallel process,
 
 ### Running Plans: Shared Configuration and Concurrent Suites
 
-A plan is a named set of packages, procs and flags that you run with `ginkgo -plan=NAME`.  [Running Suites Concurrently and Sharing Configuration with Plans](#running-suites-concurrently-and-sharing-configuration-with-plans) introduces plans with an example plans file; this section is the reference, and its examples refer to that file.
+A plan is a named set of packages, procs and flags that you run with `ginkgo -plan=NAME`.  [Running Suites Concurrently and Sharing Configuration with Plans](#running-suites-concurrently-and-sharing-configuration-with-plans) introduces plans with an example plans file; this section is the (largely AI-generated) reference, and its examples refer to that file.
 
 #### The Plans File
 
-Plans live in `.ginkgo/plans.jsonc`.  Ginkgo looks for the file in the current directory and then in each parent directory, up to the root of your Go module (or of your `go.work` workspace when you use one), as for `.ginkgo` templates.  It never looks above that root.  Ginkgo runs as if you had typed the command in the directory that holds `.ginkgo`: the plan's package paths and any relative paths you type are resolved there.
+Plans live in `.ginkgo/plans.jsonc`.  Ginkgo looks for the file in the current directory and then in each parent directory, up to the root of your Go module (or of your `go.work` workspace when you use one).  It then runs as if you had typed the command in the directory that holds `.ginkgo`: the plan's package paths and any relative paths you type are resolved there.
 
-The file is JSON with `//` and `/* */` comments and trailing commas allowed, and Ginkgo never writes to it.  Its top-level `plans` object maps each plan's name to the plan.  A JSON Schema for the file is published at `docs/schema/plans.v1.json`; point `$schema` at it with `"$schema": "https://raw.githubusercontent.com/onsi/ginkgo/master/docs/schema/plans.v1.json"`.
-
-#### Plan Keys
+The file is JSON with comments and trailing commas allowed, and Ginkgo never writes to it.  Its top-level `plans` object maps each plan's name to the plan.  A JSON Schema for the file is published, and you can point `$schema` at it: `"$schema": "https://raw.githubusercontent.com/onsi/ginkgo/master/docs/schema/plans.v1.json"`.
 
 A plan has these keys:
 
 - `max-procs` is the most procs the plan may use at once.
-- `run` is a list of entries, described below.
+- `run` is a list of entries.  Each entry has:
+  - `packages`, written as on the command line (`./...` included), relative to the directory that holds `.ginkgo`;
+  - `procs`, the number of parallel procs **per suite**, as with `--procs`.  It can't be more than `max-procs`;
+  - optionally, `flags` and `env` for the entry's suites, and `alone`: when `true`, each of the entry's suites runs with nothing else running.
 - `flags` are Ginkgo flags for every entry of the plan.  See [Flags in a Plan](#flags-in-a-plan).
-- `env` adds environment variables to every suite's processes.  See `env` below.
-- `extends` names one parent plan.  A child inherits `max-procs` and `run` whole unless it sets its own, its `flags` are layered after the parent's, and its `env` is merged with the child's keys winning.  Chains are fine; a cycle or an unknown parent is an error.
-- `panel` is `true` or `false`.  `"panel": false` turns off the live panel described in [Output and Exit Codes](#output-and-exit-codes), and a child inherits it unless it sets its own.  `true` is the default, and draws the panel only where Ginkgo would draw one anyway.
+- `env` adds environment variables to every suite's processes: the spec processes and any `--exec` program.  It never reaches compilation or the `ginkgo` CLI itself.
+- `extends` names one parent plan.  The child inherits `max-procs` and `run` unless it sets its own, its `flags` are layered after the parent's, and its `env` is merged with the parent's, the child's keys winning.  Chains are fine; a cycle or an unknown parent is an error.
+- `"panel": false` turns off the live panel described in [Output and Exit Codes](#output-and-exit-codes).
 
-Each entry of `run` has these keys:
+A package runs once per plan, at its first selection.  A later `/...` skips every package that was already selected, so `["./alpha", "./..."]` runs `alpha` first and then everything else, while naming a package outright after something already selected it (`["./...", "./alpha"]`) is an error.
 
-- `packages` lists the packages, written as on the command line, `./...` included, relative to the directory that holds `.ginkgo`.
-- `procs` is the number of parallel procs **per suite**, as with `--procs`, so an entry that selects several suites starts as many of them together as fit under `max-procs`.  An entry's `procs` can't be more than `max-procs`.
-- `flags` (optional) are Ginkgo flags for this entry's suites.
-- `env` (optional) adds environment variables to this entry's suites.
-- `alone` (optional): when `true`, each of the entry's suites runs with nothing else running.
-
-A package runs once per plan, at its first selection.  A package that you name outright after something already selected it (`["./...", "./alpha"]`) is an error, while a later `/...` skips every package that was already selected, its own root included (`["./alpha", "./..."]` runs `alpha` first and then everything else, and `[".", "./..."]` runs the root package once).  Every error in a plan's packages, a package that doesn't exist included, comes before the run's first line.  A warning after the start line, naming where it is written, tells you of an entry whose `/...` finds suites but none that are new, of an entry that `--skip-package` leaves with no suites, and of a package named outright that has no test files.
-
-`env`, in a plan or an entry, adds environment variables to the suite's processes: the spec processes and any `--exec` program.  It never reaches compilation or the `ginkgo` CLI itself.  Ginkgo does not set `GOMAXPROCS` for you, so a plan that runs many procs at once should set it, as the example's `GOMAXPROCS=2` does.
+Ginkgo does not set `GOMAXPROCS` for you.  A plan that runs many procs at once can set it in `env`, as the example's `GOMAXPROCS=2` does, but measure before keeping it: whatever the specs build or run inherits it too.
 
 #### Flags in a Plan
 
-`flags`, in a plan or an entry, are a list of strings with one argument in each, as a shell would hand them to `ginkgo`.  A value with spaces is one element (`"--label-filter=!slow && !flaky"`), and a flag and its value may be two (`"--repeat", "40"`).  A string is an error that shows you the list it would have meant.  `--exec` splits its own value into a program and its arguments, as it does when typed, so `"--exec=sudo -E"` is one element.
+`flags`, in a plan or an entry, are a list of strings with one argument in each, as a shell would hand them to `ginkgo`.  A value with spaces is one element, and a flag and its value may be two:
 
-What `flags` may not hold:
+```jsonc
+"flags": ["--label-filter=!slow && !flaky", "--repeat", "40"]
+```
 
-- Package paths, `-r`, `-p`, `--procs`, `--nodes` and `--fd`: the plan chooses the packages and the procs.  The error for `-p`, `--procs` or `--nodes`, typed or in the file, points you to [`-plan-proc-scale`](#scaling-a-plan).
-- `--execution-trace`, which plans don't take, typed or in the file, because suites that run side by side would all write the one trace.
-- Deprecated or removed flags.  Write flags by their current names: a deprecated spelling such as `--failFast`, or a removed flag such as `--progress`, is an error in a plan, though it still works when typed.
+Flags are layered, in order: the parent plan, the plan, the entry, and then the flags you type.  The last one to set a flag wins, whatever the value (so `--race=false` turns `--race` off), and a flag that takes a list, like `--focus`, is replaced whole rather than added to.  That means you can narrow any plan from the command line:
 
-Flags are layered, in order: the parent plan, the plan, the entry, and then the flags you type.  When more than one layer sets a flag the last one wins, whatever the value (so `--race=false` turns `--race` off), and a flag that takes a list, like `--focus`, is replaced whole rather than added to.  That means you can narrow any plan from the command line, as in `ginkgo -plan=test --focus=billing -v`.
+```bash
+ginkgo -plan=test --focus=billing -v
+```
 
-Flags that apply to the whole run - the report flags, `--output-dir`, `--keep-going`, `--timeout`, `--repeat`, `--until-it-fails`, `--randomize-suites`, `--compilers`, `--plan-output-interval`, and the Go build and profile flags such as `--race`, `--cover` and `--tags` - can be set in a plan's `flags` or typed, but not in an entry's `flags`.
+Flags that apply to the whole run, such as the report flags, `--timeout` and `--race`, can be set in a plan's `flags` or typed, but not in an entry's `flags`.
 
-`ginkgo -plan` refuses package arguments, and `-plan` and `-plan-proc-scale` can only be typed.  `ginkgo watch` and `ginkgo build` don't accept `-plan` or `-plan-proc-scale`.
+The plan chooses the packages and the procs, so `ginkgo -plan` refuses package arguments, and `flags` can't hold package paths or the flags that choose packages or procs, such as `-r`, `-p` and `--procs` (to change the procs, [scale the plan](#scaling-a-plan)).  Plans don't take `--execution-trace`, typed or in the file.  Write flags in a plan by their current names: a deprecated or removed flag is an error there, though it still works when typed.  `-plan` and `-plan-proc-scale` can only be typed, and `ginkgo watch` and `ginkgo build` don't accept them.
 
 #### Scaling a Plan
 
-`-plan-proc-scale` scales a plan.  `ginkgo -plan=test -plan-proc-scale=0.5` multiplies `max-procs` and every entry's `procs` by 0.5, rounding each to the nearest whole number (halves round up) and never going below 1 or above 1048576.  `-plan-proc-scale=fit` scales by the smaller of 1 and the number of cores the `ginkgo` CLI sees (its `GOMAXPROCS`) divided by `max-procs`, so a plan never asks for more procs than the machine has and is never scaled up.  `-plan-proc-scale=max-procs:8` scales by 8 divided by the plan's own `max-procs` (after `extends` is resolved), as a number would, so that the plan's `max-procs` becomes 8: the way to say how many procs this machine should use in total.  It takes a whole number from 1, and it may be more than the plan's `max-procs`, which scales the plan up.  Scaling changes only `max-procs` and the entries' `procs`: `env`, `GOMAXPROCS` included, stays as written.  The one other thing a plan scaled down changes is `--compilers`: unless you set it, typed or in the plan's `flags`, it defaults to the scaled `max-procs` rather than to one per core, and the start line says `compiling with N`.
+A plan written for a big machine can run on a smaller one.  `-plan-proc-scale` multiplies `max-procs` and every entry's `procs` by a factor, rounding each to the nearest whole number and never going below 1:
 
-Ginkgo prints a line at the start of the run naming the plan, the directory it came from, `max-procs` and any scale factor other than 1 (`max-procs 8 (max-procs:8 scaled the plan's 24 by 0.333)`), and a second line with each entry's packages, separated by `, `, and its procs after scaling (`./db 1 (alone) · ./integration 5 · ./... 1`).  An entry whose packages run past about 60 characters shows its first two and how many more there are (`./internal/compute, ./internal/harness, … (+14) 4`).  `--dry-run` previews a plan by running each suite in one proc, and packages without Ginkgo specs compile but run no tests.
+- `-plan-proc-scale=0.5` scales by 0.5.
+- `-plan-proc-scale=fit` scales by the smaller of 1 and the number of cores the `ginkgo` CLI sees (its `GOMAXPROCS`) divided by `max-procs`, so a plan never asks for more procs than the machine has and is never scaled up.
+- `-plan-proc-scale=max-procs:8` scales the plan so that its `max-procs` becomes 8: the way to say how many procs this machine should use in total.  It may be more than the plan's `max-procs`, which scales the plan up.
+
+Scaling changes only `max-procs` and the entries' `procs`: `env`, `GOMAXPROCS` included, stays as written.  The one other thing a plan scaled down changes is `--compilers`: unless you set it, it defaults to the scaled `max-procs` rather than to one per core.
+
+The run starts with a line naming the plan, the directory it came from, `max-procs` and any scale factor other than 1, and a second line with each entry's packages and its procs after scaling:
+
+```
+Running plan "sample" from /src/shop: max-procs 4
+  ./integration 2 · ./alpha, ./billing 1
+```
 
 #### How a Plan Runs
 
-A plan's suites form one queue, in the order its entries select them:
+A plan's suites form one queue, in the order its entries select them.  The suite at the head of the queue starts as soon as it has compiled and its `procs`, added to those of the suites already running, fit under `max-procs`.  Suites never jump the queue: if the head doesn't fit yet, everything behind it waits too.  A suite of an `alone` entry waits until nothing is running, and nothing starts beside it until it finishes.
 
-- The suite at the head of the queue starts as soon as it has compiled and its `procs`, added to the procs of the suites already running, fit under `max-procs`.
-- If the head doesn't fit yet, everything behind it waits too, even a suite that would fit: suites never jump the queue.
-- A suite of an `alone` entry waits until nothing is running, and nothing starts beside it until it finishes, so an `alone` entry's suites run one after another, at the point in the queue where the entry is listed.
+In the example plan, `./integration`'s 16 procs leave 8 of the 24, room for two 4-proc suites beside it, and six fit once it finishes.  Listed after `./integration` instead, `./db` would wait for `./integration` to finish, and hold back everything behind it, so list `alone` entries first.
 
-In the example plan (`max-procs` 24; `./db` at 1 proc and `alone`, then `./integration` at 16 procs, then `./...` at 4 procs), `./integration`'s 16 procs leave 8 of the 24, room for two 4-proc suites beside it, and six fit once it finishes.  Listed after `./integration` instead, `./db` would wait for `./integration` to finish, and nothing from `./...` would start before `./db` did, even though a 4-proc suite would fit beside `./integration`: list `alone` entries first, so they don't hold back the rest.  A package runs once per plan, so `./db` can't be listed after `./...`, which already selects it.
+Each suite runs as `ginkgo` runs one suite: in series when its `procs` is 1 and in parallel otherwise, with its entry's flags and `env`.  A package without Ginkgo specs runs with `go test`, as usual, given the time left before the plan's deadline as its `-test.timeout`.  `--dry-run` previews a plan by running each suite in one proc.
 
-Each suite runs as `ginkgo` runs one suite: in series when its `procs` is 1 and in parallel otherwise, with its entry's flags and `env`.  A package without Ginkgo specs runs with `go test`, as usual, except that it is given the time left before the plan's deadline as its `-test.timeout`.  A package that fails to compile, or has no test files, leaves the queue when it reaches the head, so the suites listed before it still start, and from then on a compile failure counts as a failure.
+Failures, timeouts and repeats apply to the plan as a whole:
 
-#### Failures, Timeouts and Repeats
-
-- Without `--keep-going`, the first failure, a compile failure included, stops new suites from starting, `alone` ones included.  The suites already running finish, and the rest are reported as not run.  With `--keep-going` everything runs.
-- A suite that Ginkgo cannot run, for example because its `--exec` program is missing, fails on its own with the reason in its report, and counts as any other failure.
-- `--timeout` is one deadline for the whole plan, and each suite that starts gets the time that is left.  Once the deadline has passed, nothing more starts: with `--keep-going` every suite still waiting fails for the timeout, and without it the first suite still waiting fails for the timeout and the rest are reported as not run.
+- Without `--keep-going`, the first failure, a compile failure included, stops new suites from starting.  The suites already running finish, and the rest are reported as not run.  With `--keep-going` everything runs.
+- `--timeout` is one deadline for the whole plan: each suite that starts gets the time that is left, and once the deadline has passed nothing more starts.
 - `--repeat` and `--until-it-fails` run the whole queue again.
 - `--randomize-suites` shuffles the suites within each entry, never across entries.
 
 #### Output and Exit Codes
 
-In a plan whose suites can run side by side, every suite's output sits under a `[plan]` line that names the suite, from its first byte.  A suite running alone streams its output, under `[plan] ./pkg · Suite Name · streaming · 0:00`.  While two or more run, each holds its output, and every `--plan-output-interval` (`10s` by default) Ginkgo prints, in queue order, what each has printed since its last chunk, as one chunk under a line that names the suite and its time so far: `[plan] ./pkg · Suite Name · 0:20`.  A suite that finishes prints the rest at once, under `[plan] ./pkg · Suite Name · done · 0:14 · passed`, and a suite that finishes while it streams gets that line with nothing under it, so that every suite has a `done` line.  A suite left running alone prints what it held, under a `streaming` line, and streams.  So the output of two suites is never interleaved, and dropping the `[plan]` lines leaves each suite's output whole: a chunk that stops mid-line is ended with a newline, and the suite's next `[plan]` line says `(cont.)` after the suite's name, as in `[plan] ./pkg · Suite Name (cont.) · 0:20`.  Ginkgo's own lines, such as a compile warning or the `--repeat` message, print between chunks under no `[plan]` line, and the next output of a suite starts with a new one.  The `[plan]` line of a package without Ginkgo specs names just the package.  An interrupt prints what every suite holds at once, and the chunks go on at every interval, so that a suite's cleanup shows as it prints.  A plan whose suites can never run at once prints no `[plan]` line.
+The output of two suites is never interleaved.  At an interactive terminal, a plan whose suites can run side by side draws a live panel at the bottom of the terminal showing each running suite's progress, and every suite prints its output whole, above the panel, when it finishes.  There's no panel when stdout isn't a terminal, when `CI` or `CLAUDECODE` is set, when color is off, or when you set `GINKGO_NO_PANEL=1` or `"panel": false`.
 
-Here is what a plan that runs `./integration` at 2 procs beside `./alpha` and `./billing` at 1, with `"flags": ["--randomize-all"]`, prints when stdout isn't a terminal, run with `--no-color --plan-output-interval=1s`.  `./integration` streams until the others start, and `./billing` streams once it runs alone; the summary table follows its header:
+Without the panel, in a plan whose suites can run side by side, every suite's output sits under `[plan]` lines that name it.  A suite running alone streams its output.  Suites running side by side hold theirs, and every `--plan-output-interval` (`10s` by default) each prints what is new, as one chunk.  A chunk that stops mid-line is ended with a newline, and the suite's next `[plan]` line says `(cont.)`.  Every suite ends with a `done` line:
 
 ```
-Running plan "sample" from /src/shop: max-procs 4
-  ./integration 2 · ./alpha, ./billing 1
-[plan] ./integration · Integration Suite · streaming · 0:00
-[1797808916] Integration Suite - 12/12 specs - 2 procs ••
-[plan] ./integration · Integration Suite (cont.) · 0:00
+[plan] ./integration · Integration Suite · streaming · 0.0s
+[1797829794] Integration Suite - 12/12 specs - 2 procs ••
+[plan] ./integration · Integration Suite (cont.) · 0.6s
 ••
-[plan] ./alpha · Alpha Suite · 0:00
-[1797808916] Alpha Suite - 6/6 specs •
-[plan] ./billing · Billing Suite · 0:00
-[1797808916] Billing Suite - 8/8 specs •
-[plan] ./integration · Integration Suite (cont.) · done · 0:01 · passed
-•••••••• SUCCESS! 1.513907s 
-[plan] ./alpha · Alpha Suite (cont.) · 0:01
-•••
-[plan] ./billing · Billing Suite (cont.) · 0:01
-•••
-[plan] ./alpha · Alpha Suite (cont.) · done · 0:01 · passed
-•• SUCCESS! 1.8133205s PASS
-[plan] ./billing · Billing Suite (cont.) · streaming · 0:01
-•••• SUCCESS! 2.417042333s PASS
-[plan] ./billing · Billing Suite · done · 0:02 · passed
-
-Plan "sample" · plan flags: --randomize-all · typed: --no-color --plan-output-interval=1s
+[plan] ./alpha · Alpha Suite · 0.3s
+[1797829794] Alpha Suite - 6/6 specs •
+[plan] ./integration · Integration Suite (cont.) · 1.5s
+•••••••• SUCCESS! 1.516943s 
+[plan] ./integration · Integration Suite · done · 1.5s · passed
 ```
 
-A plan draws no panel when stdout isn't a terminal, when `CI` or `CLAUDECODE` is set, when color is off, or when you turn it off with `GINKGO_NO_PANEL=1` or `"panel": false` in the plan: its output is then as described above.  Otherwise, on an interactive terminal that the details below don't rule out, a plan whose suites can run beside each other draws a live panel at the bottom of the terminal, and every suite holds its output and prints it whole, above the panel, when it finishes.  The panel has a line for each running suite, in queue order: a dot that turns red once the suite has a failure, the suite, its procs, how long it has been running, a mark for each of its most recent specs (`•` passed, `F` failed, `P` pending, `S` skipped) and how many of the specs it will run have passed or failed so far, as `(12 of 40)`.  A package without Ginkgo specs shows the last line it printed instead.  A closing line counts the suites running, queued, done and failed, and the procs in use.  The panel works at any verbosity, `-v` and `-vv` included.  It clears at the first interrupt, leaving each suite to print whole as it finishes, and it clears before the summary table.  The details:
-
-- Ginkgo also never draws the panel when `TERM` is unset or `dumb`, on a terminal of two rows or fewer, or on Windows.  `CI` and `CLAUDECODE` count only when set to a non-empty value.
-- `GINKGO_NO_PANEL` turns the panel off when set to any non-empty value, after trimming whitespace, other than `0` or `false` in any letter case (`FALSE` and `False` leave the panel on).
-- A spec that calls `Skip()` counts in the second number but not the first, so a suite with one ends short of it.
-- A serial suite's count is read from the colors its output prints, so it can lag behind a suite whose output leaves a color on, until the output resets it.
-- If you resize the terminal while a plan runs, a stale line of the panel can remain in the scrollback.
-
-When suites can run beside each other, their processes write to a pipe that Ginkgo reads rather than to the terminal itself.  In a plan where no two suites can ever run at once, because every entry is `alone` or uses all of `max-procs`, each suite writes straight to the terminal as it would without a plan.
-
-The run ends with one summary table listing each suite with its entry's flags, its procs, how long it took and its result, headed by the plan's own flags, each once at the value that wins after `extends`, and the ones you typed, with a value that has spaces in quotes, and with a note under `--dry-run` that each suite ran in 1 proc, and a count of the suites that ran when some were not run (`Ginkgo ran 8 of 17 suites`), followed by one exit code: 1 if any suite failed, otherwise the usual exit code for programmatically focused specs (see [Focused Specs](#focused-specs)), otherwise 0.
+The run ends with one summary table listing each suite with its entry's flags, its procs, how long it took and its result, after a `[plan] summary` line when there were `[plan]` lines.  Each failed spec is listed under it, and interrupted specs are counted apart from failures (`Summarizing 2 Failures and 6 Interrupted Specs in 3 suites:`).  One exit code ends the run: 1 if any suite failed, otherwise the usual exit code for programmatically focused specs (see [Focused Specs](#focused-specs)), otherwise 0.
 
 #### Reports, Profiles and Interrupts
 
-Report flags apply to the whole plan, as they do to any run of several suites.  `--json-report` and the other report flags write one report that merges every Ginkgo suite, the suites reported as not run included; as without a plan, packages without Ginkgo specs aren't in it.
+Report flags apply to the whole plan, as they do to any run of several suites: `--json-report` and the other report flags write one report that merges every Ginkgo suite, the suites reported as not run included.  `--output-dir`, `--keep-separate-reports`, `--keep-separate-coverprofiles` and `--focus-failures` work as they do without a plan, and Ginkgo keeps suites from overwriting each other's files.
 
-`--output-dir`, `--keep-separate-reports`, `--keep-separate-coverprofiles` and `--focus-failures` work as they do without a plan, with three details that keep suites from overwriting each other's files:
-
-- two suites whose profiles would share a name in `--output-dir` get the same `_2` suffix their reports get;
-- two suites whose reports would land on the same file, as `--json-report=../reports/report.json` does for `./alpha` and `./beta`, get their suite prefix as they would in `--output-dir`, producing `reports/alpha_report.json` and `reports/beta_report.json`;
-- every suite reads the `--focus-failures` report as it was when the plan started, so the failures it records are still focused when a report flag names the same file and an earlier suite replaces it.
-
-An interrupted plan never passes.  The suites it never reached are reported as not run, with a placeholder in every report format, and contribute no profiles; the suites it found running keep the result their processes report, except that the summary table shows one that ends failed after the interrupt as `INTERRUPTED`, where one that failed on its own before it stays `FAILED`.  See [Interrupting, Aborting, and Timing Out Suites](#interrupting-aborting-and-timing-out-suites).
+An interrupted plan never passes.  The suites it never reached are reported as not run, and the summary table shows a suite that ends failed after the interrupt as `INTERRUPTED`.  See [Interrupting, Aborting, and Timing Out Suites](#interrupting-aborting-and-timing-out-suites).
 
 ### Precompiling Suites
 
