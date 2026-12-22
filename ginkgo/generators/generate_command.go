@@ -165,8 +165,8 @@ func generateTestFileForSubject(subject string, conf GeneratorsConfig) {
 func formatSubject(name string) string {
 	name = strings.ReplaceAll(name, "-", "_")
 	name = strings.ReplaceAll(name, " ", "_")
-	name = strings.Split(name, ".go")[0]
-	name = strings.Split(name, "_test")[0]
+	name = strings.TrimSuffix(name, ".go")
+	name = strings.TrimSuffix(name, "_test")
 	return name
 }
 

@@ -496,6 +496,21 @@ var _ = Describe("Subcommand", func() {
 			})
 		})
 
+		DescribeTable("with an argument that contains _test or .go before its end",
+			func(argument string, expectedFile string, expectedDescribe string) {
+				session := startGinkgo(fm.PathTo(pkg), "generate", argument)
+				Eventually(session).Should(gexec.Exit(0))
+				Ω(session.Out.Contents()).Should(ContainSubstring(expectedFile))
+
+				content := fm.ContentOf(pkg, expectedFile)
+				Ω(content).Should(ContainSubstring(`var _ = Describe("` + expectedDescribe + `", func() {`))
+			},
+			Entry("load_tester.go", "load_tester.go", "load_tester_test.go", "LoadTester"),
+			Entry("load_tester_test.go", "load_tester_test.go", "load_tester_test.go", "LoadTester"),
+			Entry("load-testing", "load-testing", "load_testing_test.go", "LoadTesting"),
+			Entry("api.google.go", "api.google.go", "api.google_test.go", "Api.Google"),
+		)
+
 		Context("with multiple arguments", func() {
 			It("should generate a test file named after the argument", func() {
 				session := startGinkgo(fm.PathTo(pkg), "generate", "baz", "buzz")
