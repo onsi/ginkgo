@@ -74,6 +74,7 @@ type InterruptHandler struct {
 	stop              chan any
 	signals           []os.Signal
 	requestAbortCheck chan any
+	reports           chan chan any
 	stopOnce          sync.Once
 	lifeline          *Lifeline
 	firstSignal       os.Signal
@@ -85,8 +86,8 @@ func NewInterruptHandler(client parallel_support.Client, signals ...os.Signal) *
 }
 
 // NewInterruptHandlerWithLifeline also follows the CLI's interrupts on lifeline, which may be nil, and closes it once stopped.  Its level is the
-// largest of the number of signals it received, the CLI's count and one for another process's abort, so a signal that reaches both this process
-// and the CLI counts once.
+// largest of the number of signals it received, the CLI's count, one for another process's abort and one for ReportInterrupt, so a signal that
+// reaches both this process and the CLI counts once.
 func NewInterruptHandlerWithLifeline(client parallel_support.Client, lifeline *Lifeline, signals ...os.Signal) *InterruptHandler {
 	if len(signals) == 0 {
 		signals = []os.Signal{os.Interrupt, syscall.SIGTERM}
@@ -96,6 +97,7 @@ func NewInterruptHandlerWithLifeline(client parallel_support.Client, lifeline *L
 		lock:              &sync.Mutex{},
 		stop:              make(chan any),
 		requestAbortCheck: make(chan any),
+		reports:           make(chan chan any),
 		client:            client,
 		signals:           signals,
 		lifeline:          lifeline,
@@ -112,6 +114,17 @@ func (handler *InterruptHandler) Stop() {
 			handler.lifeline.close()
 		}
 	})
+}
+
+// ReportInterrupt tells the handler of a SIGINT that ended another process.  It returns once the handler is interrupted, or at once if it has been
+// stopped.  The handler's own copy of that signal, before or after, is the same interrupt.
+func (handler *InterruptHandler) ReportInterrupt() {
+	counted := make(chan any)
+	select {
+	case handler.reports <- counted:
+		<-counted
+	case <-handler.stop:
+	}
 }
 
 func (handler *InterruptHandler) registerForInterrupts() {
@@ -147,7 +160,7 @@ func (handler *InterruptHandler) registerForInterrupts() {
 		}()
 	}
 
-	signals, aborted, lifelineCount := 0, 0, 0
+	signals, aborted, lifelineCount, reported := 0, 0, 0, 0
 	signalNamed, sigterm := false, false
 	var lifelineChanged chan any
 	listenForAbort := abortChannel
@@ -163,6 +176,7 @@ func (handler *InterruptHandler) registerForInterrupts() {
 	go func(abortChannel chan any) {
 		for {
 			var interruptCause InterruptCause
+			var counted chan any
 			select {
 			case sig := <-signalChannel:
 				interruptCause = InterruptCauseSignal
@@ -184,6 +198,14 @@ func (handler *InterruptHandler) registerForInterrupts() {
 				if !signalNamed {
 					signalNamed, sigterm = true, lifelineSIGTERM
 				}
+			case counted = <-handler.reports:
+				reported = 1
+				handler.lock.Lock()
+				if handler.firstSignal == nil {
+					handler.firstSignal = os.Interrupt
+				}
+				handler.lock.Unlock()
+				signalNamed = true
 			case <-handler.stop:
 				signal.Stop(signalChannel)
 				return
@@ -193,7 +215,7 @@ func (handler *InterruptHandler) registerForInterrupts() {
 			oldLevel := handler.level
 			// an abort counts as one interrupt from another source, not as one more: under --fail-fast the spec a ^C interrupts aborts the other
 			// processes, which may see that abort before the same ^C reaches them
-			handler.level = InterruptLevel(min(max(signals, lifelineCount, aborted), int(InterruptLevelBailOut)))
+			handler.level = InterruptLevel(min(max(signals, lifelineCount, aborted, reported), int(InterruptLevelBailOut)))
 			handler.sigterm = sigterm
 			if interruptCause != InterruptCauseInvalid {
 				handler.cause = interruptCause
@@ -208,11 +230,14 @@ func (handler *InterruptHandler) registerForInterrupts() {
 				handler.c = make(chan any)
 			}
 			handler.lock.Unlock()
+			if counted != nil {
+				close(counted)
+			}
 		}
 	}(listenForAbort)
 }
 
-// FirstSignal is the first signal the handler received, or nil
+// FirstSignal is the first signal the handler received or was told of, or nil
 func (handler *InterruptHandler) FirstSignal() os.Signal {
 	handler.lock.Lock()
 	defer handler.lock.Unlock()

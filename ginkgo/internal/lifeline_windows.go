@@ -13,4 +13,6 @@ func attachLifeline(cmd *exec.Cmd, ch *child) {}
 
 func NoteIgnoredSignals() {}
 
+func endedBySIGINT(err error) bool { return false }
+
 func raiseSignal(sig syscall.Signal) {}

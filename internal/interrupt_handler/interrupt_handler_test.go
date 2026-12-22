@@ -3,6 +3,7 @@
 package interrupt_handler_test
 
 import (
+	"os"
 	"syscall"
 	"time"
 
@@ -92,6 +93,64 @@ var _ = Describe("InterruptHandler", func() {
 				Ω(status.Level).Should(Equal(interrupt_handler.InterruptLevelBailOut))
 				Ω(status.ShouldIncludeProgressReport()).Should(BeTrue())
 			})
+		})
+	})
+
+	Describe("ReportInterrupt", func() {
+		level := func() interrupt_handler.InterruptLevel { return interruptHandler.Status().Level }
+
+		BeforeEach(func() {
+			interruptHandler = interrupt_handler.NewInterruptHandler(nil, syscall.SIGUSR2)
+			DeferCleanup(interruptHandler.Stop)
+		})
+
+		It("interrupts the handler by a SIGINT before it returns", func() {
+			before := interruptHandler.Status()
+			interruptHandler.ReportInterrupt()
+
+			status := interruptHandler.Status()
+			Ω(status.Level).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
+			Ω(status.Cause).Should(Equal(interrupt_handler.InterruptCauseSignal))
+			Ω(status.Message()).Should(Equal("Interrupted by User"))
+			Ω(interruptHandler.FirstSignal()).Should(Equal(os.Interrupt))
+			Ω(before.Channel).Should(BeClosed())
+		})
+
+		It("counts as one interrupt with the handler's own signal after it, and with further reports", func() {
+			interruptHandler.ReportInterrupt()
+			interruptHandler.ReportInterrupt()
+			status := interruptHandler.Status()
+			Ω(status.Level).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
+
+			trigger()
+			Consistently(status.Channel, 200*time.Millisecond).ShouldNot(BeClosed())
+			Ω(level()).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
+			Ω(interruptHandler.FirstSignal()).Should(Equal(os.Interrupt))
+
+			trigger()
+			Eventually(status.Channel).Should(BeClosed())
+			Ω(level()).Should(Equal(interrupt_handler.InterruptLevelReportOnly))
+		})
+
+		It("changes nothing after the handler's own signal", func() {
+			trigger()
+			Eventually(level).Should(Equal(interrupt_handler.InterruptLevelCleanupAndReport))
+			status := interruptHandler.Status()
+
+			interruptHandler.ReportInterrupt()
+			Ω(status.Channel).ShouldNot(BeClosed())
+			Ω(interruptHandler.Status()).Should(Equal(status))
+			Ω(interruptHandler.FirstSignal()).Should(Equal(syscall.SIGUSR2))
+		})
+
+		It("doesn't block once the handler has stopped", func() {
+			interruptHandler.Stop()
+			returned := make(chan any)
+			go func() {
+				interruptHandler.ReportInterrupt()
+				close(returned)
+			}()
+			Eventually(returned).Should(BeClosed())
 		})
 	})
 

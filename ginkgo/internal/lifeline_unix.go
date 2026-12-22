@@ -3,6 +3,7 @@
 package internal
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -59,6 +60,15 @@ func NoteIgnoredSignals() {
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		ignoredAtStart[sig] = signal.Ignored(sig)
 	}
+}
+
+func endedBySIGINT(err error) bool {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return false
+	}
+	status, ok := exitErr.Sys().(syscall.WaitStatus)
+	return ok && status.Signaled() && status.Signal() == syscall.SIGINT
 }
 
 func raiseSignal(sig syscall.Signal) {

@@ -89,6 +89,15 @@ func cliInterruptLevel() interrupt_handler.InterruptLevel {
 	return handler.Status().Level
 }
 
+func reportInterrupt() {
+	children.lock.Lock()
+	handler := children.handler
+	children.lock.Unlock()
+	if handler != nil {
+		handler.ReportInterrupt()
+	}
+}
+
 func (c *childProcesses) announce(level interrupt_handler.InterruptLevel, first os.Signal) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
@@ -182,6 +191,11 @@ func childOutput(cmd *exec.Cmd, combined bool) ([]byte, error) {
 		return nil, err
 	}
 	err := waitForChild(cmd)
+	// a go command that a SIGINT ended counts as the same ^C the CLI receives, whichever arrives first.  A SIGTERM doesn't count, as one may be
+	// sent to the go command alone.
+	if endedBySIGINT(err) {
+		reportInterrupt()
+	}
 	return output.Bytes(), err
 }
 

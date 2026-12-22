@@ -568,6 +568,100 @@ var _ = Describe("Interrupting a run with a signal", MarkSlow, func() {
 		Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?m)^  a \./a \[` + notRunReason + `\]$`))
 	})
 
+	// fakeCompiler is a GINKGO_GOBINARY that runs script in place of the compile
+	fakeCompiler := func(script string) string {
+		GinkgoHelper()
+		path := fm.AbsPathTo("cancel", "go.sh")
+		Ω(os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755)).Should(Succeed())
+		return "GINKGO_GOBINARY=" + path
+	}
+
+	DescribeTable("takes a SIGINT that ends the compiler for the ^C, before the CLI has received its own",
+		func(expected string, args ...string) {
+			fm.MkEmpty(filepath.Join("cancel", ".ginkgo"))
+			fm.WriteFile("cancel", ".ginkgo/plans.jsonc", `{"plans": {"p": {"max-procs": 2, "flags": ["--no-color"], "run": [
+				{"packages": ["./a", "./b", "./c"], "procs": 1}
+			]}}}`)
+			session := startInGroup([]string{fakeCompiler("kill -INT $$"), "GINKGO_COMPILE_BATCH=0"}, args...)
+
+			Ω(signaledBy(session)).Should(Equal(syscall.SIGINT))
+			out := string(session.Out.Contents())
+			Ω(out).ShouldNot(ContainSubstring("Failed to compile"))
+			Ω(out).Should(MatchRegexp(expected))
+		},
+		Entry("running one suite", `(?m)^  a \./a \[`+notRunReason+`\]$`, "./a"),
+		Entry("running several suites with --keep-going", `(?m)^  a \./a \[`+notRunReason+`\]\n  b \./b \[`+notRunReason+`\]$`, "--keep-going", "./a", "./b"),
+		Entry("running a plan", `(?m)^  \./a +.* NOT RUN$`, "-plan=p"),
+		Entry("watching", "Watching 1 suite", "watch", "./a"),
+	)
+
+	It("takes a SIGINT that ends the compile of a batch of suites for the ^C, before the CLI has received its own", func() {
+		realGo, err := exec.LookPath("go")
+		Ω(err).ShouldNot(HaveOccurred())
+		dir, batch := GinkgoT().TempDir(), fm.AbsPathTo("cancel", "batch")
+		// the first suite compiles alone, and only a batch names more than one package
+		script := "#!/bin/sh\ncase \"$*\" in \"test -c \"*/cancel/b*/cancel/c*)\n  echo \"$*\" >> \"" + batch + "\"\n" +
+			"  until grep -q '^start a' \"$CANCEL_LOG\"; do sleep 0.05; done\n  kill -INT $$\nesac\nexec \"" + realGo + "\" \"$@\"\n"
+		Ω(os.WriteFile(filepath.Join(dir, "go"), []byte(script), 0o755)).Should(Succeed())
+		session := startInGroup([]string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"), "CANCEL_A_WAIT=1"}, "./a", "./b", "./c")
+
+		Ω(signaledBy(session)).Should(Equal(syscall.SIGINT))
+		Ω(strings.Count(fm.ContentOf("cancel", "batch"), "\n")).Should(Equal(1), "b and c were compiled as one batch")
+		cleanedUp(1)
+		out := string(session.Out.Contents())
+		Ω(out).ShouldNot(ContainSubstring("Failed to compile"))
+		Ω(out).Should(MatchRegexp(`(?m)^  b \./b \[` + notRunReason + `\]\n  c \./c \[` + notRunReason + `\]$`))
+	})
+
+	It("takes a SIGINT that ends the compiler for the ^C when it was started with SIGINT ignored, and so cannot die by it", func() {
+		session := startInGroup([]string{fakeCompiler("kill -INT $$"), "CANCEL_IGNORE=INT"}, "./a")
+		Eventually(session, time.Minute).Should(gexec.Exit(130))
+		Ω(session.Command.ProcessState.Sys().(syscall.WaitStatus).Signaled()).Should(BeFalse())
+		out := string(session.Out.Contents())
+		Ω(out).ShouldNot(ContainSubstring("Failed to compile"))
+		Ω(out).Should(MatchRegexp(`(?m)^  a \./a \[` + notRunReason + `\]$`))
+	})
+
+	It("ends ginkgo build by a SIGINT that ends the compiler before the CLI has received its own", func() {
+		session := startInGroup([]string{fakeCompiler("kill -INT $$")}, "build", "./a")
+		Ω(signaledBy(session)).Should(Equal(syscall.SIGINT))
+		Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("Compiled"))
+	})
+
+	It("interrupts a plan's running suite once when a ^C ends the compiles beside it before it reaches the CLI and the suite", func() {
+		fm.MkEmpty(filepath.Join("cancel", ".ginkgo"))
+		fm.WriteFile("cancel", ".ginkgo/plans.jsonc", `{"plans": {"p": {"max-procs": 2, "flags": ["--no-color"], "run": [
+			{"packages": ["./a", "./b", "./c"], "procs": 1}
+		]}}}`)
+		compiler := fakeCompiler("case \"$PWD\" in */a) exec go \"$@\";; esac\nuntil grep -q '^start a' \"$CANCEL_LOG\"; do sleep 0.05; done\nkill -INT $$")
+		session := startInGroup([]string{compiler, "GINKGO_COMPILE_BATCH=0", "CANCEL_A_WAIT=1", "CANCEL_A_CLEANUP=3s"}, "-plan=p")
+		Eventually(count("interrupted a 1"), time.Minute).Should(Equal(1))
+		Ω(syscall.Kill(-session.Command.Process.Pid, syscall.SIGINT)).Should(Succeed())
+
+		Ω(signaledBy(session)).Should(Equal(syscall.SIGINT))
+		cleanedUp(1)
+		out := string(session.Out.Contents())
+		Ω(out).ShouldNot(ContainSubstring("Second interrupt received"))
+		Ω(out).ShouldNot(ContainSubstring("Failed to compile"))
+		Ω(out).Should(MatchRegexp(`(?m)^  \./a +.* INTERRUPTED$`))
+		Ω(out).Should(MatchRegexp(`(?m)^  \./b +.* NOT RUN$`))
+		Ω(out).Should(MatchRegexp(`(?m)^  \./c +.* NOT RUN$`))
+	})
+
+	DescribeTable("reports a compile failure when the compiler ends by itself in any other way",
+		func(script string, reason string) {
+			session := startInGroup([]string{fakeCompiler(script)}, "./a")
+			Eventually(session, time.Minute).Should(gexec.Exit(1))
+			out := string(session.Out.Contents())
+			Ω(out).Should(ContainSubstring("Failed to compile a\n" + reason))
+			Ω(out).ShouldNot(ContainSubstring("interrupted by"))
+			Ω(out).Should(HaveSuffix("Test Suite Failed\n"))
+		},
+		Entry("a SIGTERM", "kill -TERM $$", "signal: terminated"),
+		Entry("a SIGKILL", "kill -KILL $$", "signal: killed"),
+		Entry("exit code 130", "exit 130", "exit status 130"),
+	)
+
 	It("ends an interrupted ginkgo watch by the signal once the suite has reported", func() {
 		session := startInGroup([]string{"CANCEL_A_WAIT=1"}, "watch", "--json-report=out.json", "./a")
 		awaitStart(1)
