@@ -3,6 +3,9 @@
 ### Features
 
 ### Fixes
+- `ginkgo generate` reads all of `go.mod`, so the import path is right when the `module` line comes after a long header, is long itself, or has no newline after it, and only the leading module root is stripped from the package's directory.  Thanks @Mohanad49! (#1718, #1720)
+- `ginkgo outline` reports specs and containers given the `Focus` decorator as focused.  Thanks @Mohanad49! (#1719, #1721)
+- `ginkgo outline` applies the nested-focus rule as a run does.  It showed as focused specs that a run skips: those beside a focused container inside a focused container, beside a focused spec followed by one that uses `By`, and beside a focused spec in a focused `DescribeTableSubtree` or entry.  Focus inside a pending container no longer unfocuses the containers around it.
 
 ### Maintenance
 - Ginkgo's own CI runs as the `ci` plan in `.ginkgo/plans.jsonc`, with a built `ginkgo` so that a signal stopping the job reaches it, and `make test GINKGO_FLAGS=…` narrows the everyday plan.

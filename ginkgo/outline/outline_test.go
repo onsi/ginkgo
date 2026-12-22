@@ -77,6 +77,7 @@ var _ = DescribeTable("Validate outline from file with",
 	Entry("no import of a package that provides the DSL", "no_root_import_test.go", "no_root_import_test.go.json", "no_root_import_test.go.csv"),
 	Entry("every kind of local declaration, and what is not one", "scope_kinds_test.go", "scope_kinds_test.go.json", "scope_kinds_test.go.csv"),
 	Entry("Label decorator with a package qualifier", "label_selector_test.go", "label_selector_test.go.json", "label_selector_test.go.csv"),
+	Entry("nested focus, applied as a run applies it", "nested_focus_rule_test.go", "nested_focus_rule_test.go.json", "nested_focus_rule_test.go.csv"),
 )
 
 var _ = Describe("Validate position", func() {

@@ -54,13 +54,6 @@ func (n *ginkgoNode) PreOrder(f walkFunc) {
 	}
 }
 
-func (n *ginkgoNode) PostOrder(f walkFunc) {
-	for _, m := range n.Nodes {
-		m.PostOrder(f)
-	}
-	f(n)
-}
-
 func (n *ginkgoNode) Walk(pre, post walkFunc) {
 	pre(n)
 	for _, m := range n.Nodes {
@@ -85,29 +78,22 @@ func (n *ginkgoNode) PropagateInheritedProperties() {
 	})
 }
 
-// BackpropagateUnfocus propagates the Focused property through the subtree
-// rooted at n. It applies the rule described in the Ginkgo docs:
-// > Nested programmatically focused specs follow a simple rule: if a
-// > leaf-node is marked focused, any of its ancestor nodes that are marked
-// > focus will be unfocused.
-func (n *ginkgoNode) BackpropagateUnfocus() {
-	focusedSpecInSubtreeStack := []bool{}
-	n.PostOrder(func(thisNode *ginkgoNode) {
-		if thisNode.Spec {
-			focusedSpecInSubtreeStack = append(focusedSpecInSubtreeStack, thisNode.Focused)
-			return
-		}
-		focusedSpecInSubtree := false
-		for range thisNode.Nodes {
-			focusedSpecInSubtree = focusedSpecInSubtree || focusedSpecInSubtreeStack[len(focusedSpecInSubtreeStack)-1]
-			focusedSpecInSubtreeStack = focusedSpecInSubtreeStack[0 : len(focusedSpecInSubtreeStack)-1]
-		}
-		focusedSpecInSubtreeStack = append(focusedSpecInSubtreeStack, focusedSpecInSubtree)
-		if focusedSpecInSubtree {
-			thisNode.Focused = false
-		}
-	})
-
+// BackpropagateUnfocus applies the nested focus rule to the subtree rooted at n,
+// as a run does: a focused node with a focused descendant, be it a spec or a
+// container, is unfocused.  It reports whether n or any of its descendants is
+// focused.
+func (n *ginkgoNode) BackpropagateUnfocus() bool {
+	// a run ignores focus inside a pending node, so it is not descended into
+	if n.Pending {
+		return false
+	}
+	hasFocusedDescendant := false
+	for _, child := range n.Nodes {
+		childHasFocus := child.BackpropagateUnfocus()
+		hasFocusedDescendant = hasFocusedDescendant || childHasFocus
+	}
+	n.Focused = n.Focused && !hasFocusedDescendant
+	return n.Focused || hasFocusedDescendant
 }
 
 // dslReferences describes how a file refers to Ginkgo's DSL.
