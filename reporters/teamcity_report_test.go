@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gkampitakis/go-snaps/snaps"
@@ -75,5 +76,20 @@ var _ = Describe("TeamCityReport", func() {
 			Ω(err).Should(Succeed(), "Report file should be read")
 			snaps.MatchSnapshot(GinkgoT(), string(reportBytes))
 		})
+	})
+
+	It("starts and finishes the suite under the same name", func() {
+		report.SuiteLabels = []string{"integration", "slow"}
+		report.SuiteSemVerConstraints = []string{"> 1.0.0"}
+		report.SuiteComponentSemVerConstraints = map[string][]string{"redis": {"> 8.0.0"}}
+		filePath := filepath.Join(GinkgoT().TempDir(), "report")
+		Ω(reporters.GenerateTeamcityReport(report, filePath)).Should(Succeed())
+
+		content, err := os.ReadFile(filePath)
+		Ω(err).ShouldNot(HaveOccurred())
+		lines := strings.Split(strings.TrimSpace(string(content)), "\n")
+		name := "name='My Suite |[integration, slow|] |[> 1.0.0|] |[redis: |[> 8.0.0|]|]'"
+		Ω(lines[0]).Should(Equal("##teamcity[testSuiteStarted " + name + "]"))
+		Ω(lines[len(lines)-1]).Should(Equal("##teamcity[testSuiteFinished " + name + "]"))
 	})
 })
