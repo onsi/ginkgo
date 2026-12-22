@@ -1,0 +1,16 @@
+Name,Text,Start,End,Spec,Focused,Pending,Labels
+Describe,NormalFixture,73,680,false,false,false,
+Describe,focused container,109,275,false,true,false,normal
+It,inherits focus,174,224,true,true,false,
+By,step 1,207,219,false,true,false,
+It,stays pending,228,271,true,false,true,
+Context,unfocused by its focused spec,278,407,false,false,false,
+It,focused,337,372,true,true,false,
+It,normal,376,403,true,false,false,
+It,focused with parentheses,410,463,true,true,false,
+It,normal,466,508,true,false,false,Focus
+DescribeTable,focused table,511,583,false,true,false,
+Entry,normal,564,579,true,true,false,
+DescribeTable,normal,586,677,false,false,false,
+Entry,focused entry,625,654,true,true,false,
+Entry,normal,658,673,true,false,false,

@@ -191,7 +191,8 @@ func ginkgoNodeFromCallExpr(fset *token.FileSet, ce *ast.CallExpr, dsl *dslRefer
 		n.Spec = true
 		n.Text = textOrAltFromCallExpr(ce, undefinedTextAlt)
 		n.Labels = labelFromCallExpr(ce, dsl)
-		n.Pending = pendingFromCallExpr(ce, dsl)
+		n.Focused = hasDecorator(ce, dsl, "Focus")
+		n.Pending = hasDecorator(ce, dsl, "Pending")
 		return &n, true
 	case "FIt", "FSpecify", "FEntry":
 		n.Spec = true
@@ -208,7 +209,8 @@ func ginkgoNodeFromCallExpr(fset *token.FileSet, ce *ast.CallExpr, dsl *dslRefer
 	case "Context", "Describe", "When", "DescribeTable", "DescribeTableSubtree":
 		n.Text = textOrAltFromCallExpr(ce, undefinedTextAlt)
 		n.Labels = labelFromCallExpr(ce, dsl)
-		n.Pending = pendingFromCallExpr(ce, dsl)
+		n.Focused = hasDecorator(ce, dsl, "Focus")
+		n.Pending = hasDecorator(ce, dsl, "Pending")
 		return &n, true
 	case "FContext", "FDescribe", "FWhen", "FDescribeTable", "FDescribeTableSubtree":
 		n.Focused = true
@@ -306,7 +308,8 @@ func extractLabels(expr *ast.CallExpr) []string {
 	return out
 }
 
-func pendingFromCallExpr(ce *ast.CallExpr, dsl *dslReferences) bool {
+// hasDecorator reports whether a Ginkgo spec or container is passed the named decorator.
+func hasDecorator(ce *ast.CallExpr, dsl *dslReferences, decorator string) bool {
 	if len(ce.Args) < 2 {
 		return false
 	}
@@ -314,7 +317,7 @@ func pendingFromCallExpr(ce *ast.CallExpr, dsl *dslReferences) bool {
 		if call, ok := ast.Unparen(arg).(*ast.CallExpr); ok {
 			arg = call.Fun
 		}
-		if name, ok := dsl.resolve(arg, dsl.decoratorPackages); ok && name == "Pending" {
+		if name, ok := dsl.resolve(arg, dsl.decoratorPackages); ok && name == decorator {
 			return true
 		}
 	}
