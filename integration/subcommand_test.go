@@ -259,6 +259,47 @@ var _ = Describe("Subcommand", func() {
 			})
 		})
 
+		Context("when working out the import path from go.mod", func() {
+			generatedImport := func(dir string) string {
+				GinkgoHelper()
+				Eventually(startGinkgo(fm.PathTo(dir), "generate", "calc")).Should(gexec.Exit(0))
+				return fm.ContentOf(dir, "calc_test.go")
+			}
+
+			It("finds a module line that comes after a long header", func() {
+				fm.MkEmpty(filepath.Join("licensed", "calc"))
+				header := strings.Repeat("// This file is licensed under some terms.\n", 10)
+				fm.WriteFile("licensed", "go.mod", header+"module example.com/licensed\n\ngo 1.25.0\n")
+
+				Ω(generatedImport(filepath.Join("licensed", "calc"))).Should(ContainSubstring("\t" + `"example.com/licensed/calc"`))
+			})
+
+			It("keeps the whole of a long module path", func() {
+				modulePath := "example.com/" + strings.Repeat("long/", 30) + "path"
+				fm.MkEmpty(filepath.Join("long", "calc"))
+				fm.WriteFile("long", "go.mod", "module "+modulePath+"\n\ngo 1.25.0\n")
+
+				Ω(generatedImport(filepath.Join("long", "calc"))).Should(ContainSubstring("\t" + `"` + modulePath + `/calc"`))
+			})
+
+			It("handles a module line with nothing after it", func() {
+				fm.MkEmpty(filepath.Join("short", "calc"))
+				fm.WriteFile("short", "go.mod", "module example.com/short")
+
+				Ω(generatedImport(filepath.Join("short", "calc"))).Should(ContainSubstring("\t" + `"example.com/short/calc"`))
+			})
+
+			It("only strips the module root from the start of the path", func() {
+				root := fm.AbsPathTo("nested")
+				repeated := strings.TrimPrefix(root, filepath.VolumeName(root))
+				dir := filepath.Join("nested", repeated, "calc")
+				fm.MkEmpty(dir)
+				fm.WriteFile("nested", "go.mod", "module example.com/nested\n\ngo 1.25.0\n")
+
+				Ω(generatedImport(dir)).Should(ContainSubstring("\t" + `"example.com/nested` + filepath.ToSlash(repeated) + `/calc"`))
+			})
+		})
+
 		Context("with template argument", func() {
 			It("should generate a test file using a template", func() {
 				fm.WriteFile(pkg, ".generate", `package {{.Package}}
