@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -171,14 +172,7 @@ func formatSubject(name string) string {
 
 // moduleName returns module name from go.mod from given module root directory
 func moduleName(modRoot string) string {
-	modFile, err := os.Open(filepath.Join(modRoot, "go.mod"))
-	if err != nil {
-		return ""
-	}
-	defer modFile.Close()
-
-	mod := make([]byte, 128)
-	_, err = modFile.Read(mod)
+	mod, err := os.ReadFile(filepath.Join(modRoot, "go.mod"))
 	if err != nil {
 		return ""
 	}
@@ -250,9 +244,9 @@ func getPackageImportPath() string {
 	if modRoot != "" {
 		modName := moduleName(modRoot)
 		if modName != "" {
-			cd := strings.ReplaceAll(workingDir, modRoot, "")
-			cd = strings.ReplaceAll(cd, sep, "/")
-			return modName + cd
+			dir, err := filepath.Rel(modRoot, workingDir)
+			command.AbortIfError("Could not determine package import path:", err)
+			return path.Join(modName, filepath.ToSlash(dir))
 		}
 	}
 
