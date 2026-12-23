@@ -4,6 +4,7 @@
 
 ### Fixes
 - The TeamCity report closes a suite that has labels or version constraints under the same name it was opened with.  Thanks @Mohanad49! (#1722, #1723)
+- `ginkgo generate` removes `.go` and `_test` only from the end of the name it is given, so `load_tester.go` gets `load_tester_test.go` rather than `load_test.go`.  Thanks @Mohanad49! (#1724, #1725)
 
 ### Maintenance
 
