@@ -3,6 +3,7 @@
 ### Features
 
 ### Fixes
+- The TeamCity report closes a suite that has labels or version constraints under the same name it was opened with.  Thanks @Mohanad49! (#1722, #1723)
 
 ### Maintenance
 
