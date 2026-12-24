@@ -57,19 +57,16 @@ func fetchLabelsFromPackage(packagePath string) []string {
 	parsedPackages, err := parser.ParseDir(fset, packagePath, nil, 0)
 	command.AbortIfError("Failed to parse package source:", err)
 
-	files := []*ast.File{}
 	hasTestPackage := false
-	for key, pkg := range parsedPackages {
-		if strings.HasSuffix(key, "_test") {
-			hasTestPackage = true
-			for _, file := range pkg.Files {
-				files = append(files, file)
-			}
-		}
+	for key := range parsedPackages {
+		hasTestPackage = hasTestPackage || strings.HasSuffix(key, "_test")
 	}
-	if !hasTestPackage {
-		for _, pkg := range parsedPackages {
-			for _, file := range pkg.Files {
+
+	files := []*ast.File{}
+	for key, pkg := range parsedPackages {
+		for path, file := range pkg.Files {
+			// next to a foo_test package, only the test files of package foo can have specs of the suite
+			if !hasTestPackage || strings.HasSuffix(key, "_test") || strings.HasSuffix(path, "_test.go") {
 				files = append(files, file)
 			}
 		}
