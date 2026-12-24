@@ -111,7 +111,8 @@ func determinePackageName(name string, internal bool) string {
 // otherwise returns an empty string.
 func getBuildTags(tags string) string {
 	if tags != "" {
-		return fmt.Sprintf("//go:build %s\n", tags)
+		// a //go:build line has no commas: the tags of a list like e2e,!unit must all be satisfied
+		return fmt.Sprintf("//go:build %s\n", strings.ReplaceAll(tags, ",", " && "))
 	}
 	return ""
 }
