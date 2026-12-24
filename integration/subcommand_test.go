@@ -511,6 +511,18 @@ var _ = Describe("Subcommand", func() {
 			Entry("api.google.go", "api.google.go", "api.google_test.go", "Api.Google"),
 		)
 
+		DescribeTable("with build tags",
+			func(tags string, expectedConstraint string) {
+				session := startGinkgo(fm.PathTo(pkg), "generate", "--tags", tags, "baz")
+				Eventually(session).Should(gexec.Exit(0))
+				Ω(fm.ContentOf(pkg, "baz_test.go")).Should(HavePrefix("//go:build " + expectedConstraint + "\n\npackage foo_bar_test"))
+			},
+			Entry("a single tag", "e2e", "e2e"),
+			Entry("a comma-separated list", "e2e,!unit", "e2e && !unit"),
+			Entry("a comma-separated list with spaces", "e2e, linux, !unit", "e2e && linux && !unit"),
+			Entry("an expression", "(e2e || linux) && !unit", "(e2e || linux) && !unit"),
+		)
+
 		Context("with multiple arguments", func() {
 			It("should generate a test file named after the argument", func() {
 				session := startGinkgo(fm.PathTo(pkg), "generate", "baz", "buzz")

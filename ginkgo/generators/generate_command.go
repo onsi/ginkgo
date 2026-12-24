@@ -35,7 +35,7 @@ func BuildGenerateCommand() command.Command {
 				Usage:         "If specified, generate will use the contents of the file passed as data to be rendered in the test file template"},
 			{Name: "tags", KeyPath: "Tags",
 				UsageArgument: "build-tags",
-				Usage:         "If specified, generate will create a test file that uses the given build tags (i.e. `--tags e2e,!unit` will add `//go:build e2e,!unit`)"},
+				Usage:         "If specified, generate will create a test file that uses the given build tags (i.e. `--tags e2e,!unit` will add `//go:build e2e && !unit`)"},
 		},
 		&conf,
 		types.GinkgoFlagSections{},
