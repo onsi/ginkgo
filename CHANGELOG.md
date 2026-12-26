@@ -3,6 +3,10 @@
 ### Features
 
 ### Fixes
+- `ginkgo -fd` marks specs that time out, are interrupted or abort the suite as `(FAILED)`.  Thanks @eduardo-afonsojr! (#1730, #1733)
+- `ginkgo -fd` lists the failures at the end of the suite, as its docs say, with where and why each one failed.  That includes a failed `BeforeSuite`.
+- The JUnit report counts a spec that aborts the suite in `failures`, to match the `<failure>` element it writes.  Thanks @eduardo-afonsojr! (#1731, #1734)
+- `ginkgo bootstrap` and `ginkgo generate` write legal Go names in folders such as `yaml.v3`.  Thanks @eduardo-afonsojr! (#1732, #1735)
 
 ### Maintenance
 

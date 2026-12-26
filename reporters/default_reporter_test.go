@@ -3,6 +3,7 @@ package reporters_test
 import (
 	"fmt"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -3133,6 +3134,27 @@ var _ = Describe("DefaultReporter", func() {
 			})
 			It("prints the failures section", func() {
 				Expect(buf.String()).To(ContainSubstring("FAIL!"))
+			})
+			It("summarizes the failures, with their messages, at the end of the suite", func() {
+				buf.Reset()
+				reporter = reporters.NewDefaultReporter(types.ReporterConfig{FdOutput: true, NoColor: true}, &buf)
+				stuck := AF(types.SpecStateFailed, "still waiting for the server", cl3, types.FailureNodeIsLeafNode, FailureNodeLocation(cl1), types.NodeTypeIt)
+				timeout := F("too slow", cl2, types.FailureNodeIsLeafNode, FailureNodeLocation(cl1), types.NodeTypeIt)
+				timeout.AdditionalFailure = &stuck
+				reporter.SuiteDidEnd(types.Report{
+					SpecReports: types.SpecReports{
+						S(types.NodeTypeIt, CTS("Container"), CLS(cl0), "times out", cl1, types.SpecStateTimedout, timeout),
+						S(types.NodeTypeBeforeSuite, cl3, types.SpecStateFailed, F("no database", cl4, types.FailureNodeIsLeafNode, FailureNodeLocation(cl3), types.NodeTypeBeforeSuite)),
+						S(types.NodeTypeIt, "panics", cl1, types.SpecStatePanicked,
+							F("Test Panicked", cl2, types.FailureNodeIsLeafNode, FailureNodeLocation(cl1), types.NodeTypeIt, ForwardedPanic("boom {{red}}100%")),
+							AF(types.SpecStateFailed, "cleanup failed", cl4, types.FailureNodeIsLeafNode, FailureNodeLocation(cl3), types.NodeTypeAfterEach),
+						),
+					},
+				})
+				Expect(buf.String()).To(ContainSubstring("Summarizing 3 Failures:"))
+				Expect(buf.String()).To(MatchRegexp(`\[TIMEDOUT\] Container \[It\] times out\n.*%s\n    too slow\n    still waiting for the server\n`, regexp.QuoteMeta(cl2.String())))
+				Expect(buf.String()).To(MatchRegexp(`\[FAIL\] \[BeforeSuite\].*\n.*%s\n    no database\n`, regexp.QuoteMeta(cl4.String())))
+				Expect(buf.String()).To(ContainSubstring("    Test Panicked\n    boom {{red}}100%\n    There were additional failures detected."))
 			})
 		})
 

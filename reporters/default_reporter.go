@@ -129,7 +129,7 @@ func (r *DefaultReporter) SuiteWillBegin(report types.Report) {
 
 func (r *DefaultReporter) SuiteDidEnd(report types.Report) {
 	failures := report.SpecReports.WithState(types.SpecStateFailureStates)
-	if !r.conf.FdOutput && len(failures) > 0 {
+	if len(failures) > 0 {
 		r.emitBlock("\n")
 		if len(failures) > 1 {
 			r.emitBlock(r.f("{{red}}{{bold}}Summarizing %d Failures:{{/}}", len(failures)))
@@ -150,6 +150,12 @@ func (r *DefaultReporter) SuiteDidEnd(report types.Report) {
 			}
 			locationBlock := r.codeLocationBlock(specReport, highlightColor, false, true)
 			r.emitBlock(r.fi(1, highlightColor+"%s{{/}} %s", heading, locationBlock))
+			if r.conf.FdOutput { // the other modes have already shown each failure's details
+				r.emitFailureMessages(2, specReport.State, specReport.Failure)
+				if len(specReport.AdditionalFailures) > 0 {
+					r.emitBlock(r.fi(2, "There were {{bold}}{{red}}additional failures{{/}} detected.  To view them in detail run {{bold}}ginkgo -vv{{/}}"))
+				}
+			}
 		}
 	}
 
@@ -509,6 +515,18 @@ func (r *DefaultReporter) emitShortFailure(indent uint, state types.SpecState, f
 		failure.Location,
 		failure.TimelineLocation.Time.Format(types.GINKGO_TIME_FORMAT),
 	))
+}
+
+// emitFailureMessages emits just the messages of a failure and of any follow-on failure recorded in the same node, such as what a timed out node was waiting for
+func (r *DefaultReporter) emitFailureMessages(indent uint, state types.SpecState, failure types.Failure) {
+	highlightColor := r.highlightColorForState(state)
+	r.emitBlock(r.fi(indent, highlightColor+"%s{{/}}", failure.Message))
+	if failure.ForwardedPanic != "" {
+		r.emitBlock(r.fi(indent, highlightColor+"%s{{/}}", failure.ForwardedPanic))
+	}
+	if failure.AdditionalFailure != nil {
+		r.emitFailureMessages(indent, failure.AdditionalFailure.State, failure.AdditionalFailure.Failure)
+	}
 }
 
 func (r *DefaultReporter) emitFailure(indent uint, state types.SpecState, failure types.Failure, includeAdditionalFailure bool) {
