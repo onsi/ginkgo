@@ -537,6 +537,15 @@ func (g ginkgoErrors) MultipleEntryBodyFunctionsForTable(cl CodeLocation) error 
 	}
 }
 
+func (g ginkgoErrors) MissingBodyFunctionForTable(cl CodeLocation) error {
+	return GinkgoError{
+		Heading:      "DescribeTable is missing its body function",
+		Message:      "DescribeTable needs a function to call for each Entry in the table, but none was passed in.",
+		CodeLocation: cl,
+		DocLink:      "table-specs",
+	}
+}
+
 func (g ginkgoErrors) InvalidEntryDescription(cl CodeLocation) error {
 	return GinkgoError{
 		Heading:      "Invalid Entry description",

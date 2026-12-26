@@ -157,6 +157,18 @@ var _ = Describe("Failing Specs", func() {
 		})
 	})
 
+	Describe("when a table has entries but no body function", func() {
+		It("exits early with a helpful error message", func() {
+			fm.MountFixture("malformed_table")
+			session := startGinkgo(fm.PathTo("malformed_table"), "--no-color")
+			Eventually(session).Should(gexec.Exit(1))
+			output := string(session.Out.Contents()) + string(session.Err.Contents())
+
+			Ω(output).Should(ContainSubstring("DescribeTable is missing its body function"))
+			Ω(output).Should(ContainSubstring("malformed_table_fixture_suite_test.go:15"))
+		})
+	})
+
 	Describe("when By is called outside of a runnable node", func() {
 		BeforeEach(func() {
 			fm.MountFixture("malformed_by")
