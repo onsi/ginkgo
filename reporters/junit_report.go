@@ -310,7 +310,7 @@ func GenerateJUnitReportWithConfig(report types.Report, dst string, config Junit
 			if config.OmitFailureMessageAttr {
 				test.Failure.Message = ""
 			}
-			suite.Errors += 1
+			suite.Failures += 1
 		case types.SpecStatePanicked:
 			test.Error = &JUnitError{
 				Message:     spec.Failure.ForwardedPanic,

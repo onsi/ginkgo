@@ -67,6 +67,40 @@ var _ = Describe("JunitReport", func() {
 		}
 	})
 
+	DescribeTable("counting a failed spec under the element it is reported as",
+		func(state types.SpecState, isError bool) {
+			report.SpecReports = types.SpecReports{
+				S(types.NodeTypeIt, "A", cl0, state, F("failure\nmessage", cl1, types.FailureNodeIsLeafNode, FailureNodeLocation(cl0), types.NodeTypeIt)),
+			}
+			fname := filepath.Join(GinkgoT().TempDir(), "report.xml")
+			Ω(reporters.GenerateJUnitReport(report, fname)).Should(Succeed())
+			content, err := os.ReadFile(fname)
+			Ω(err).ShouldNot(HaveOccurred())
+			generated := reporters.JUnitTestSuites{}
+			Ω(xml.Unmarshal(content, &generated)).Should(Succeed())
+
+			suite := generated.TestSuites[0]
+			if isError {
+				Ω(suite.Errors).Should(Equal(1))
+				Ω(suite.Failures).Should(Equal(0))
+				Ω(suite.TestCases[0].Error).ShouldNot(BeNil())
+				Ω(suite.TestCases[0].Error.Type).Should(Equal(state.String()))
+				Ω(suite.TestCases[0].Failure).Should(BeNil())
+			} else {
+				Ω(suite.Errors).Should(Equal(0))
+				Ω(suite.Failures).Should(Equal(1))
+				Ω(suite.TestCases[0].Error).Should(BeNil())
+				Ω(suite.TestCases[0].Failure).ShouldNot(BeNil())
+				Ω(suite.TestCases[0].Failure.Type).Should(Equal(state.String()))
+			}
+		},
+		Entry("failed", types.SpecStateFailed, false),
+		Entry("timed out", types.SpecStateTimedout, false),
+		Entry("aborted", types.SpecStateAborted, false),
+		Entry("panicked", types.SpecStatePanicked, true),
+		Entry("interrupted", types.SpecStateInterrupted, true),
+	)
+
 	Describe("default behavior", func() {
 		var generated reporters.JUnitTestSuites
 
