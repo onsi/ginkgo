@@ -60,6 +60,30 @@ var _ = Describe("Subcommand", func() {
 			Eventually(session).Should(gexec.Exit(0))
 		})
 
+		It("should generate a bootstrap file that compiles if the folder has characters that Go identifiers can't have", func() {
+			fm.MkEmpty("yaml.v3")
+			session := startGinkgo(fm.PathTo("yaml.v3"), "bootstrap")
+			Eventually(session).Should(gexec.Exit(0))
+
+			content := fm.ContentOf("yaml.v3", "yaml.v3_suite_test.go")
+			Ω(content).Should(ContainSubstring("package yaml_v3_test"))
+			Ω(content).Should(ContainSubstring("func TestYamlV3(t *testing.T) {"))
+
+			session = startGinkgo(fm.PathTo("yaml.v3"))
+			Eventually(session).Should(gexec.Exit(0))
+		})
+
+		It("should generate a test function that compiles in such a folder when it already has a package", func() {
+			fm.MkEmpty("yaml.v3")
+			fm.WriteFile("yaml.v3", "yaml.go", "package yaml\n")
+			session := startGinkgo(fm.PathTo("yaml.v3"), "bootstrap")
+			Eventually(session).Should(gexec.Exit(0))
+
+			content := fm.ContentOf("yaml.v3", "yaml.v3_suite_test.go")
+			Ω(content).Should(ContainSubstring("package yaml_test"))
+			Ω(content).Should(ContainSubstring("func TestYamlV3(t *testing.T) {"))
+		})
+
 		It("should import nodot declarations when told to", func() {
 			session := startGinkgo(fm.PathTo(pkg), "bootstrap", "--nodot")
 			Eventually(session).Should(gexec.Exit(0))

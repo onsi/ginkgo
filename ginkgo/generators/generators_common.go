@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/onsi/ginkgo/v2/ginkgo/command"
 )
@@ -69,11 +70,21 @@ func getPackageAndFormattedName() (string, string, string) {
 	pkg, err := build.ImportDir(path, 0)
 	packageName := pkg.Name
 	if err != nil {
-		packageName = ensureLegalPackageName(dirName)
+		packageName = ensureLegalPackageName(replaceIllegalIdentifierRunes(dirName))
 	}
 
-	formattedName := prettifyName(filepath.Base(path))
+	formattedName := prettifyName(replaceIllegalIdentifierRunes(filepath.Base(path)))
 	return packageName, dirName, formattedName
+}
+
+// replaceIllegalIdentifierRunes replaces everything that can't be part of a Go identifier, such as the dot in yaml.v3, with an underscore
+func replaceIllegalIdentifierRunes(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return r
+		}
+		return '_'
+	}, name)
 }
 
 func ensureLegalPackageName(name string) string {
