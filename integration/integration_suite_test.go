@@ -46,6 +46,11 @@ var _ = SynchronizedBeforeSuite(func() []byte {
 	DeferCleanup(gexec.CleanupBuildArtifacts)
 	pathToGinkgo, err := gexec.Build("../ginkgo")
 	Ω(err).ShouldNot(HaveOccurred())
+
+	// Build one fixture up front.  On a cold cache the first `go test -c` also vets the 300 or so packages that the fixtures import, which can take a CI runner most
+	// of the 30s that the first specs wait for ginkgo to exit.  Keep this a `go test -c` with vet on: `go build` doesn't warm that.
+	output, err := exec.Command("go", "test", "-c", "-cover", "-o", os.DevNull, "./_fixtures/coverage_fixture").CombinedOutput()
+	Ω(err).ShouldNot(HaveOccurred(), string(output))
 	return []byte(pathToGinkgo)
 }, func(computedPathToGinkgo []byte) {
 	pathToGinkgo = string(computedPathToGinkgo)
