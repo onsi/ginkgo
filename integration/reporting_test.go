@@ -725,6 +725,22 @@ var _ = It("passes", func() {})
 			})
 		})
 
+		Context("with a report path in a directory that doesn't exist and has no suite above it", func() {
+			DescribeTable("creates the directory",
+				func(flag string) {
+					fm.MountFixture("passing_ginkgo_tests")
+					session := startGinkgo(fm.TmpDir, "--no-color", flag+"=ci/out", "passing_ginkgo_tests")
+					Eventually(session).Should(gexec.Exit(0))
+					Ω(session.Err.Contents()).Should(BeEmpty())
+					Ω(filepath.Join(fm.TmpDir, "ci", "out")).Should(BeAnExistingFile())
+				},
+				Entry("for JSON", "--json-report"),
+				Entry("for Go JSON", "--gojson-report"),
+				Entry("for JUnit", "--junit-report"),
+				Entry("for TeamCity", "--teamcity-report"),
+			)
+		})
+
 		Context("when keep-going is not set and a suite fails", func() {
 			BeforeEach(func() {
 				session := startGinkgo(fm.PathTo("reporting"), "--no-color", "-r", "--procs=2", "--json-report=out.json", "--gojson-report=out.go.json", "--junit-report=out.xml", "--teamcity-report=out.tc", "-coverprofile=cover.out", "-cpuprofile=cpu.out", "-seed=17", "--output-dir=./reports")

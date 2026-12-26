@@ -117,5 +117,8 @@ func MergeAndCleanupTeamcityReports(sources []string, dst string) ([]string, err
 		os.Remove(source)
 		merged = append(merged, data...)
 	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0770); err != nil {
+		return messages, err
+	}
 	return messages, os.WriteFile(dst, merged, 0666)
 }
