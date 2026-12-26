@@ -527,6 +527,23 @@ var _ = Describe("Config", func() {
 		})
 	})
 
+	DescribeTable("--coverpkg paths relative to where ginkgo was invoked",
+		func(coverPkg string, expected string) {
+			goFlagsConfig := types.NewDefaultGoFlagsConfig()
+			goFlagsConfig.CoverPkg = coverPkg
+			args, err := types.GenerateGoTestCompileArgs(goFlagsConfig, "./", "../..", false)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(filepath.ToSlash(strings.Join(args, "|") + "|")).Should(ContainSubstring("--coverpkg=" + expected + "|"))
+		},
+		Entry("the current directory", ".", "./../.."),
+		Entry("the parent directory", "..", "./../../.."),
+		Entry("a child", "./a", "./../../a"),
+		Entry("a sibling", "../b", "./../../../b"),
+		Entry("recursively", "./...", "./../../..."),
+		Entry("recursively from the parent", "../...", "./../../../..."),
+		Entry("next to an import path", "example.com/m, ../b", "example.com/m,./../../../b"),
+	)
+
 	Describe("--exec", func() {
 		var invocationDir string
 
