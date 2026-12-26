@@ -3136,6 +3136,23 @@ var _ = Describe("DefaultReporter", func() {
 			})
 		})
 
+		DescribeTable("annotating every kind of failure",
+			func(state types.SpecState) {
+				reporter.DidRun(types.SpecReport{
+					ContainerHierarchyTexts: []string{"DescribeA"},
+					LeafNodeText:            "does something",
+					LeafNodeType:            types.NodeTypeIt,
+					State:                   state,
+				})
+				Expect(buf.String()).To(ContainSubstring("does something (FAILED)"))
+			},
+			Entry("failed", types.SpecStateFailed),
+			Entry("panicked", types.SpecStatePanicked),
+			Entry("timed out", types.SpecStateTimedout),
+			Entry("interrupted", types.SpecStateInterrupted),
+			Entry("aborted", types.SpecStateAborted),
+		)
+
 		Context("with a blank line between top-level containers", func() {
 			BeforeEach(func() {
 				reporter.SuiteWillBegin(types.Report{})

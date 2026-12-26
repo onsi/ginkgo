@@ -410,7 +410,7 @@ func (r *DefaultReporter) didRunFd(report types.SpecReport) {
 	label := report.LeafNodeText
 
 	switch report.State {
-	case types.SpecStateFailed, types.SpecStatePanicked:
+	case types.SpecStateFailed, types.SpecStatePanicked, types.SpecStateTimedout, types.SpecStateInterrupted, types.SpecStateAborted:
 		label = fmt.Sprintf("%s (FAILED)", label)
 	case types.SpecStatePending:
 		label = fmt.Sprintf("%s (PENDING)", label)
