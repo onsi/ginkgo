@@ -241,6 +241,10 @@ func generateTable(description string, isSubtree bool, args ...any) {
 		}
 	}
 
+	if internalBody == nil {
+		exitIfErr(types.GinkgoErrors.MissingBodyFunctionForTable(cl))
+	}
+
 	containerNodeArgs = append(containerNodeArgs, func() {
 		for _, entry := range entries {
 			var err error
