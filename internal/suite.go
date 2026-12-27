@@ -827,11 +827,16 @@ func (suite *Suite) processCurrentSpecReport() {
 		suite.report.SuiteSucceeded = false
 		suite.failedNotByRace = suite.failedNotByRace || !suite.currentSpecOnlyFailedByRace
 		if suite.config.FailFast || report.State.Is(types.SpecStateAborted) {
-			suite.skipAll = true
-			if suite.isRunningInParallel() {
-				suite.client.PostAbort()
-			}
+			suite.skipRemainingSpecs()
 		}
+	}
+}
+
+// skipRemainingSpecs keeps any further spec from running, on this process and on the others
+func (suite *Suite) skipRemainingSpecs() {
+	suite.skipAll = true
+	if suite.isRunningInParallel() {
+		suite.client.PostAbort()
 	}
 }
 
@@ -854,6 +859,9 @@ func (suite *Suite) failSuiteForRace() {
 	if !slices.Contains(suite.report.SpecialSuiteFailureReasons, dataRaceFailureReason) {
 		suite.report.SpecialSuiteFailureReasons = append(suite.report.SpecialSuiteFailureReasons, dataRaceFailureReason)
 	}
+	if suite.config.FailFast {
+		suite.skipRemainingSpecs()
+	}
 }
 
 // failCurrentSpecIfRaced fails the current spec or suite node, once, for races counted since willRun
@@ -872,15 +880,17 @@ func (suite *Suite) failCurrentSpecIfRaced() {
 	leafNode := Node{NodeType: suite.currentSpecReport.LeafNodeType, CodeLocation: suite.currentSpecReport.LeafNodeLocation}
 	failure := suite.failureForLeafNodeWithMessage(leafNode, "Data race detected.  See the race detector's report for the goroutines involved.")
 
-	if suite.currentSpecReport.State.Is(types.SpecStateFailureStates) {
-		suite.currentSpecReport.AdditionalFailures = append(suite.currentSpecReport.AdditionalFailures, types.AdditionalFailure{State: types.SpecStateFailed, Failure: failure})
-	} else {
-		if suite.currentSpecReport.State.Is(types.SpecStateSkipped) && suite.currentSpecReport.Failure.Message != "" {
-			suite.keepSkipReason(suite.currentSpecReport.Failure)
-		}
-		suite.currentSpecOnlyFailedByRace = true
-		suite.currentSpecReport.State, suite.currentSpecReport.Failure = types.SpecStateFailed, failure
+	if suite.currentSpecReport.State.Is(types.SpecStateSkipped) && suite.currentSpecReport.Failure.Message != "" {
+		suite.keepSkipReason(suite.currentSpecReport.Failure)
 	}
+	suite.currentSpecOnlyFailedByRace = !suite.currentSpecReport.State.Is(types.SpecStateFailureStates)
+	suite.selectiveLock.Lock()
+	if suite.currentSpecOnlyFailedByRace {
+		suite.currentSpecReport.State, suite.currentSpecReport.Failure = types.SpecStateFailed, failure
+	} else {
+		suite.currentSpecReport.AdditionalFailures = append(suite.currentSpecReport.AdditionalFailures, types.AdditionalFailure{State: types.SpecStateFailed, Failure: failure})
+	}
+	suite.selectiveLock.Unlock()
 	suite.reporter.EmitFailure(types.SpecStateFailed, failure)
 }
 
@@ -929,9 +939,13 @@ func (suite *Suite) runSpecs(description string, suiteLabels Labels, suiteSemVer
 
 	suite.runReportSuiteNodesIfNeedBe(types.NodeTypeReportBeforeSuite)
 
+	suite.failSuiteIfRaced()
 	ranBeforeSuite := !suite.failedNotByRace && !suite.skipAll
 	if ranBeforeSuite {
 		suite.runBeforeSuite(numSpecsThatWillBeRun)
+	} else if suite.isRunningInParallel() && suite.config.ParallelProcess == 1 {
+		// another process may already be waiting for SynchronizedBeforeSuite's data, and this one's ReportAfterSuite would wait for that process
+		suite.client.PostSynchronizedBeforeSuiteCompleted(types.SpecStateSkipped, nil)
 	}
 
 	// a race in BeforeSuite fails the suite but doesn't stop the specs: the setup itself worked, and the specs may have more to report
@@ -1035,7 +1049,10 @@ func (suite *Suite) runBeforeSuite(numSpecsThatWillBeRun int) {
 		suite.willRun()
 		suite.runSuiteNode(beforeSuiteNode)
 		if suite.currentSpecReport.State.Is(types.SpecStateSkipped) {
-			suite.report.SpecialSuiteFailureReasons = append(suite.report.SpecialSuiteFailureReasons, "Suite skipped in BeforeSuite")
+			// another process's abort leaves this node skipped too, and is a failure reason of its own
+			if suite.interruptHandler.Status().Cause != interrupt_handler.InterruptCauseAbortByOtherProcess {
+				suite.report.SpecialSuiteFailureReasons = append(suite.report.SpecialSuiteFailureReasons, "Suite skipped in BeforeSuite")
+			}
 			suite.skipAll = true
 		}
 		suite.processCurrentSpecReport()

@@ -238,6 +238,9 @@ func (g *group) remainingSpecsSkippedReason() string {
 	if g.suite.report.SpecReports.CountWithState(types.SpecStateAborted) > 0 || !g.suite.config.FailFast {
 		return "Spec skipped because the suite was aborted"
 	}
+	if slices.Contains(g.suite.report.SpecialSuiteFailureReasons, dataRaceFailureReason) {
+		return "Spec skipped because a data race was detected and --fail-fast is set"
+	}
 	return "Spec skipped because an earlier spec failed and --fail-fast is set"
 }
 
@@ -1021,6 +1024,7 @@ func (g *group) run(specs Specs) {
 		g.suite.currentSpecReport = g.initialReportForSpec(spec)
 		g.suite.selectiveLock.Unlock()
 
+		g.suite.failSuiteIfRaced()
 		g.suite.currentSpecReport.State, g.suite.currentSpecReport.Failure = g.evaluateSkipStatus(spec)
 		g.suite.willRun()
 		g.suite.reportEach(spec, types.NodeTypeReportBeforeEach)

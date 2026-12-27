@@ -587,9 +587,8 @@ var _ = Describe("the summary that closes a plan's run", func() {
 			Expect(summary()).To(HaveSuffix("\n  ./internal/vault waited 74s for its turn: listed first, it could have ended this run about 74s sooner\n"))
 		})
 
-		It("is still named when other suites did not compile or had no test files", func() {
+		It("is still named when another package had no test files", func() {
 			queue = append(queue,
-				&planSuite{suite: internal.TestSuite{Path: "./broken", State: internal.TestSuiteStateFailedToCompile}, entry: &planEntry{procs: 1}, ended: true},
 				&planSuite{suite: internal.TestSuite{Path: "./empty", State: internal.TestSuiteStateSkippedDueToEmptyCompilation}, entry: &planEntry{procs: 1}, ended: true})
 			Expect(summary()).To(ContainSubstring(line))
 		})
@@ -641,6 +640,7 @@ var _ = Describe("the summary that closes a plan's run", func() {
 				queue = append(queue, &planSuite{suite: internal.TestSuite{Path: "./late", State: state}, entry: &planEntry{procs: 1}, ended: ended})
 				Expect(summary()).NotTo(ContainSubstring("for its turn"))
 			},
+			Entry("because it did not compile", internal.TestSuiteStateFailedToCompile, true),
 			Entry("after a failure", internal.TestSuiteStateSkippedDueToPriorFailures, true),
 			Entry("after a timeout", internal.TestSuiteStateFailedDueToTimeout, true),
 			Entry("at all", internal.TestSuiteStateCompiled, false),

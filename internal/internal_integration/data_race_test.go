@@ -147,6 +147,40 @@ var _ = Describe("Data races", func() {
 		Ω(reporter.Did.Find("A")).Should(HaveKeptSkipReason("not today"))
 	})
 
+	DescribeTable("reaches its verdict without racing with a goroutine that asks for the current spec's report", func(body func()) {
+		var report types.SpecReport
+		var asked chan struct{}
+		specDone := false
+		raceErrors = func() int {
+			if specDone && asked == nil {
+				// the first look at the count after the spec ran: the verdict follows it, without waiting for this goroutine
+				asked = make(chan struct{})
+				go func() {
+					defer close(asked)
+					time.Sleep(50 * time.Millisecond)
+					report = CurrentSpecReport()
+				}()
+			} else if asked != nil {
+				// the second look: until it returns, the runner takes no lock that would order the verdict before the goroutine's read
+				<-asked
+			}
+			return int(races.Load())
+		}
+		run(func() {
+			It("A", func() {
+				specDone = true
+				race()
+				body()
+			})
+		})
+		Ω(asked).Should(BeClosed())
+		Ω(report.Failed()).Should(BeTrue())
+		Ω(reporter.Did.Find("A").Failed()).Should(BeTrue())
+	},
+		Entry("when the race is the spec's only failure", func() {}),
+		Entry("when the spec failed too", func() { F("boom") }),
+	)
+
 	Describe("with several attempts", func() {
 		It("does not retry a spec because it raced", func() {
 			run(func() { It("A", FlakeAttempts(3), rt.T("A", race)) })
@@ -412,6 +446,47 @@ var _ = Describe("Data races", func() {
 			Ω(reporter.End.SpecialSuiteFailureReasons).Should(BeEmpty())
 		})
 
+		Context("with --fail-fast", func() {
+			BeforeEach(func() {
+				conf.FailFast = true
+			})
+
+			It("runs nothing but the suite's reports after a race during tree construction", func() {
+				run(func() {
+					Describe("container", func() {
+						race()
+						It("A", rt.T("A"))
+					})
+					BeforeSuite(rt.T("BS"))
+					AfterSuite(rt.T("AS"))
+					ReportAfterSuite("report", func(_ Report) { rt.Run("RAS") })
+				})
+				Ω(rt).Should(HaveTracked("RAS"))
+				Ω(success).Should(BeFalse())
+				Ω(reporter.End.SpecialSuiteFailureReasons).Should(Equal([]string{suiteReason}))
+			})
+
+			It("skips the specs that follow a race between specs, and tells the other processes to abort", func() {
+				SetUpForParallel(2)
+				conf.ParallelProcess = 2
+				client = racingClient{Client: client, onDidRun: race}
+				run(func() {
+					Describe("container", Ordered, func() {
+						It("A", rt.T("A"))
+						It("B", rt.T("B"))
+						AfterAll(rt.T("AA", func() { F("teardown failed") }))
+					})
+					AfterSuite(rt.T("AS"))
+				})
+				Ω(rt).Should(HaveTracked("A", "AA", "AS"))
+				Ω(client.ShouldAbort()).Should(BeTrue())
+				Ω(reporter.Did.Find("A")).Should(HavePassed())
+				Ω(reporter.Did.Find("B")).Should(HaveFailed("teardown failed"))
+				Ω(reporter.Did.Find("B")).Should(HaveKeptSkipReason("Spec skipped because a data race was detected and --fail-fast is set"))
+				Ω(reporter.End.SpecialSuiteFailureReasons).Should(Equal([]string{suiteReason}))
+			})
+		})
+
 		It("fails the suite for a race after the last spec", func() {
 			SetUpForParallel(2)
 			conf.ParallelProcess = 2
@@ -489,6 +564,27 @@ var _ = Describe("Data races", func() {
 			Ω(rt).Should(HaveTracked("RBS"))
 			Ω(success).Should(BeFalse())
 			Ω(aggregated.SpecialSuiteFailureReasons).ShouldNot(ContainElement("Suite skipped in BeforeSuite"))
+		})
+
+		It("runs nothing, and leaves no process waiting for SynchronizedBeforeSuite, after a race in process 1's tree with --fail-fast", func() {
+			conf.FailFast = true
+			runInParallel(func(proc int, race func()) {
+				Describe("container", func() {
+					if proc == 1 {
+						race()
+					}
+					It("A", rt.T("A"))
+				})
+				SynchronizedBeforeSuite(func() []byte {
+					rt.Run("proc-1")
+					return nil
+				}, func(_ []byte) {
+					rt.Run("all-procs")
+				})
+			})
+			Ω(rt).Should(HaveTrackedNothing())
+			Ω(success).Should(BeFalse())
+			Ω(aggregated.SpecialSuiteFailureReasons).Should(ConsistOf(suiteReason, "Interrupted by Other Ginkgo Process"))
 		})
 
 		It("does not tell the other processes that ReportBeforeSuite or SynchronizedBeforeSuite failed", func() {

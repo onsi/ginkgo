@@ -7,13 +7,13 @@ import (
 )
 
 const (
-	// the longest suites are the only ones tried at the front, so that a plan of a thousand suites stays quick
-	planAdviceCandidates  = 20
+	// each suite tried costs a replay of the whole queue, so the cap keeps a plan of thousands of suites quick
+	planAdviceCandidates  = 200
 	planAdviceMinSaving   = 5 * time.Second
 	planAdviceMinFraction = 20
 )
 
-// PlanReplaySuite is one suite of a plan that has run.  A Duration of 0 is a suite that never started: one that did not compile, or had no test files.
+// PlanReplaySuite is one suite of a plan that has run.  A Duration of 0 is a suite that never started: one that had no test files.
 // Compiled is how far into the run the compile result for the suite's place in the queue arrived, and Wait is how long the suite then waited to start.
 type PlanReplaySuite struct {
 	PlanScheduleSuite
@@ -72,19 +72,25 @@ func ReplayPlan(maxProcs int, suites []PlanReplaySuite) time.Duration {
 }
 
 // PlanOrderAdvice picks the suite that, listed first, would have ended the run soonest, and how much sooner, crediting no suite with more than
-// its Wait.  A tie goes to the longest suite.  ok is false when no such move saves enough to be worth saying.
+// its Wait.  A tie goes to the longest suite, then to the one listed first.  ok is false when no such move saves enough to be worth saying.
 func PlanOrderAdvice(maxProcs int, suites []PlanReplaySuite) (suite int, saving time.Duration, ok bool) {
-	longest := make([]int, len(suites))
-	for i := range longest {
-		longest[i] = i
+	candidates := []int{}
+	for i := 1; i < len(suites); i++ {
+		if suites[i].Duration > 0 {
+			candidates = append(candidates, i)
+		}
 	}
-	slices.SortStableFunc(longest, func(a, b int) int { return cmp.Compare(suites[b].Duration, suites[a].Duration) })
+	slices.SortStableFunc(candidates, func(a, b int) int { return cmp.Compare(suites[b].Wait, suites[a].Wait) })
 
 	// the saving is measured from a replay, never from the clock: the clock also holds the CLI's own work, which no order changes
 	listed := ReplayPlan(maxProcs, suites)
-	for _, i := range longest[:min(len(longest), planAdviceCandidates)] {
-		if i == 0 || suites[i].Duration == 0 {
-			continue
+	worthSaying := func(saving time.Duration) bool {
+		return saving >= planAdviceMinSaving && saving*planAdviceMinFraction >= listed
+	}
+	for _, i := range candidates[:min(len(candidates), planAdviceCandidates)] {
+		// a suite can save no more than its wait, and none of those left waited longer.  One that waited as long as the best saving can still tie with it.
+		if !worthSaying(suites[i].Wait) || suites[i].Wait < saving {
+			break
 		}
 		moved := slices.Concat(suites[i:i+1], suites[:i], suites[i+1:])
 		// compile results arrive in queue order, so their times stay with the places in the queue and do not move with the suites
@@ -92,11 +98,13 @@ func PlanOrderAdvice(maxProcs int, suites []PlanReplaySuite) (suite int, saving 
 			moved[place].Compiled = suites[place].Compiled
 		}
 		// the replay only guesses when a moved suite would have compiled, so no move is credited with more than the suite really waited
-		if saved := min(listed-ReplayPlan(maxProcs, moved), suites[i].Wait); saved > saving {
+		saved := min(listed-ReplayPlan(maxProcs, moved), suites[i].Wait)
+		tieWon := saved == saving && cmp.Or(cmp.Compare(suites[i].Duration, suites[suite].Duration), cmp.Compare(suite, i)) > 0
+		if saved > saving || tieWon {
 			suite, saving = i, saved
 		}
 	}
-	if saving < planAdviceMinSaving || saving*planAdviceMinFraction < listed {
+	if !worthSaying(saving) {
 		return 0, 0, false
 	}
 	return suite, saving, true

@@ -2,6 +2,7 @@ package run
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -76,6 +77,9 @@ func planOrderAdvice(plan *selectedPlan, queue []*planSuite, interrupted bool, d
 	// a suite cut short at the deadline has no real duration
 	cutShort := interrupted || !deadline.IsZero() && time.Until(deadline) <= 0
 	if cutShort || plan.base.cliConfig.RandomizeSuites || dryRunSuites(queue) > 0 || notRunSuites(queue) > 0 {
+		return ""
+	}
+	if slices.ContainsFunc(queue, func(ps *planSuite) bool { return ps.suite.State.Is(internal.TestSuiteStateFailedToCompile) }) {
 		return ""
 	}
 	suites := make([]internal.PlanReplaySuite, len(queue))

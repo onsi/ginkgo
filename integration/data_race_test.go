@@ -70,12 +70,21 @@ var _ = Describe("Data races", MarkSlow, func() {
 		Ω(string(session.Err.Contents())).Should(BeEmpty())
 	})
 
+	It("says only that a parallel process printed the warning when a spec prints it and fails for another reason", func() {
+		GinkgoT().Setenv("PRINT_WARNING", "and fail")
+		session := startGinkgo(fm.PathTo("data_race"), "--no-color", "--procs=2", "--output-interceptor-mode=none")
+		Eventually(session).Should(gexec.Exit(1))
+		Ω(string(session.Out.Contents())).Should(ContainSubstring("FAIL! -- 0 Passed | 1 Failed"))
+		Ω(string(session.Err.Contents())).Should(MatchRegexp(`Parallel process \d printed a data race warning\.\n(.*\n)*WARNING: DATA RACE`))
+		Ω(string(session.Err.Contents())).ShouldNot(ContainSubstring("detected"))
+	})
+
 	It("fails the suite, and shows the race detector's report, when a parallel process races outside of a spec", func() {
 		GinkgoT().Setenv("RACE_IN_TREE", "1")
 		stdout, stderr := run("--procs=2")
 		Ω(stdout).Should(ContainSubstring("FAIL! - Data race detected -- 1 Passed | 0 Failed"))
-		Ω(stderr).Should(ContainSubstring("Parallel process 1 detected a data race."))
-		Ω(stderr).Should(ContainSubstring("Parallel process 2 detected a data race."))
+		Ω(stderr).Should(ContainSubstring("Parallel process 1 printed a data race warning."))
+		Ω(stderr).Should(ContainSubstring("Parallel process 2 printed a data race warning."))
 		Ω(stderr).Should(ContainSubstring("WARNING: DATA RACE"))
 		Ω(stderr).ShouldNot(ContainSubstring("after Ginkgo reported a successful suite"))
 

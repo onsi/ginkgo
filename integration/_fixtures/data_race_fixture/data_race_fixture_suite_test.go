@@ -33,7 +33,10 @@ var _ = Describe("data races", func() {
 	}
 
 	if os.Getenv("PRINT_WARNING") != "" {
-		It("prints the race detector's warning", func() { fmt.Println("WARNING: DATA RACE") })
+		It("prints the race detector's warning", func() {
+			fmt.Println("WARNING: DATA RACE")
+			Expect(os.Getenv("PRINT_WARNING")).NotTo(Equal("and fail"))
+		})
 		return
 	}
 

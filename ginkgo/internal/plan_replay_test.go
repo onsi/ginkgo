@@ -149,13 +149,26 @@ var _ = Describe("PlanOrderAdvice", func() {
 		named(3, 10*time.Second, 2, ran(1, 10), ran(2, 0), ran(1, 10), ran(1, 30))
 	})
 
-	It("tries only the 20 longest suites at the front", func() {
-		// only moving the 1s suite out of the way saves anything here
-		suites := []PlanReplaySuite{ran(1, 100), ran(2, 1), ran(1, 50), ran(1, 50)}
-		for range 16 {
-			suites = append(suites, ranAlone(1, 2))
+	It("names a short suite that blocks the queue, however many longer suites there are", func() {
+		suites := []PlanReplaySuite{waited(0, ran(1, 100)), waited(100*time.Second, ran(2, 1)), waited(101*time.Second, ran(1, 50)), waited(101*time.Second, ran(1, 50))}
+		for i := range 17 {
+			suites = append(suites, waited(time.Duration(151+2*i)*time.Second, ranAlone(1, 2)))
 		}
 		named(1, 50*time.Second, 2, suites...)
+	})
+
+	It("breaks a tie with the longest suite even when it waited less", func() {
+		suites := []PlanReplaySuite{ran(1, 10), ran(1, 20), ran(1, 10), waited(10*time.Second, ran(1, 20))}
+		named(3, 10*time.Second, 2, suites...)
+	})
+
+	It("tries only the 200 suites that waited longest", func() {
+		// only moving the 1s suite out of the way saves anything here
+		suites := []PlanReplaySuite{ran(1, 1000), waited(30*time.Minute, ran(2, 1)), ran(1, 500), ran(1, 500)}
+		for range 197 {
+			suites = append(suites, ranAlone(1, 2))
+		}
+		named(1, 500*time.Second, 2, suites...)
 		silent(2, append(suites, ranAlone(1, 2))...)
 	})
 })

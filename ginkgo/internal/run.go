@@ -493,8 +493,8 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 			continue
 		}
 		if reportUncapturedRaces && !procs[proc-1].passed && strings.Contains(output, "WARNING: DATA RACE") {
-			// a process's output reaches the user only here when the race happened outside of a spec, or with output interception off
-			fmt.Fprintf(run.out.Stderr, "Parallel process %d detected a data race.\n%s", proc, output)
+			// a process's output reaches the user only here when the warning was printed outside of a spec, or with output interception off
+			fmt.Fprintf(run.out.Stderr, "Parallel process %d printed a data race warning.\n%s", proc, output)
 			continue
 		}
 		if strings.Contains(output, "deprecated Ginkgo functionality") {
