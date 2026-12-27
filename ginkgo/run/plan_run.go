@@ -24,7 +24,10 @@ type planSuite struct {
 	entry  *planEntry
 	output *internal.PlanSuiteOutput
 	// panel is set in place of output when the plan draws a panel
-	panel    *panelSuite
+	panel *panelSuite
+	// compiled is how far into the pass over the queue the suite's compile result arrived, and waited is how long it then waited to start
+	compiled time.Duration
+	waited   time.Duration
 	started  time.Time
 	duration time.Duration
 	// failedSpecs and suiteName are what the suite's JSON report said once the suite failed, and reported is whether the CLI read that report
@@ -235,7 +238,7 @@ func (r *planRunner) run() {
 			ended = append(ended, ps.suite)
 		}
 	}
-	summary := r.terminal.SummaryMarker() + "\n" + planSummary(r.plan, queue, formatter.NewWithNoColorBool(base.reporterConfig.NoColor))
+	summary := r.terminal.SummaryMarker() + "\n" + planSummary(r.plan, queue, interrupted, endTime, formatter.NewWithNoColorBool(base.reporterConfig.NoColor))
 	if interrupted {
 		r.endInterrupted(ended, suites, summary, time.Since(t))
 	}
@@ -311,12 +314,13 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 		} else {
 			ps.output, ps.panel = r.terminal.NewSuiteOutput(ps.suite.Path), nil
 		}
-		ps.duration = 0
+		ps.compiled, ps.waited, ps.duration = 0, 0, 0
 		ps.ended = false
 	}
 	expired := func() bool { return !endTime.IsZero() && time.Until(endTime) <= 0 }
 	schedule := internal.NewPlanSchedule(r.plan.maxProcs, base.cliConfig.KeepGoing, expired, scheduled)
 
+	passStarted := time.Now()
 	events := make(chan planEvent)
 	opc := internal.NewOrderedParallelCompiler(base.cliConfig.ComputedNumCompilers())
 	compiling := make(chan struct{})
@@ -385,6 +389,7 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 				compilesDone = true
 			case planEventCompiled:
 				queue[event.idx].suite = event.suite
+				queue[event.idx].compiled = time.Since(passStarted)
 				actions = schedule.Compiled(event.idx, event.suite.State)
 			case planEventFailing:
 				actions = schedule.Failing(event.idx)
@@ -407,7 +412,9 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 
 		for _, action := range actions {
 			if action.Start {
-				r.start(action.Suite, queue[action.Suite], endTime, events)
+				ps := queue[action.Suite]
+				r.start(action.Suite, ps, endTime, events)
+				ps.waited = ps.started.Sub(passStarted) - ps.compiled
 			} else {
 				r.settle(queue[action.Suite], action.State)
 			}

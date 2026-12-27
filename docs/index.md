@@ -6282,6 +6282,14 @@ A plan's suites form one queue, in the order its entries select them.  The suite
 
 In the example plan, `./integration`'s 16 procs leave 8 of the 24, room for two 4-proc suites beside it, and six fit once it finishes.  Listed after `./integration` instead, `./db` would wait for `./integration` to finish, and hold back everything behind it, so list `alone` entries first.
 
+The order matters for long suites too: one listed late starts late, and the run ends waiting for it.  Ginkgo never reorders the queue.  When listing one suite first would have ended the run at least 5s and 5% sooner, it says so under the summary table:
+
+```
+  ./internal/vault waited 84s for its turn: listed first, it could have ended this run about 64s sooner
+```
+
+The suite had compiled 84s before it started.  The saving is an estimate, never more than the suite waited: Ginkgo replays the queue with the times it measured, and a suite's time changes with what runs beside it.  To act on it, name the package in an entry before the `/...` that reaches it.  With `--repeat` or `--until-it-fails` the line describes the last pass.  It is left out when the run was interrupted or passed its `--timeout`, when a suite didn't run, and with `--randomize-suites` or `--dry-run`.
+
 Each suite runs as `ginkgo` runs one suite: in series when its `procs` is 1 and in parallel otherwise, with its entry's flags and `env`.  A package without Ginkgo specs runs with `go test`, as usual, given the time left before the plan's deadline as its `-test.timeout`.  `--dry-run` previews a plan by running each suite in one proc.
 
 Failures, timeouts and repeats apply to the plan as a whole:

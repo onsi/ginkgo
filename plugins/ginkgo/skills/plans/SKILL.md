@@ -69,6 +69,7 @@ A realistic plan (`ci` shows some of `ginkgo:ci`'s flags):
 - **`fit` reads the `GOMAXPROCS` the CLI sees**: one exported in `make` or CI lowers it, one in the plan's `env` doesn't. Ginkgo never sets `GOMAXPROCS` for the suites. For a plan running many procs at once, consider setting it in `env`, then measure: it isn't scaled with the plan, and programs a suite starts (`go build`, gexec sessions) inherit it.
 - **`alone`** runs the entry's suites with nothing else running: fixed ports or other unsharded global state, a shared database, a suite that reads or walks the source tree while another writes into it, benchmarks (`Serial` is the in-suite counterpart → `ginkgo:ordering-and-flakes`). A plan is the first time your suites overlap: run a new one a few times with `--randomize-suites` before trusting it.
 - **The queue is strictly ordered**: the head starts once it has compiled and fits under `max-procs`, and nothing behind it jumps ahead. List `alone` and big entries first.
+- **A line under the summary table names a suite to list first**: `./internal/vault waited 84s for its turn: listed first, it could have ended this run about 64s sooner`. The saving is an estimate (a suite's time changes with what runs beside it). To act on it, name that package in an entry before the `/...` that reaches it.
 
 ## Running it
 

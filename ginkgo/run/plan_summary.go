@@ -10,7 +10,7 @@ import (
 )
 
 // planSummary is the table that closes a plan's run: one row per suite, in queue order
-func planSummary(plan *selectedPlan, queue []*planSuite, f formatter.Formatter) string {
+func planSummary(plan *selectedPlan, queue []*planSuite, interrupted bool, deadline time.Time, f formatter.Formatter) string {
 	header := []string{"Suite", "Flags", "Procs", "Time", "Result"}
 	rows := [][]string{}
 	colors := []string{}
@@ -66,18 +66,43 @@ func planSummary(plan *selectedPlan, queue []*planSuite, f formatter.Formatter) 
 	case dryRuns > 0:
 		out.WriteString("  dry run: each suite with --dry-run ran in 1 proc\n")
 	}
+	out.WriteString(planOrderAdvice(plan, queue, interrupted, deadline))
 	out.WriteString(planFailures(queue, f))
 	return out.String()
 }
 
-// planSuiteCount is "3 suites", or "2 of 3 suites" when some of the suites were not run
-func planSuiteCount(queue []*planSuite) string {
-	notRun := 0
+// planOrderAdvice is the line that names a suite to list first, or "" when there is nothing to say
+func planOrderAdvice(plan *selectedPlan, queue []*planSuite, interrupted bool, deadline time.Time) string {
+	// a suite cut short at the deadline has no real duration
+	cutShort := interrupted || !deadline.IsZero() && time.Until(deadline) <= 0
+	if cutShort || plan.base.cliConfig.RandomizeSuites || dryRunSuites(queue) > 0 || notRunSuites(queue) > 0 {
+		return ""
+	}
+	suites := make([]internal.PlanReplaySuite, len(queue))
+	for i, ps := range queue {
+		suites[i] = internal.PlanReplaySuite{PlanScheduleSuite: internal.PlanScheduleSuite{Procs: ps.entry.procs, Alone: ps.entry.alone}, Duration: ps.duration, Compiled: ps.compiled, Wait: ps.waited}
+	}
+	idx, saving, ok := internal.PlanOrderAdvice(plan.maxProcs, suites)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("  %s waited %ds for its turn: listed first, it could have ended this run about %ds sooner\n",
+		queue[idx].suite.Path, suites[idx].Wait.Round(time.Second)/time.Second, saving.Round(time.Second)/time.Second)
+}
+
+func notRunSuites(queue []*planSuite) int {
+	count := 0
 	for _, ps := range queue {
 		if result, _ := planRowResult(ps); strings.HasPrefix(result, "NOT RUN") {
-			notRun += 1
+			count += 1
 		}
 	}
+	return count
+}
+
+// planSuiteCount is "3 suites", or "2 of 3 suites" when some of the suites were not run
+func planSuiteCount(queue []*planSuite) string {
+	notRun := notRunSuites(queue)
 	word := internal.PluralizedWord("suite", "suites", len(queue))
 	if notRun == 0 {
 		return fmt.Sprintf("%d %s", len(queue), word)

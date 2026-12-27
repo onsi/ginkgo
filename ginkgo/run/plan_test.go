@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -339,6 +340,50 @@ var _ = Describe("the start of a plan's run", func() {
 	})
 })
 
+var _ = Describe("a pass over a plan's queue", func() {
+	It("records when each compile result arrived and how long the suite then waited, afresh on every pass", func() {
+		dir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/pass\n\ngo 1.22\n"), 0o666)).To(Succeed())
+		paths := []string{}
+		for _, name := range []string{"a", "b"} {
+			path := filepath.Join(dir, name)
+			Expect(os.Mkdir(path, 0o777)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(path, "x_test.go"), []byte("package x\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestX(t *testing.T) { time.Sleep(time.Second) }\n"), 0o666)).To(Succeed())
+			paths = append(paths, path)
+		}
+		handler := interrupt_handler.NewInterruptHandler(nil)
+		DeferCleanup(handler.Stop)
+		config := planConfig{suiteConfig: types.NewDefaultSuiteConfig(), cliConfig: types.NewDefaultCLIConfig(), goFlagsConfig: types.NewDefaultGoFlagsConfig()}
+		entry := &planEntry{procs: 1, planConfig: config}
+		queue := []*planSuite{}
+		for _, suite := range internal.FindSuites(paths, config.cliConfig, nil, false) {
+			queue = append(queue, &planSuite{suite: suite, entry: entry})
+		}
+		Expect(queue).To(HaveLen(2))
+		runner := &planRunner{plan: &selectedPlan{maxProcs: 1, base: config}, interruptHandler: handler, terminal: internal.NewPlanOutput(io.Discard, io.Discard, time.Now)}
+		a, b := queue[0], queue[1]
+		pass := func() time.Duration {
+			began := time.Now()
+			runner.runQueue(queue, time.Time{})
+			return time.Since(began)
+		}
+
+		took := pass()
+		Expect(a.suite.State).To(Equal(internal.TestSuiteStatePassed))
+		Expect(b.suite.State).To(Equal(internal.TestSuiteStatePassed))
+		Expect(a.compiled).To(BeNumerically(">", 0))
+		Expect(b.compiled).To(BeNumerically(">=", a.compiled))
+		Expect(b.compiled+b.waited).To(BeNumerically(">=", a.compiled+a.waited+a.duration), "b starts once a exits")
+		Expect(b.compiled + b.waited + b.duration).To(BeNumerically("<=", took))
+
+		firstCompiled := a.compiled
+		took = pass()
+		Expect(a.compiled).To(BeNumerically("<", firstCompiled), "the second pass compiles nothing, and is timed from its own start")
+		Expect(b.compiled + b.waited).To(BeNumerically(">=", a.compiled+a.waited+a.duration))
+		Expect(b.compiled + b.waited + b.duration).To(BeNumerically("<=", took))
+	})
+})
+
 var _ = Describe("the summary that closes a plan's run", func() {
 	var plan *selectedPlan
 	var queue []*planSuite
@@ -354,7 +399,7 @@ var _ = Describe("the summary that closes a plan's run", func() {
 	})
 
 	summary := func() string {
-		return planSummary(plan, queue, formatter.NewWithNoColorBool(true))
+		return planSummary(plan, queue, false, time.Time{}, formatter.NewWithNoColorBool(true))
 	}
 
 	It("heads the table with the plan's name alone when nothing sets flags", func() {
@@ -385,6 +430,114 @@ var _ = Describe("the summary that closes a plan's run", func() {
 			Ω(name).ShouldNot(BeADirectory())
 			time.Sleep(time.Microsecond)
 			Ω(failuresDirName()).ShouldNot(Equal(name))
+		})
+	})
+
+	Describe("the suite to list first", func() {
+		const line = "  ./internal/vault waited 84s for its turn: listed first, it could have ended this run about 64s sooner\n"
+		var vault *planSuite
+
+		// a suite that ran for duration, having started wait after it compiled
+		ranSuite := func(path string, procs int, duration, wait time.Duration) *planSuite {
+			return &planSuite{suite: internal.TestSuite{Path: path, State: internal.TestSuiteStatePassed}, entry: &planEntry{procs: procs}, ended: true,
+				waited: wait, duration: duration}
+		}
+
+		BeforeEach(func() {
+			plan.maxProcs = 2
+			vault = ranSuite("./internal/vault", 1, 128*time.Second, 83600*time.Millisecond)
+			queue = []*planSuite{
+				ranSuite("./a", 1, 64*time.Second, 0),
+				ranSuite("./b", 1, 64*time.Second, 0),
+				vault,
+			}
+		})
+
+		It("is named under the table, with how long it waited and how much sooner the run could have ended", func() {
+			Expect(summary()).To(MatchRegexp(`\n  \./internal/vault .* passed\n` + regexp.QuoteMeta(line) + `$`))
+		})
+
+		It("comes before the failed specs, and after a suite that failed but ran", func() {
+			queue[0].suite.State = internal.TestSuiteStateFailed
+			Expect(summary()).To(ContainSubstring(line + "\nSummarizing 1 Failure in 1 suite:\n"))
+		})
+
+		It("is named in a plan like the one that prompted this", func() {
+			plan.maxProcs = 24
+			queue = []*planSuite{
+				ranSuite("./integration", 16, 133*time.Second, 0),
+				ranSuite("./a", 4, 74*time.Second, 0),
+				ranSuite("./b", 4, 34*time.Second, 0),
+				ranSuite("./c", 4, 19*time.Second, 34*time.Second),
+				ranSuite("./d", 4, 16*time.Second, 53*time.Second),
+				ranSuite("./e", 4, 29*time.Second, 69*time.Second),
+				ranSuite("./internal/vault", 4, 176*time.Second, 74*time.Second),
+			}
+			Expect(summary()).To(HaveSuffix("\n  ./internal/vault waited 74s for its turn: listed first, it could have ended this run about 74s sooner\n"))
+		})
+
+		It("is still named when other suites did not compile or had no test files", func() {
+			queue = append(queue,
+				&planSuite{suite: internal.TestSuite{Path: "./broken", State: internal.TestSuiteStateFailedToCompile}, entry: &planEntry{procs: 1}, ended: true},
+				&planSuite{suite: internal.TestSuite{Path: "./empty", State: internal.TestSuiteStateSkippedDueToEmptyCompilation}, entry: &planEntry{procs: 1}, ended: true})
+			Expect(summary()).To(ContainSubstring(line))
+		})
+
+		It("is left out when the suite hardly waited, as when compiling held up the run", func() {
+			vault.waited = time.Second
+			Expect(summary()).NotTo(ContainSubstring("for its turn"))
+		})
+
+		It("is credited with no more than it waited", func() {
+			vault.waited = 20 * time.Second
+			Expect(summary()).To(ContainSubstring("waited 20s for its turn: listed first, it could have ended this run about 20s sooner"))
+		})
+
+		It("is left out of an interrupted run", func() {
+			Expect(planSummary(plan, queue, true, time.Time{}, formatter.NewWithNoColorBool(true))).NotTo(ContainSubstring("for its turn"))
+		})
+
+		It("is left out once the plan's deadline has passed, which may have cut a suite short", func() {
+			f := formatter.NewWithNoColorBool(true)
+			Expect(planSummary(plan, queue, false, time.Now().Add(time.Hour), f)).To(ContainSubstring(line))
+			Expect(planSummary(plan, queue, false, time.Now(), f)).NotTo(ContainSubstring("for its turn"))
+		})
+
+		It("is left out when a suite compiled so late that it, not the order, decided when the run ended", func() {
+			queue = []*planSuite{
+				ranSuite("./a", 1, 10*time.Second, 0),
+				ranSuite("./b", 1, 10*time.Second, 0),
+				ranSuite("./long", 1, 20*time.Second, 10*time.Second),
+				ranSuite("./z", 1, time.Second, 0),
+			}
+			Expect(summary()).To(ContainSubstring("./long waited 10s for its turn"))
+			queue[3].compiled = 45 * time.Second
+			Expect(summary()).NotTo(ContainSubstring("for its turn"))
+		})
+
+		It("is left out with --randomize-suites", func() {
+			plan.base.cliConfig.RandomizeSuites = true
+			Expect(summary()).NotTo(ContainSubstring("for its turn"))
+		})
+
+		It("is left out when any suite was a dry run", func() {
+			queue[0].entry.suiteConfig.DryRun = true
+			Expect(summary()).NotTo(ContainSubstring("for its turn"))
+		})
+
+		DescribeTable("is left out when a suite was not run",
+			func(state internal.TestSuiteState, ended bool) {
+				queue = append(queue, &planSuite{suite: internal.TestSuite{Path: "./late", State: state}, entry: &planEntry{procs: 1}, ended: ended})
+				Expect(summary()).NotTo(ContainSubstring("for its turn"))
+			},
+			Entry("after a failure", internal.TestSuiteStateSkippedDueToPriorFailures, true),
+			Entry("after a timeout", internal.TestSuiteStateFailedDueToTimeout, true),
+			Entry("at all", internal.TestSuiteStateCompiled, false),
+		)
+
+		It("is left out when no two suites could run at once", func() {
+			plan.maxProcs = 1
+			Expect(summary()).NotTo(ContainSubstring("for its turn"))
 		})
 	})
 
