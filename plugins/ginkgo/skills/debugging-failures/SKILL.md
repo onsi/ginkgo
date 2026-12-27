@@ -120,6 +120,14 @@ jq '.[].SpecialSuiteFailureReasons' .ginkgo-report/report.json
 jq '.[].SpecReports[] | select(.State == "failed" and (.Failure.Message | startswith("Parallel process"))) | {spec: .LeafNodeText, location: .LeafNodeLocation, proc: .ParallelProcess, message: .Failure.Message, output: .CapturedStdOutErr}' .ginkgo-report/report.json
 ```
 
+## When the failure is a data race
+
+Under `--race`, a spec that races is `failed` with the message `Data race detected`, even if its assertions pass, and `FlakeAttempts` doesn't rescue it.
+
+- **Read the stacks in the `WARNING: DATA RACE` block, not just the spec's name.** Ginkgo blames the spec that was running when the race was reported, so a goroutine left behind by an earlier spec can fail a later one.
+- A race with no spec or suite node to blame fails the suite: look for `Data race detected` in `SpecialSuiteFailureReasons`.
+- A race before `RunSpecs`, or reported as the process exits, fails the run but is in no report: read the terminal.
+
 ## When it's a hang, not a failure
 
 A stuck spec emits no failure. Get a snapshot of what's running without stopping the suite: send **`SIGINFO` (`Ctrl+\` is `SIGQUIT`; macOS `Ctrl+T` = `SIGINFO`)** or **`SIGUSR1` on Linux** — Ginkgo prints a *progress report*: the current node, goroutine stacks, and the last `GinkgoWriter` lines. Make stuck specs auto-report with `--poll-progress-after=120s --poll-progress-interval=30s` (or per-node `PollProgressAfter`); progress reports also appear in the JSON.
