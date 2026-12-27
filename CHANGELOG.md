@@ -1,6 +1,14 @@
 ## Unreleased
 
 ### Features
+
+### Fixes
+
+### Maintenance
+
+## 2.41.0
+
+### Features
 - When a suite listed late made a plan's run longer, Ginkgo names it under the summary table: `./internal/vault waited 84s for its turn: listed first, it could have ended this run about 64s sooner`.  It speaks up only when the estimated saving is at least 5s and 5% of the run.
 - A plan entry can leave packages out with `skip`, a list of package paths written as `packages` is: `{"packages": ["./..."], "skip": ["./internal/docs", "./vault/..."], "procs": 4}`.  A path that doesn't exist, holds no tests, or isn't reached by the entry's `packages` is an error.
 - `ginkgo`, `ginkgo build`, `ginkgo watch` and plans warn of a `--skip-package` name that matches no package.  Names are matched as plain text, not as regular expressions.
@@ -10,8 +18,6 @@
 
 ### Fixes
 - Under `--race`, a spec that races is now reported as failed, in the console and in every report.  It used to be reported as passed, in a suite that succeeded, though the run exited 1.  A race that can't be blamed on a spec or a suite node fails the suite with the reason `Data race detected`.
-
-### Maintenance
 
 ## 2.40.5
 
