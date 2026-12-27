@@ -9,6 +9,7 @@
 - `PDescribe` and other pending containers with no body function now give the same error as `Describe`, instead of a misleading panic.
 
 ### Maintenance
+- Ginkgo requires Gomega v1.47.6 or later, tparse v0.20.1 or later, and a newer `google/pprof`.
 
 ## 2.40.4
 
