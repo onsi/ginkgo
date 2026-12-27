@@ -17,7 +17,7 @@ Terse lookup. Decorators are passed alongside a node's text/closure: `It("...", 
 ## Selection / filtering  (→ `ginkgo:filtering`)
 - `Label("a", "b")` (container, subject) — tag specs for `--label-filter`; labels union down the hierarchy. No `&|!,()/"` chars.
 - `Focus` (container, subject) — run only focused specs; **don't commit it** (CI exits non-zero). Constructors: `FDescribe`, `FContext`, `FIt`, `FEntry`.
-- `Pending` (container, subject) — never run (and never compiled into the run set); no closure needed. Constructors: `PDescribe`, `XDescribe`, `PIt`, `XIt`, `PEntry`.
+- `Pending` (container, subject) — never run (and never compiled into the run set); a pending subject needs no closure, a pending container does. Constructors: `PDescribe`, `XDescribe`, `PIt`, `XIt`, `PEntry`.
 - `SemVerConstraint(">= 2.0.0", ...)` / `ComponentSemVerConstraint("redis", ">= 8.0.0")` (container, subject) — run only when `--sem-ver-filter` satisfies the constraint; children may narrow, not widen.
 
 ## Flakiness / repetition  (→ `ginkgo:ordering-and-flakes`)

@@ -773,6 +773,17 @@ var _ = Describe("Constructing nodes", func() {
 			ExpectAllWell(errors)
 		})
 
+		It("errors if no function is passed in for a container, even if it is marked pending", func() {
+			node, errors := internal.NewNode(dt, ntCon, "text", cl)
+			Ω(node).Should(BeZero())
+			Ω(errors).Should(ConsistOf(types.GinkgoErrors.MissingBodyFunction(cl, ntCon)))
+
+			node, errors = internal.NewNode(dt, ntCon, "text", cl, Pending)
+			Ω(node).Should(BeZero())
+			Ω(errors).Should(ConsistOf(types.GinkgoErrors.MissingBodyFunction(cl, ntCon)))
+			Ω(dt.DidTrackDeprecations()).Should(BeFalse())
+		})
+
 		It("doesn't allow mulitple functions for containers", func() {
 			node, errors := internal.NewNode(dt, ntCon, "text", cl, func() {}, func() {})
 			Ω(node.IsZero()).Should(BeTrue())
