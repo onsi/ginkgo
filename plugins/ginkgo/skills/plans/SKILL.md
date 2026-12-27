@@ -52,7 +52,8 @@ A realistic plan (`ci` shows some of `ginkgo:ci`'s flags):
 
 ## Writing it
 
-- **Entries**: `packages` (relative to the plan's directory), `procs` (per suite, like `--procs`; at most `max-procs`), and optionally `flags`, `env`, `alone`. **A package runs once, at its first selection**: `["./db", "./..."]` is fine (a `/...` skips everything already selected, its own root too), `["./...", "./db"]` is an error.
+- **Entries**: `packages` (relative to the plan's directory), `procs` (per suite, like `--procs`; at most `max-procs`), and optionally `skip`, `flags`, `env`, `alone`. **A package runs once, in the first entry that selects it and doesn't skip it** (through `skip` or `--skip-package`), so a later entry can run what an earlier one skips; a `--skip-package` in the plan's own `flags` covers every entry, unless an entry sets its own, which replaces it. `["./db", "./..."]` is fine (a `/...` skips everything already selected, its own root too), `["./...", "./db"]` is an error.
+- **`skip`** leaves packages out of one entry, written as `packages` are: `"skip": ["./internal/docs", "./vault/..."]` (`/...` takes everything under it too). A path that doesn't exist, holds no tests, or isn't reached by the entry's `packages` is an error. When a later entry names the package, use `skip`, not `--skip-package`: one you type replaces the entry's, and the plan is then refused. `--skip-package` also differs in matching plain text against paths.
 - **`extends`** names one parent: the child inherits `max-procs` and `run` unless it sets its own, its `flags` layer after the parent's, and `env` merges, child winning.
 - **`flags` is a list of strings, one argument each** (`["--label-filter=!slow && !flaky"]`; a flag and its value may be two elements). A string is a structural error that shows the list it means.
 - **Flags layer**: parent, plan, entry, then what you type. The last to set a flag wins, whatever the value (`--race=false`), and a list flag like `--focus` is replaced whole, so `ginkgo -plan=test --focus=billing -v` narrows a plan. **A typed `--label-filter` replaces a guard** like the plan's `!flaky`: narrow with `--focus`, or repeat the guard. Run-wide flags (report flags, `--output-dir`, `--keep-going`, `--timeout`, `--repeat`, `--randomize-suites`, `--compilers`, build flags like `--race`, `--cover`, `--tags`) go in a plan's `flags` or on the command line, **not an entry's**.
@@ -60,7 +61,7 @@ A realistic plan (`ci` shows some of `ginkgo:ci`'s flags):
 - **`env`** reaches the suites' processes and `--exec` programs, never compilation or the CLI.
 - **A structural error anywhere fails every `-plan=`**: invalid JSONC, an unknown key, a wrong type, a bad plan name. **An unknown parent or a bad flag surfaces only when you run that plan or one that extends it.**
 - **Every error in a plan's packages comes before the run's first line**, a package that doesn't exist included.
-- **A warning after the start line** names an entry whose `/...` finds suites but none that are new, an entry that `--skip-package` leaves with no suites, and a package named outright that has no test files.
+- **A warning after the start line** names an entry whose `/...` finds suites but none that are new, an entry that `skip` or `--skip-package` leaves with no suites, a package named outright that has no test files, and a `--skip-package` name that matches no package.
 
 ## Sizing it
 

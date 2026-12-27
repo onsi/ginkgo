@@ -3,6 +3,7 @@ package integration_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -125,6 +126,15 @@ var _ = Describe("Watch", MarkSlow, func() {
 			Consistently(session).ShouldNot(gbytes.Say("B Suite|C Suite"))
 			session.Kill().Wait()
 		})
+	})
+
+	It("warns of a --skip-package name that matches no package once, as it starts", func() {
+		session = startGinkgo(fm.PathTo("watch"), "watch", "-succinct", "-r", "--skip-package=C,(x|y)")
+		Eventually(session).Should(gbytes.Say("Watching 2 suites"))
+		warned := func() int { return strings.Count(string(session.Out.Contents()), "matches no package") }
+		// watch looks for suites every second
+		Consistently(warned, 2500*time.Millisecond).Should(Equal(1))
+		Ω(string(session.Out.Contents())).Should(ContainSubstring(`--skip-package: "(x|y)" matches no package (it is matched as plain text, not as a regular expression)`))
 	})
 
 	Describe("watching dependencies", func() {

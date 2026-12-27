@@ -52,7 +52,7 @@ Randomization is only sound because **Ginkgo assumes specs are independent** (�
 With `-r` or multiple package args, Ginkgo **compiles suites while it runs them but always runs them sequentially** (a plan runs them side by side → `ginkgo:plans`): it compiles the first suite alone, so it starts running right away, then each module's other suites together in batched `go test -c` calls (suites whose test binaries share a name, like `a/internal` and `b/internal`, go to separate calls). A suite that fails to compile in a batch is recompiled alone, so its error reads as usual. Without `--keep-going`, suites whose batch hadn't finished show as not run instead of with their compile errors; add `--keep-going` to see every compile error.
 
 - `--compilers=N` — most `go test -c` processes at once (default: one per core).
-- `--skip-package=a,b,c` — comma-separated; skips any suite whose **path** contains a listed substring (not compiled, not run).
+- `--skip-package=a,b,c` — comma-separated; skips any suite whose **path** contains a listed substring (not compiled, not run). Plain text, not a regular expression; `run`, `build`, `watch` (at its start) and plans warn of a name that matches no package.
 - `-r`/`./...` **skip packages whose Go files are all excluded by build tags** (e.g. `//go:build e2e` without `--tags=e2e`; tags may also come from `GOFLAGS`), as `go test ./...` does; a package you name explicitly still fails to compile, and `ginkgo labels` doesn't skip them.
 - **One suite at a time, with no batching,** for:
   - `ginkgo build -o` and `ginkgo watch`

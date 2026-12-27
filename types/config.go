@@ -588,7 +588,7 @@ var GinkgoCLISharedFlags = GinkgoFlags{
 		Usage: "If set, ginkgo finds and runs test suites under the current directory recursively."},
 	{KeyPath: "C.SkipPackage", planScope: scopeEntry, Name: "skip-package", SectionKey: "multiple-suites", DeprecatedName: "skipPackage", DeprecatedDocLink: "changed-command-line-flags",
 		UsageArgument: "comma-separated list of packages",
-		Usage:         "A comma-separated list of package names to be skipped.  Entries are trimmed and empty entries are ignored.  If any part of the package's path matches, that package is ignored."},
+		Usage:         "A comma-separated list of package names to be skipped.  Entries are trimmed and empty entries are ignored.  If any part of the package's path matches, that package is ignored.  Names are plain text, not regular expressions; run, build and watch warn of a name that matches no package."},
 	{KeyPath: "C.RequireSuite", planScope: scopeEntry, Name: "require-suite", SectionKey: "failure", DeprecatedName: "requireSuite", DeprecatedDocLink: "changed-command-line-flags",
 		Usage: "If set, Ginkgo fails if there are ginkgo tests in a directory but no invocation of RunSpecs."},
 	{KeyPath: "C.NumCompilers", planScope: scopeRun, Name: "compilers", SectionKey: "multiple-suites", UsageDefaultValue: "0 (will autodetect)",

@@ -258,16 +258,18 @@ func FindSuites(args []string, cliConfig types.CLIConfig, excluded BuildConstrai
 
 	if skipFilters := SplitSkipPackage(cliConfig.SkipPackage); len(skipFilters) > 0 {
 		for idx := range suites {
-			for _, skipFilter := range skipFilters {
-				if strings.Contains(suites[idx].Path, skipFilter) {
-					suites[idx].State = TestSuiteStateSkippedByFilter
-					break
-				}
+			if matchesSkipPackage(suites[idx].Path, skipFilters) {
+				suites[idx].State = TestSuiteStateSkippedByFilter
 			}
 		}
 	}
 
 	return suites
+}
+
+// matchesSkipPackage reports whether the --skip-package names skip the package at path
+func matchesSkipPackage(path string, names []string) bool {
+	return slices.ContainsFunc(names, func(name string) bool { return strings.Contains(path, name) })
 }
 
 // VerifyPackagePathsExist aborts when a package argument does not exist; FindSuites would skip it without a word.
@@ -296,6 +298,43 @@ func SplitSkipPackage(value string) []string {
 		}
 	}
 	return filters
+}
+
+// UnmatchedSkipPackages returns, each once, the --skip-package names that are in the path of no suite in found.
+// Only when there are such names does it call lookAgain, and it leaves out those in the path of a suite found then.
+func UnmatchedSkipPackages(names []string, found TestSuites, lookAgain func() TestSuites) []string {
+	matches := func(suites TestSuites, name string) bool {
+		return slices.ContainsFunc(suites, func(suite TestSuite) bool { return strings.Contains(suite.Path, name) })
+	}
+	unmatched := []string{}
+	for _, name := range names {
+		if !slices.Contains(unmatched, name) && !matches(found, name) {
+			unmatched = append(unmatched, name)
+		}
+	}
+	if len(unmatched) == 0 {
+		return unmatched
+	}
+	again := lookAgain()
+	return slices.DeleteFunc(unmatched, func(name string) bool { return matches(again, name) })
+}
+
+// SkipPackageWarning says that name, from --skip-package, matches no package
+func SkipPackageWarning(name string) string {
+	warning := fmt.Sprintf(`--skip-package: "%s" matches no package`, name)
+	if strings.ContainsAny(name, `()|[]^$*+?\`) {
+		warning += " (it is matched as plain text, not as a regular expression)"
+	}
+	return warning
+}
+
+// WarnOfUnmatchedSkipPackages prints a warning for each --skip-package name that matches no package in args, of which found are the suites already found
+func WarnOfUnmatchedSkipPackages(args []string, found TestSuites, cliConfig types.CLIConfig, allowPrecompiled bool) {
+	// No build-constraint filter in this second look: a name for a package of another platform or set of tags is not a mistake
+	lookAgain := func() TestSuites { return FindSuites(args, cliConfig, nil, allowPrecompiled) }
+	for _, name := range UnmatchedSkipPackages(SplitSkipPackage(cliConfig.SkipPackage), found, lookAgain) {
+		fmt.Println(SkipPackageWarning(name))
+	}
 }
 
 func precompiledTestSuite(path string) (TestSuite, error) {

@@ -82,12 +82,13 @@ type SpecRunner struct {
 func (r *SpecRunner) RunSpecs(args []string, additionalArgs []string) {
 	defer internal.CleanupReportScratchDir()
 	internal.VerifyPackagePathsExist(args)
-	suites := internal.FindSuites(args, r.cliConfig, internal.NewBuildConstraintFilter(r.goFlagsConfig.Tags), true)
-	skippedSuites := suites.WithState(internal.TestSuiteStateSkippedByFilter)
-	suites = suites.WithoutState(internal.TestSuiteStateSkippedByFilter)
+	found := internal.FindSuites(args, r.cliConfig, internal.NewBuildConstraintFilter(r.goFlagsConfig.Tags), true)
+	skippedSuites := found.WithState(internal.TestSuiteStateSkippedByFilter)
+	suites := found.WithoutState(internal.TestSuiteStateSkippedByFilter)
 	internal.AssignReportPrefixes(suites)
 
 	internal.VerifyCLIAndFrameworkVersion(suites)
+	internal.WarnOfUnmatchedSkipPackages(args, found, r.cliConfig, true)
 
 	if len(skippedSuites) > 0 {
 		fmt.Println("Will skip:")

@@ -120,9 +120,8 @@ func (r *planRunner) run() {
 	base := &r.plan.base
 
 	queue := []*planSuite{}
-	skippedSuites := internal.TestSuites{}
+	skippedSuites := r.plan.skipped
 	for _, entry := range r.plan.entries {
-		skippedSuites = append(skippedSuites, entry.skipped...)
 		for _, suite := range entry.suites {
 			suite.SuiteConfig = &entry.suiteConfig
 			queue = append(queue, &planSuite{suite: suite, entry: entry})

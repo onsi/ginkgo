@@ -94,13 +94,13 @@ var _ = Describe("Running a Plan with -plan", func() {
 			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\"a\": {\"max-procs\": 1, \"flags\": [\"--skip-package=beta\"], \"run\": [\n  {\"packages\": [\"./alpha\"], \"procs\": 1},\n  {\"packages\": [\"./beta\"], \"procs\": 1}\n]}}}")
 			session := startGinkgo(fm.PathTo("plan"), "-plan=a", "--dry-run")
 			Eventually(session).Should(gexec.Exit(0))
-			Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?s)^Running plan "a" .*\n  warning: [^\n]*` + regexp.QuoteMeta(filepath.Join(".ginkgo", "plans.jsonc")) + `:3:\d+: entry 2 runs nothing, as --skip-package skips every package it selects\n`))
+			Ω(string(session.Out.Contents())).Should(MatchRegexp(`(?s)^Running plan "a" .*\n  warning: [^\n]*` + regexp.QuoteMeta(filepath.Join(".ginkgo", "plans.jsonc")) + `:3:\d+: entry 2 runs nothing, as skip or --skip-package leaves out every package it would run\n`))
 
 			session = startGinkgo(fm.PathTo("plan"), "-plan=a", "--dry-run", "--skip-package=alpha,beta")
 			Eventually(session).Should(gexec.Exit(0))
 			out := string(session.Out.Contents())
-			Ω(out).Should(MatchRegexp(`:2:\d+: entry 1 runs nothing, as --skip-package`))
-			Ω(out).Should(MatchRegexp(`:3:\d+: entry 2 runs nothing, as --skip-package`))
+			Ω(out).Should(MatchRegexp(`:2:\d+: entry 1 runs nothing, as skip or --skip-package leaves out`))
+			Ω(out).Should(MatchRegexp(`:3:\d+: entry 2 runs nothing, as skip or --skip-package leaves out`))
 		})
 
 		It("warns, naming where the package is written, of a package named outright that has no test files", func() {
@@ -1253,6 +1253,147 @@ var _ = Describe("Running a Plan with -plan", func() {
 			Ω(out).Should(ContainSubstring("Ginkgo ran 2 suites"))
 			Ω(strings.Count(out, "Running Suite: Alpha Suite")).Should(Equal(1))
 			Ω(strings.Count(out, "Running Suite: Beta Suite")).Should(Equal(1))
+		})
+	})
+
+	Describe("an entry's skip", func() {
+		writePlan := func(entries string) {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\"a\": {\"max-procs\": 1, \"flags\": [\"--no-color\"], \"run\": [\n"+entries+"\n]}}}")
+		}
+		dryRun := func(args ...string) string {
+			GinkgoHelper()
+			session := startGinkgo(fm.PathTo("plan"), append([]string{"-plan=a", "--dry-run"}, args...)...)
+			Eventually(session, time.Minute).Should(gexec.Exit(0))
+			return string(session.Out.Contents())
+		}
+		plansFile := func() string { return regexp.QuoteMeta(filepath.Join(".ginkgo", "plans.jsonc")) }
+
+		It("leaves packages out of the entry, listing them under Will skip:", func() {
+			writePlan(`{"packages": ["./alpha", "./beta", "./probes/..."], "skip": ["./beta", "./probes/..."], "procs": 1}`)
+			out := dryRun()
+			Ω(out).Should(MatchRegexp(`\nWill skip:\n  \./beta\n(  \./probes/\w+\n)+`))
+			Ω(out).Should(ContainSubstring("Alpha Suite"))
+			Ω(out).ShouldNot(ContainSubstring("Beta Suite"))
+			Ω(out).Should(ContainSubstring("Ginkgo ran 1 suite in"))
+			Ω(out).ShouldNot(ContainSubstring("warning"))
+		})
+
+		It("applies beside --skip-package, which does not undo it", func() {
+			writePlan(`{"packages": ["./alpha", "./beta", "./probes/one"], "skip": ["./beta"], "procs": 1}`)
+			out := dryRun("--skip-package=alpha")
+			Ω(out).Should(ContainSubstring("\nWill skip:\n  ./alpha\n  ./beta\n"))
+			Ω(out).Should(ContainSubstring("Ginkgo ran 1 suite in"))
+		})
+
+		It("warns of an entry that runs nothing", func() {
+			writePlan(`{"packages": ["./alpha"], "skip": ["./alpha"], "procs": 1},
+{"packages": ["./beta", "./probes/one"], "skip": ["./beta"], "procs": 1}`)
+			out := dryRun("--skip-package=probes")
+			Ω(out).Should(MatchRegexp(`\n  warning: [^\n]*` + plansFile() + `:2:1: entry 1 runs nothing, as skip or --skip-package leaves out every package it would run\n`))
+			Ω(out).Should(MatchRegexp(`\n  warning: [^\n]*` + plansFile() + `:3:1: entry 2 runs nothing, as skip or --skip-package leaves out every package it would run\n`))
+		})
+
+		It("accepts a package whose tests the build constraints leave out", func() {
+			fm.MkEmpty("plan/elsewhere")
+			fm.WriteFile("plan", "elsewhere/elsewhere_test.go", "//go:build nosuchtag\n\npackage elsewhere_test\n")
+			writePlan(`{"packages": ["./elsewhere/...", "./alpha"], "skip": ["./elsewhere"], "procs": 1}`)
+			out := dryRun()
+			Ω(out).Should(ContainSubstring("Ginkgo ran 1 suite in"))
+			Ω(out).ShouldNot(ContainSubstring("Will skip:"))
+		})
+
+		DescribeTable("reports a mistake where it is written, before it announces the plan",
+			func(skip string, message string) {
+				writePlan("{\"packages\": [\"./alpha\"], \"procs\": 1},\n{\"packages\": [\"./beta\"], \"procs\": 1,\n \"skip\": [" + skip + "]}")
+				session := startGinkgo(fm.PathTo("plan"), "-plan=a")
+				output := failureOutput(session)
+				Ω(output).Should(MatchRegexp(plansFile() + `:4:11: ` + regexp.QuoteMeta(message)))
+				Ω(string(session.Out.Contents())).ShouldNot(ContainSubstring("Running plan"))
+			},
+			Entry("a package that does not exist", `"./nowhere"`, `entry 2 skips "./nowhere", which doesn't exist`),
+			Entry("a package the entry does not reach", `"./alpha"`, `entry 2 skips "./alpha", but its packages reach no tests there`),
+			Entry("a path that is not a package path", `""`, `skip must be an array of package paths`),
+		)
+	})
+
+	Describe("a package that an entry skips", func() {
+		BeforeEach(func() {
+			for _, pkg := range []string{"dsl", "other"} {
+				dir := "plan/internal/" + pkg
+				fm.MkEmpty(dir)
+				fm.WriteFile("plan", "internal/"+pkg+"/"+pkg+"_suite_test.go", "package "+pkg+"_test\n\nimport (\n\t\"testing\"\n\n\t. \"github.com/onsi/ginkgo/v2\"\n\t. \"github.com/onsi/gomega\"\n)\n\nfunc TestSuite(t *testing.T) {\n\tRegisterFailHandler(Fail)\n\tRunSpecs(t, \""+pkg+" suite\")\n}\n\nvar _ = It(\"is concurrent\", Label(\"concurrent\"), func() {})\n\nvar _ = It(\"is not\", func() {})\n")
+			}
+		})
+
+		run := func(entries string, args ...string) string {
+			GinkgoHelper()
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 4, "flags": ["--no-color", "-v"], "run": [`+entries+`]}}}`)
+			session := startGinkgo(fm.PathTo("plan"), append([]string{"-plan=a"}, args...)...)
+			Eventually(session, time.Minute).Should(gexec.Exit(0))
+			return string(session.Out.Contents())
+		}
+
+		It("runs once, in the later entry that selects it, with that entry's flags", func() {
+			out := run(`{"packages": ["./internal/..."], "skip": ["./internal/dsl"], "procs": 4},
+				{"packages": ["./internal/dsl"], "flags": ["--label-filter=concurrent"], "procs": 1}`)
+			Ω(out).ShouldNot(ContainSubstring("Will skip:"))
+			Ω(out).Should(ContainSubstring("Ginkgo ran 2 suites"))
+			Ω(strings.Count(out, "Running Suite: dsl suite")).Should(Equal(1))
+			Ω(out).Should(MatchRegexp(`(?s)Running Suite: dsl suite.*Ran 1 of 2 Specs`))
+		})
+
+		It("runs in a later /... when an entry's own --skip-package left it out", func() {
+			out := run(`{"packages": ["./internal/..."], "flags": ["--skip-package=dsl"], "procs": 1},
+				{"packages": ["./internal/...", "./alpha"], "procs": 1}`, "--dry-run")
+			Ω(out).ShouldNot(ContainSubstring("Will skip:"))
+			Ω(out).Should(ContainSubstring("Ginkgo ran 3 suites"))
+			Ω(out).ShouldNot(ContainSubstring("warning"))
+		})
+
+		It("is listed once under Will skip: when the plan's --skip-package makes every entry skip it", func() {
+			out := run(`{"packages": ["./internal/..."], "procs": 1},
+				{"packages": ["./internal/...", "./alpha"], "procs": 1},
+				{"packages": ["./internal/dsl"], "procs": 1}`, "--dry-run", "--skip-package=dsl")
+			Ω(out).Should(ContainSubstring("\nWill skip:\n  ./internal/dsl\n"))
+			Ω(strings.Count(out, "  ./internal/dsl\n")).Should(Equal(1))
+			Ω(out).Should(ContainSubstring("Ginkgo ran 2 suites"))
+			Ω(out).Should(MatchRegexp(`\n  warning: [^\n]*: entry 3 runs nothing, as skip or --skip-package leaves out every package it would run\n`))
+		})
+	})
+
+	Describe("a --skip-package name that matches no package", func() {
+		const hint = " (it is matched as plain text, not as a regular expression)"
+		writePlan := func(planFlags string, first string, second string) {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", `{"plans": {"a": {"max-procs": 1, "flags": ["--no-color"`+planFlags+`], "run": [
+				{"packages": ["./alpha"], "procs": 1, "flags": [`+first+`]},
+				{"packages": ["./beta"], "procs": 1, "flags": [`+second+`]}
+			]}}}`)
+		}
+		warnings := func(args ...string) []string {
+			GinkgoHelper()
+			session := startGinkgo(fm.PathTo("plan"), append([]string{"-plan=a", "--dry-run"}, args...)...)
+			Eventually(session, time.Minute).Should(gexec.Exit(0))
+			return regexp.MustCompile(`(?m)^.*matches no package.*$`).FindAllString(string(session.Out.Contents()), -1)
+		}
+
+		It("draws one warning under the banner", func() {
+			writePlan(`, "--skip-package=nosuch,(beta|gamma)"`, "", "")
+			Ω(warnings()).Should(Equal([]string{
+				`  warning: --skip-package: "nosuch" matches no package`,
+				`  warning: --skip-package: "(beta|gamma)" matches no package` + hint,
+			}))
+		})
+
+		It("draws no warning when it matches in one entry only, typed or in the plan's flags", func() {
+			writePlan(`, "--skip-package=beta"`, "", "")
+			Ω(warnings()).Should(BeEmpty())
+			writePlan("", "", "")
+			Ω(warnings("--skip-package=alpha")).Should(BeEmpty())
+		})
+
+		It("is judged on the entry whose flags hold it", func() {
+			writePlan("", `"--skip-package=beta"`, "")
+			Ω(warnings()).Should(Equal([]string{`  warning: --skip-package: "beta" matches no package`}))
 		})
 	})
 

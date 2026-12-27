@@ -168,6 +168,39 @@ var _ = Describe("Running Specs", func() {
 			Ω(string(session.Err.Contents())).ShouldNot(ContainSubstring("All tests skipped!"))
 		})
 
+		Context("when a name matches no package", func() {
+			const hint = " (it is matched as plain text, not as a regular expression)"
+			warnings := func(session *gexec.Session) []string {
+				return regexp.MustCompile(`(?m)^.*matches no package.*$`).FindAllString(string(session.Out.Contents()), -1)
+			}
+
+			It("warns once of each such name, and runs as usual", func() {
+				session := startGinkgo(fm.TmpDir, "--no-color", "--skip-package=more_ginkgo_tests,focused,nosuch,(a|b),nosuch", "-r", "--repeat=1")
+				Eventually(session).Should(gexec.Exit(0))
+				Ω(warnings(session)).Should(Equal([]string{
+					`--skip-package: "nosuch" matches no package`,
+					`--skip-package: "(a|b)" matches no package` + hint,
+				}))
+				Ω(string(session.Out.Contents())).Should(ContainSubstring("Test Suite Passed"))
+			})
+
+			It("warns when building, too", func() {
+				session := startGinkgo(fm.TmpDir, "build", "--skip-package=more_ginkgo_tests,focused,nosuch", "-r")
+				Eventually(session).Should(gexec.Exit(0))
+				Ω(warnings(session)).Should(Equal([]string{`--skip-package: "nosuch" matches no package`}))
+			})
+
+			It("does not warn of a name for a package that the build constraints leave out", func() {
+				fm.MkEmpty("elsewhere")
+				fm.WriteFile("elsewhere", "elsewhere_test.go", "//go:build nosuchtag\n\npackage elsewhere_test\n")
+				for _, command := range []string{"run", "build"} {
+					session := startGinkgo(fm.TmpDir, command, "--skip-package=focused,elsewhere,nosuch", "-r")
+					Eventually(session).Should(gexec.Exit(0))
+					Ω(warnings(session)).Should(Equal([]string{`--skip-package: "nosuch" matches no package`}), command)
+				}
+			})
+		})
+
 		Context("when all packages are skipped", func() {
 			It("should not run anything, but still exit 0", func() {
 				session := startGinkgo(fm.TmpDir, "--no-color", "--skip-package=passing_ginkgo_tests,more_ginkgo_tests,focused", "-r")

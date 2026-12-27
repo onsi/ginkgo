@@ -26,6 +26,8 @@ type selectedPlan struct {
 	// base is the run's configuration: the plan's flags under the typed ones.  The flags that apply to the whole run come from it.
 	base    planConfig
 	entries []*planEntry
+	// skipped are the suites that no entry runs, as an entry skips each
+	skipped internal.TestSuites
 }
 
 // planConfig is the configuration that one set of layered flags makes
@@ -43,6 +45,8 @@ type planEntry struct {
 	pos         string
 	packages    []string
 	packagesPos []string
+	skip        []string
+	skipPos     []string
 	procs       int
 	alone       bool
 	env         []string
@@ -130,7 +134,7 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 			layers = append(slices.Clone(layers), *entry.Layer)
 			flagsText = describeFlags(flags, []planlayers.Layer{*entry.Layer})
 		}
-		e := &planEntry{number: i + 1, pos: entry.Pos, packages: entry.Packages, packagesPos: entry.PackagesPos, procs: entry.Procs, alone: entry.Alone, env: entry.Env, flags: flagsText, planConfig: layered(layers)}
+		e := &planEntry{number: i + 1, pos: entry.Pos, packages: entry.Packages, packagesPos: entry.PackagesPos, skip: entry.Skip, skipPos: entry.SkipPos, procs: entry.Procs, alone: entry.Alone, env: entry.Env, flags: flagsText, planConfig: layered(layers)}
 		e.procs = entryProcs(entry.Procs, e.suiteConfig.DryRun)
 		e.cliConfig.Procs = e.procs
 		selected.entries = append(selected.entries, e)
@@ -141,19 +145,30 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 	selection := internal.NewPlanSelection()
 	filter := internal.NewBuildConstraintFilter(selected.base.goFlagsConfig.Tags)
 	warnings := ""
+	// for each --skip-package name, the entries whose configuration carries it: the packages they list and the suites found there
+	skipPackageNames := []string{}
+	carriedBy, foundFor := map[string][]string{}, map[string]internal.TestSuites{}
 	for _, e := range selected.entries {
-		for i, pkg := range e.packages {
-			if _, err := os.Stat(strings.TrimSuffix(pkg, "/...")); err != nil {
-				if errors.Is(err, fs.ErrNotExist) {
-					command.AbortWith("-plan=%s: %s: entry %d names %q, which doesn't exist", name, e.packagesPos[i], e.number, pkg)
+		mustExist := func(verb string, packages, positions []string) {
+			for i, pkg := range packages {
+				if _, err := os.Stat(strings.TrimSuffix(pkg, "/...")); err != nil {
+					if errors.Is(err, fs.ErrNotExist) {
+						command.AbortWith("-plan=%s: %s: entry %d %s %q, which doesn't exist", name, positions[i], e.number, verb, pkg)
+					}
+					command.AbortWith("-plan=%s: %s: entry %d %s %q: %s", name, positions[i], e.number, verb, pkg, err)
 				}
-				command.AbortWith("-plan=%s: %s: entry %d names %q: %s", name, e.packagesPos[i], e.number, pkg, err)
 			}
 		}
-		suites, notes, err := selection.Select(e.number, e.packages, e.cliConfig, filter)
+		mustExist("names", e.packages, e.packagesPos)
+		mustExist("skips", e.skip, e.skipPos)
+		suites, notes, err := selection.Select(e.number, e.packages, e.skip, e.cliConfig, filter)
 		var overlap *internal.PlanOverlapError
 		if errors.As(err, &overlap) {
 			command.AbortWith("-plan=%s: %s: %s", name, e.packagesPos[overlap.Selector], err)
+		}
+		var unreached *internal.PlanUnreachedSkipError
+		if errors.As(err, &unreached) {
+			command.AbortWith("-plan=%s: %s: %s", name, e.skipPos[unreached.Skip], err)
 		}
 		command.AbortIfError("Could not select the plan's packages:", err)
 		e.skipped = suites.WithState(internal.TestSuiteStateSkippedByFilter)
@@ -165,7 +180,32 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 			warnings += fmt.Sprintf("  warning: %s: entry %d names %q, which has no test files\n", e.packagesPos[i], e.number, e.packages[i])
 		}
 		if len(e.suites) == 0 && len(e.skipped) > 0 {
-			warnings += fmt.Sprintf("  warning: %s: entry %d runs nothing, as --skip-package skips every package it selects\n", e.pos, e.number)
+			warnings += fmt.Sprintf("  warning: %s: entry %d runs nothing, as skip or --skip-package leaves out every package it would run\n", e.pos, e.number)
+		}
+		for _, skipName := range internal.SplitSkipPackage(e.cliConfig.SkipPackage) {
+			if !slices.Contains(skipPackageNames, skipName) {
+				skipPackageNames = append(skipPackageNames, skipName)
+			}
+			carriedBy[skipName] = append(carriedBy[skipName], e.packages...)
+			foundFor[skipName] = append(foundFor[skipName], notes.Found...)
+		}
+	}
+	selected.skipped = selection.Skipped()
+	walked := map[string]internal.TestSuites{}
+	for _, skipName := range skipPackageNames {
+		// No build-constraint filter in this second look: a name for a package of another platform or set of tags is not a mistake
+		lookAgain := func() internal.TestSuites {
+			suites := internal.TestSuites{}
+			for _, selector := range carriedBy[skipName] {
+				if _, ok := walked[selector]; !ok {
+					walked[selector] = internal.FindSuites([]string{selector}, selected.base.cliConfig, nil, false)
+				}
+				suites = append(suites, walked[selector]...)
+			}
+			return suites
+		}
+		for _, unmatched := range internal.UnmatchedSkipPackages([]string{skipName}, foundFor[skipName], lookAgain) {
+			warnings += "  warning: " + internal.SkipPackageWarning(unmatched) + "\n"
 		}
 	}
 

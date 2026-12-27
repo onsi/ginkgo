@@ -35,8 +35,12 @@ type Entry struct {
 	Packages []string
 	// PackagesPos holds the file:line:col of each of Packages
 	PackagesPos []string
-	Procs       int
-	Alone       bool
+	// Skip holds the packages that Packages reach and the entry leaves out
+	Skip []string
+	// SkipPos holds the file:line:col of each of Skip
+	SkipPos []string
+	Procs   int
+	Alone   bool
 	// Layer holds the entry's own flags, and is nil when it has none
 	Layer *planlayers.Layer
 	// Env is the plan's environment overlaid with the entry's, as KEY=VALUE pairs in key order
@@ -101,7 +105,7 @@ func (f *File) Resolve(name string) (*Resolved, error) {
 		if e.procs > resolved.MaxProcs {
 			return nil, fmt.Errorf("%s: run entry %d asks for %d procs, but procs must be at most plan %q's max-procs of %d", e.procsPos, i+1, e.procs, name, resolved.MaxProcs)
 		}
-		resolved.Entries = append(resolved.Entries, Entry{Pos: e.pos, Packages: e.packages, PackagesPos: e.packagesPos, Procs: e.procs, Alone: e.alone})
+		resolved.Entries = append(resolved.Entries, Entry{Pos: e.pos, Packages: e.packages, PackagesPos: e.packagesPos, Skip: e.skip, SkipPos: e.skipPos, Procs: e.procs, Alone: e.alone})
 		out := &resolved.Entries[i]
 		if e.flags != nil {
 			out.Layer = &planlayers.Layer{Name: fmt.Sprintf("plan %q run entry %d", name, i+1), Args: e.flags.args, Entry: true}

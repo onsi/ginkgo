@@ -548,6 +548,56 @@ var _ = Describe("TestSuite", func() {
 	})
 })
 
+var _ = Describe("UnmatchedSkipPackages", func() {
+	suitesAt := func(paths ...string) TestSuites {
+		suites := TestSuites{}
+		for _, path := range paths {
+			suites = append(suites, TestSuite{Path: path})
+		}
+		return suites
+	}
+
+	It("does not look again when every name is in the path of a suite already found", func() {
+		lookAgain := func() TestSuites {
+			Fail("looked again")
+			return nil
+		}
+		Ω(UnmatchedSkipPackages([]string{"alpha", "bet"}, suitesAt("./alpha", "./beta"), lookAgain)).Should(BeEmpty())
+		Ω(UnmatchedSkipPackages(nil, nil, lookAgain)).Should(BeEmpty())
+	})
+
+	It("looks again once, and returns, each once, the names still matched by nothing", func() {
+		looks := 0
+		lookAgain := func() TestSuites {
+			looks += 1
+			return suitesAt("./alpha", "./elsewhere")
+		}
+		Ω(UnmatchedSkipPackages([]string{"alpha", "nosuch", "elsewhere", "nosuch", "other"}, suitesAt("./alpha"), lookAgain)).Should(Equal([]string{"nosuch", "other"}))
+		Ω(looks).Should(Equal(1))
+	})
+})
+
+var _ = DescribeTable("SkipPackageWarning",
+	func(name string, hinted bool) {
+		warning := fmt.Sprintf(`--skip-package: "%s" matches no package`, name)
+		if hinted {
+			warning += " (it is matched as plain text, not as a regular expression)"
+		}
+		Ω(SkipPackageWarning(name)).Should(Equal(warning))
+	},
+	Entry("a path", "./internal/docs", false),
+	Entry("a dot", "yaml.v3", false),
+	Entry("parentheses", "a(b)", true),
+	Entry("an alternation", "a|b", true),
+	Entry("a class", "v[23]", true),
+	Entry("an anchor", "^internal", true),
+	Entry("an end anchor", "docs$", true),
+	Entry("a star", "internal/*", true),
+	Entry("a plus", "a+", true),
+	Entry("a question mark", "docs?", true),
+	Entry("a backslash", `yaml\.v3`, true),
+)
+
 var _ = DescribeTable("SplitSkipPackage",
 	func(value string, expected []string) {
 		Ω(SplitSkipPackage(value)).Should(Equal(expected))

@@ -162,7 +162,7 @@ var _ = Describe("selectPlan", func() {
 			"  {\"packages\": [\"./b\", \"./c\"], \"procs\": 1}\n" +
 			"]}}}"
 		_, printed := selectIn(plan, "--skip-package=b,c")
-		Expect(printed).To(MatchRegexp(`\n  warning: [^\n]*plans\.jsonc:3:[0-9]+: entry 2 runs nothing, as --skip-package skips every package it selects\n$`))
+		Expect(printed).To(MatchRegexp(`\n  warning: [^\n]*plans\.jsonc:3:[0-9]+: entry 2 runs nothing, as skip or --skip-package leaves out every package it would run\n$`))
 		Expect(strings.Count(printed, "warning")).To(Equal(1))
 
 		_, printed = selectIn(strings.Replace(plan, `"max-procs": 4,`, `"max-procs": 4, "flags": ["--skip-package=b,c"],`, 1))
@@ -170,6 +170,117 @@ var _ = Describe("selectPlan", func() {
 
 		_, printed = selectIn(plan, "--skip-package=c")
 		Expect(printed).NotTo(ContainSubstring("warning"), "./b is left")
+	})
+
+	It("warns of an entry that skip, alone or with --skip-package, leaves with nothing to run", func() {
+		plan := "{\"plans\": {\"p\": {\"max-procs\": 4, \"run\": [\n" +
+			"  {\"packages\": [\"./a\"], \"procs\": 1},\n" +
+			"  {\"packages\": [\"./b\", \"./c\"], \"skip\": [\"./b\"], \"procs\": 1}\n" +
+			"]}}}"
+		const warning = `\n  warning: [^\n]*plans\.jsonc:3:[0-9]+: entry 2 runs nothing, as skip or --skip-package leaves out every package it would run\n$`
+		_, printed := selectIn(plan, "--skip-package=c")
+		Expect(printed).To(MatchRegexp(warning))
+		_, printed = selectIn(strings.Replace(plan, `"skip": ["./b"]`, `"skip": ["./b", "./c"]`, 1))
+		Expect(printed).To(MatchRegexp(warning))
+		_, printed = selectIn(plan)
+		Expect(printed).NotTo(ContainSubstring("warning"), "./c is left")
+	})
+
+	It("says nothing of a package named after a /... that reaches it, when the entry skips it", func() {
+		_, printed := selectIn(`{"plans": {"p": {"max-procs": 4, "run": [{"packages": ["./...", "./a"], "skip": ["./a"], "procs": 1}]}}}`)
+		Expect(printed).NotTo(ContainSubstring("warning"))
+	})
+
+	It("names where a skipped package is written when it does not exist or is not reached, before it prints anything", func() {
+		plan := "{\"plans\": {\"p\": {\"max-procs\": 4, \"run\": [\n" +
+			"  {\"packages\": [\"./a\"], \"procs\": 1},\n" +
+			"  {\"packages\": [\"./b\"],\n   \"skip\": [\"./b\", \"./nosuch\"], \"procs\": 1}\n" +
+			"]}}}"
+		selected, printed, aborted := selectOutcome(plan)
+		Expect(selected).To(BeNil())
+		Expect(printed).To(BeEmpty())
+		Expect(aborted).To(MatchError(MatchRegexp(`^-plan=p: [^\n]*plans\.jsonc:4:20: entry 2 skips "\./nosuch", which doesn't exist$`)))
+
+		_, printed, aborted = selectOutcome(strings.Replace(plan, "./nosuch", "./a", 1))
+		Expect(printed).To(BeEmpty())
+		Expect(aborted).To(MatchError(MatchRegexp(`^-plan=p: [^\n]*plans\.jsonc:4:20: entry 2 skips "\./a", but its packages reach no tests there$`)))
+	})
+
+	Describe("a package that an entry skips", func() {
+		suitesOf := func(entries []*planEntry) [][]string {
+			out := [][]string{}
+			for _, e := range entries {
+				paths := []string{}
+				for _, suite := range e.suites {
+					paths = append(paths, suite.Path)
+				}
+				out = append(out, paths)
+			}
+			return out
+		}
+		skippedBy := func(selected *selectedPlan) []string {
+			out := []string{}
+			for _, suite := range selected.skipped {
+				out = append(out, suite.Path)
+			}
+			return out
+		}
+
+		It("runs in the first later entry that selects it, and is not listed as skipped", func() {
+			selected, _, aborted := selectOutcome(`{"plans": {"p": {"max-procs": 4, "run": [
+				{"packages": ["./..."], "skip": ["./b"], "flags": ["--skip-package=c"], "procs": 1},
+				{"packages": ["./b"], "procs": 1},
+				{"packages": ["./..."], "procs": 1}
+			]}}}`)
+			Expect(aborted).NotTo(HaveOccurred())
+			Expect(suitesOf(selected.entries)).To(Equal([][]string{{"./a", "./d"}, {"./b"}, {"./c"}}))
+			Expect(skippedBy(selected)).To(BeEmpty())
+		})
+
+		It("is listed once when every entry skips it, and each entry that runs nothing is warned of", func() {
+			selected, printed, aborted := selectOutcome("{\"plans\": {\"p\": {\"max-procs\": 4, \"run\": [\n"+
+				"  {\"packages\": [\"./...\"], \"procs\": 1},\n"+
+				"  {\"packages\": [\"./...\"], \"procs\": 1},\n"+
+				"  {\"packages\": [\"./b\"], \"procs\": 1}\n"+
+				"]}}}", "--skip-package=b")
+			Expect(aborted).NotTo(HaveOccurred())
+			Expect(skippedBy(selected)).To(Equal([]string{"./b"}))
+			Expect(printed).To(MatchRegexp(`plans\.jsonc:3:[0-9]+: entry 2 runs nothing, as skip or --skip-package leaves out every package it would run\n`))
+			Expect(printed).To(MatchRegexp(`plans\.jsonc:4:[0-9]+: entry 3 runs nothing, as skip or --skip-package leaves out every package it would run\n`))
+		})
+	})
+
+	Describe("a --skip-package name that matches no package", func() {
+		plan := func(planFlags string, first string, second string) string {
+			return `{"plans": {"p": {"max-procs": 4, "flags": [` + planFlags + `], "run": [
+				{"packages": ["./a"], "flags": [` + first + `], "procs": 1},
+				{"packages": ["./b", "./c"], "flags": [` + second + `], "procs": 1}
+			]}}}`
+		}
+		const warning = `  warning: --skip-package: "%s" matches no package`
+		warnings := func(printed string) []string {
+			lines := []string{}
+			for line := range strings.Lines(printed) {
+				if strings.HasPrefix(line, "  warning: ") {
+					lines = append(lines, strings.TrimSuffix(line, "\n"))
+				}
+			}
+			return lines
+		}
+
+		It("is judged across every entry that carries it, whether typed or in the plan's flags, and warned of once", func() {
+			_, printed := selectIn(plan("", "", ""), "--skip-package=c,nosuch,nosuch")
+			Expect(warnings(printed)).To(Equal([]string{fmt.Sprintf(warning, "nosuch")}))
+			_, printed = selectIn(plan(`"--skip-package=c,x|y"`, "", ""))
+			Expect(warnings(printed)).To(Equal([]string{fmt.Sprintf(warning, "x|y") + " (it is matched as plain text, not as a regular expression)"}))
+		})
+
+		It("is judged on the entry whose flags hold it", func() {
+			_, printed := selectIn(plan("", `"--skip-package=c"`, `"--skip-package=c"`))
+			Expect(warnings(printed)).To(BeEmpty(), "both entries carry c, and the second has it")
+			_, printed = selectIn(plan("", `"--skip-package=c"`, ""))
+			Expect(warnings(printed)).To(Equal([]string{fmt.Sprintf(warning, "c")}))
+		})
 	})
 
 	It("warns, naming where the package is written, of a package named outright that has no test files", func() {

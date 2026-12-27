@@ -49,6 +49,14 @@ var _ = Describe("Resolve", func() {
 		Ω(resolved.Entries[0].PackagesPos).Should(Equal([]string{path + ":2:17", path + ":3:5"}))
 	})
 
+	It("reads an entry's skip and where each of its packages is written, and lets it be empty or left out", func() {
+		resolved := mustResolve("a", "{\"plans\": {\"a\": {\"max-procs\": 1, \"run\": [\n  {\"packages\": [\"./...\"], \"skip\": [\"./x\",\n    \"./y/...\"], \"procs\": 1},\n  {\"packages\": [\"./x\"], \"skip\": [], \"procs\": 1},\n  {\"packages\": [\"./y\"], \"procs\": 1}\n]}}}")
+		Ω(resolved.Entries[0].Skip).Should(Equal([]string{"./x", "./y/..."}))
+		Ω(resolved.Entries[0].SkipPos).Should(Equal([]string{path + ":2:36", path + ":3:5"}))
+		Ω(resolved.Entries[1].Skip).Should(BeEmpty())
+		Ω(resolved.Entries[2].Skip).Should(BeEmpty())
+	})
+
 	Describe("panel", func() {
 		const src = `{"plans": {
 			"base": {"max-procs": 1, "run": [{"packages": ["./one"], "procs": 1}]},

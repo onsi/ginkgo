@@ -4017,7 +4017,7 @@ You can ask Ginkgo to skip certain packages via:
 ginkgo -r --skip-package=list,of,packages
 ```
 
-`--skip-package` takes a comma-separated list of package names.  Each entry is trimmed of surrounding whitespace and empty entries are ignored, so a trailing comma is harmless.  If any part of the package's **path** matches one of the entries in this list, that package is skipped: it is not compiled and it is not run.
+`--skip-package` takes a comma-separated list of package names.  Each entry is trimmed of surrounding whitespace and empty entries are ignored, so a trailing comma is harmless.  If any part of the package's **path** matches one of the entries in this list, that package is skipped: it is not compiled and it is not run.  Each entry is plain text, not a regular expression.  `ginkgo`, `ginkgo build`, `ginkgo watch` (as it starts) and plans warn of an entry that matches no package, and carry on.
 
 By default, Ginkgo runs suites in the order it finds them.  You can have Ginkgo randomize the order in which suites run with
 
@@ -4095,7 +4095,7 @@ For the file format, every key, how flags are layered, and how failures, timeout
 
 Finally, a few more notes about how flags interact with `plan`:
 
-`--skip-package` works in a plan's `flags` just like it does when typed on the command line: it applies to the whole plan, and drops the packages it matches from every entry.  This lets you easily filter out specific packages while still using `./…` in the plan.
+`--skip-package` works in a plan's `flags` just like it does when typed on the command line: it applies to the whole plan, and drops the packages it matches from every entry.  This lets you easily filter out specific packages while still using `./…` in the plan.  An entry that sets its own `--skip-package` replaces the plan's.  To leave packages out of one entry by their paths, use the entry's [`skip`](#the-plans-file).
 
 The flags you type when invoking the CLI are layered on top of the plan's.  This let’s you arrow a plan without editing it:
 
@@ -6230,6 +6230,7 @@ A plan has these keys:
 - `max-procs` is the most procs the plan may use at once.
 - `run` is a list of entries.  Each entry has:
   - `packages`, written as on the command line (`./...` included), relative to the directory that holds `.ginkgo`;
+  - optionally, `skip`, packages that `packages` reaches and the entry leaves out, written as `packages` is: `./internal/docs` skips that package only, and `./internal/docs/...` everything under it too.  These are paths, not text to match as with `--skip-package`.  A path that doesn't exist, holds no tests, or isn't reached by the entry's `packages` is an error.  Skipped packages are listed under `Will skip:`;
   - `procs`, the number of parallel procs **per suite**, as with `--procs`.  It can't be more than `max-procs`;
   - optionally, `flags` and `env` for the entry's suites, and `alone`: when `true`, each of the entry's suites runs with nothing else running.
 - `flags` are Ginkgo flags for every entry of the plan.  See [Flags in a Plan](#flags-in-a-plan).
@@ -6238,6 +6239,8 @@ A plan has these keys:
 - `"panel": false` turns off the live panel described in [Output and Exit Codes](#output-and-exit-codes).
 
 A package runs once per plan, at its first selection.  A later `/...` skips every package that was already selected, so `["./alpha", "./..."]` runs `alpha` first and then everything else, while naming a package outright after something already selected it (`["./...", "./alpha"]`) is an error.
+
+An entry that skips a package, through its `skip` or `--skip-package`, doesn't select it: the package runs in the first entry that selects it and doesn't skip it, named outright or reached through `/...`.  So after `./internal/...` with `"flags": ["--skip-package=dsl"]`, a later `./...` runs `dsl`.  When a later entry names the package outright, use `skip` in the earlier one instead: a `--skip-package` you type replaces the entry's, and the plan is then refused.  A `--skip-package` you type covers every entry, as one in the plan's `flags` does unless an entry sets its own.  `Will skip:` lists only the packages that no entry runs.
 
 Ginkgo does not set `GOMAXPROCS` for you.  A plan that runs many procs at once can set it in `env`, as the example's `GOMAXPROCS=2` does, but measure before keeping it: whatever the specs build or run inherits it too.
 

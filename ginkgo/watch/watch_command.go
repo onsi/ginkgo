@@ -76,10 +76,12 @@ func (w *SpecWatcher) WatchSpecs(args []string, additionalArgs []string) {
 	defer internal.CleanupReportScratchDir()
 	internal.VerifyPackagePathsExist(args)
 	excluded := internal.NewBuildConstraintFilter(w.goFlagsConfig.Tags)
-	suites := internal.FindSuites(args, w.cliConfig, excluded, false).WithoutState(internal.TestSuiteStateSkippedByFilter)
+	found := internal.FindSuites(args, w.cliConfig, excluded, false)
+	suites := found.WithoutState(internal.TestSuiteStateSkippedByFilter)
 	internal.AssignReportPrefixes(suites)
 
 	internal.VerifyCLIAndFrameworkVersion(suites)
+	internal.WarnOfUnmatchedSkipPackages(args, found, w.cliConfig, false)
 
 	if len(suites) == 0 {
 		command.AbortWith("Found no test suites")

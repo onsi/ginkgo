@@ -57,6 +57,8 @@ type entry struct {
 	pos         string
 	packages    []string
 	packagesPos []string
+	skip        []string
+	skipPos     []string
 	procs       int
 	procsPos    string
 	flags       *flagSpec
@@ -395,6 +397,8 @@ func (p parser) entry(n *node, where string) (entry, error) {
 		switch m.key {
 		case "packages":
 			e.packages, e.packagesPos, err = p.packages(m.val)
+		case "skip":
+			e.skip, e.skipPos, err = p.skip(m.val)
 		case "procs":
 			e.procs, err = p.procs(m.val, "procs")
 			e.procsPos = p.pos(m.val.pos)
@@ -408,7 +412,7 @@ func (p parser) entry(n *node, where string) (entry, error) {
 			}
 			e.alone = m.val.boolean
 		default:
-			err = p.errorf(m.keyPos, "unknown key %q in a run entry: expected packages, procs, flags, env or alone", m.key)
+			err = p.errorf(m.keyPos, "unknown key %q in a run entry: expected packages, skip, procs, flags, env or alone", m.key)
 		}
 		if err != nil {
 			return entry{}, err
@@ -424,21 +428,35 @@ func (p parser) entry(n *node, where string) (entry, error) {
 }
 
 func (p parser) packages(n *node) ([]string, []string, error) {
+	const message = "packages must be a non-empty array of package paths"
 	if n.kind != kindArray || len(n.elems) == 0 {
-		return nil, nil, p.errorf(n.pos, "packages must be a non-empty array of package paths")
+		return nil, nil, p.errorf(n.pos, "%s", message)
 	}
-	var packages, positions []string
+	return p.packagePaths(n, message)
+}
+
+func (p parser) skip(n *node) ([]string, []string, error) {
+	const message = "skip must be an array of package paths"
+	if n.kind != kindArray {
+		return nil, nil, p.errorf(n.pos, "%s", message)
+	}
+	return p.packagePaths(n, message)
+}
+
+// packagePaths reads the elements of n, and where each is written.  message is the error for an element that is not a path.
+func (p parser) packagePaths(n *node, message string) ([]string, []string, error) {
+	var paths, positions []string
 	for _, elem := range n.elems {
 		if elem.kind != kindString || elem.str == "" {
-			return nil, nil, p.errorf(elem.pos, "packages must be a non-empty array of package paths")
+			return nil, nil, p.errorf(elem.pos, "%s", message)
 		}
 		if strings.HasSuffix(elem.str, ".test") {
 			return nil, nil, p.errorf(elem.pos, "%q is a precompiled test binary: plans run packages, not .test files", elem.str)
 		}
-		packages = append(packages, elem.str)
+		paths = append(paths, elem.str)
 		positions = append(positions, p.pos(elem.pos))
 	}
-	return packages, positions, nil
+	return paths, positions, nil
 }
 
 // Names lists the plans the file defines, sorted
