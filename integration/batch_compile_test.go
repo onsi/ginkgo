@@ -126,6 +126,24 @@ var _ = Describe("Compiling suites in batches", Label("build"), func() {
 		}
 	})
 
+	It("applies every --gcflags to the packages its pattern matches, the last match winning", func() {
+		pkg := func(name string) string { return fm.PackageNameFor("batch_compile/" + name) }
+		decisions := func(args ...string) string {
+			session := run(fm.PathTo("batch_compile"), append(append([]string{"build"}, args...), "./alpha", "./beta")...)
+			Ω(session).Should(gexec.Exit(0))
+			return string(session.Out.Contents()) + string(session.Err.Contents())
+		}
+		const inLib, inBeta = "lib.go:3:6: can inline Answer", "beta_suite_test.go:10:15: leaking param: t"
+
+		output := decisions("--gcflags="+pkg("lib")+"=-m", "--gcflags="+pkg("beta")+"=-m")
+		Ω(output).Should(ContainSubstring(inLib))
+		Ω(output).Should(ContainSubstring(inBeta))
+
+		output = decisions("--gcflags="+pkg("...")+"=-m", "--gcflags="+pkg("lib")+"=")
+		Ω(output).ShouldNot(ContainSubstring(inLib))
+		Ω(output).Should(ContainSubstring(inBeta))
+	})
+
 	It("builds binaries with exactly one entrypoint stamp each, which run precompiled", func() {
 		session := run(fm.PathTo("batch_compile"), "build", "-r", "--compilers=2")
 		Ω(session).Should(gexec.Exit(0))

@@ -159,6 +159,37 @@ var _ = Describe("ApplyPlanLayers", func() {
 		Ω(suiteConfig.FocusStrings).Should(Equal([]string{"a", "b"}))
 	})
 
+	Describe("--gcflags, a list that an empty value clears", func() {
+		layers := []planlayers.Layer{
+			{Name: "parent", Args: []string{"--gcflags=x=-N", "--asmflags=all=-S"}},
+			{Name: "child", Args: []string{"--gcflags=all=-race=false", "--gcflags=image/...=-N -l"}},
+		}
+
+		It("is replaced whole by the last layer that sets it, and shows every value", func() {
+			Ω(applyLayers(layers)).Should(Succeed())
+			Ω(goFlagsConfig.GCFlags).Should(Equal([]string{"all=-race=false", "image/...=-N -l"}))
+			Ω(goFlagsConfig.ASMFlags).Should(Equal([]string{"all=-S"}))
+			Ω(planlayers.Describe(flags, layers)).Should(Equal([]string{"--asmflags=all=-S", "--gcflags=all=-race=false", `--gcflags="image/...=-N -l"`}))
+		})
+
+		It("is replaced whole when typed, and shows every typed value", func() {
+			typing("--gcflags=a=-l", "--gcflags=b=-l")
+			Ω(applyLayers(layers)).Should(Succeed())
+			Ω(goFlagsConfig.GCFlags).Should(Equal([]string{"a=-l", "b=-l"}))
+			Ω(planlayers.Typed(flags)).Should(Equal([]string{"--gcflags=a=-l", "--gcflags=b=-l"}))
+			Ω(planlayers.Describe(flags, layers)).Should(Equal([]string{"--asmflags=all=-S"}))
+		})
+
+		It("is cleared by an empty value, typed or in a later layer", func() {
+			Ω(applyLayers(append(layers, planlayers.Layer{Name: "grandchild", Args: []string{"--gcflags="}}))).Should(Succeed())
+			Ω(goFlagsConfig.GCFlags).Should(BeEmpty())
+			typing("--gcflags=")
+			Ω(applyLayers(layers)).Should(Succeed())
+			Ω(goFlagsConfig.GCFlags).Should(BeEmpty())
+			Ω(goFlagsConfig.ASMFlags).Should(Equal([]string{"all=-S"}))
+		})
+	})
+
 	It("counts --flag=false as setting the flag", func() {
 		Ω(applyLayers([]planlayers.Layer{
 			{Name: "parent", Args: []string{"--race", "--randomize-all"}},

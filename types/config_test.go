@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -524,6 +525,63 @@ var _ = Describe("Config", func() {
 			Ω(err).ShouldNot(HaveOccurred())
 			Ω(args).Should(ContainElement("--cover"))
 			Ω(strings.Join(args, " ")).ShouldNot(ContainSubstring("gocoverdir"))
+		})
+	})
+
+	Describe("the per-package go flags, which may be given more than once", func() {
+		var goFlagsConfig types.GoFlagsConfig
+		BeforeEach(func() {
+			goFlagsConfig = types.NewDefaultGoFlagsConfig()
+		})
+		compileArgs := func(flag string) []string {
+			GinkgoHelper()
+			args, err := types.GenerateGoTestCompileArgs(goFlagsConfig, "./", ".", false)
+			Ω(err).ShouldNot(HaveOccurred())
+			return slices.DeleteFunc(args, func(arg string) bool { return !strings.HasPrefix(arg, "--"+flag) })
+		}
+
+		for name, build := range map[string]func() (types.GinkgoFlagSet, error){
+			"run": func() (types.GinkgoFlagSet, error) {
+				s, r, c := types.NewDefaultSuiteConfig(), types.NewDefaultReporterConfig(), types.NewDefaultCLIConfig()
+				return types.BuildRunCommandFlagSet(&s, &r, &c, &goFlagsConfig)
+			},
+			"watch": func() (types.GinkgoFlagSet, error) {
+				s, r, c := types.NewDefaultSuiteConfig(), types.NewDefaultReporterConfig(), types.NewDefaultCLIConfig()
+				return types.BuildWatchCommandFlagSet(&s, &r, &c, &goFlagsConfig)
+			},
+			"build": func() (types.GinkgoFlagSet, error) {
+				c := types.NewDefaultCLIConfig()
+				return types.BuildBuildCommandFlagSet(&c, &goFlagsConfig)
+			},
+		} {
+			DescribeTable("reach go in the order given, and never empty, from ginkgo "+name,
+				func(flag string) {
+					parse := func(values ...string) []string {
+						GinkgoHelper()
+						goFlagsConfig = types.NewDefaultGoFlagsConfig()
+						flagSet, err := build()
+						Ω(err).ShouldNot(HaveOccurred())
+						for i := range values {
+							values[i] = "--" + flag + "=" + values[i]
+						}
+						_, err = flagSet.Parse(values)
+						Ω(err).ShouldNot(HaveOccurred())
+						return compileArgs(flag)
+					}
+					Ω(parse("z/...=-a -b", "a=-c", "m=")).Should(Equal([]string{"--" + flag + "=z/...=-a -b", "--" + flag + "=a=-c", "--" + flag + "=m="}))
+					Ω(parse("")).Should(BeEmpty())
+					Ω(parse("a=-c", "")).Should(BeEmpty())
+					Ω(parse("a=-c", "", "b=-d")).Should(Equal([]string{"--" + flag + "=b=-d"}))
+				},
+				Entry(nil, "gcflags"),
+				Entry(nil, "asmflags"),
+				Entry(nil, "gccgoflags"),
+			)
+		}
+
+		It("leaves out an empty value that Go code sets", func() {
+			goFlagsConfig.GCFlags = []string{"", "all=-N"}
+			Ω(compileArgs("gcflags")).Should(Equal([]string{"--gcflags=all=-N"}))
 		})
 	})
 

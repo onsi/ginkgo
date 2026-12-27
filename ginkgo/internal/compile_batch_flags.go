@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2/types"
@@ -46,8 +47,12 @@ func batchableGoFlags(goFlagsConfig types.GoFlagsConfig, goFlags string) bool {
 	if isRelativePath(goFlagsConfig.ModFile) || isRelativePath(goFlagsConfig.PkgDir) || hasRelativeCoverPkg(goFlagsConfig.CoverPkg) {
 		return false
 	}
-	if !batchablePerPackageFlag(goFlagsConfig.GCFlags, true) || !batchablePerPackageFlag(goFlagsConfig.ASMFlags, true) ||
-		!batchablePerPackageFlag(goFlagsConfig.GCCGoFlags, true) || !batchablePerPackageFlag(goFlagsConfig.LDFlags, false) {
+	for _, flag := range slices.Concat(goFlagsConfig.GCFlags, goFlagsConfig.ASMFlags, goFlagsConfig.GCCGoFlags) {
+		if !batchablePerPackageFlag(flag, true) {
+			return false
+		}
+	}
+	if !batchablePerPackageFlag(goFlagsConfig.LDFlags, false) {
 		return false
 	}
 	fields, err := splitQuoted(goFlags)

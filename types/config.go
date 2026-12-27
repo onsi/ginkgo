@@ -247,12 +247,12 @@ type GoFlagsConfig struct {
 
 	//build-time flags for building
 	A             bool
-	ASMFlags      string
+	ASMFlags      []string
 	BuildMode     string
 	BuildVCS      bool
 	Compiler      string
-	GCCGoFlags    string
-	GCFlags       string
+	GCCGoFlags    []string
+	GCFlags       []string
 	InstallSuffix string
 	LDFlags       string
 	LinkShared    bool
@@ -665,18 +665,18 @@ var GoBuildFlags = scopeAll(scopeRun, GinkgoFlags{
 
 	{KeyPath: "Go.A", Name: "a", SectionKey: "go-build",
 		Usage: "force rebuilding of packages that are already up-to-date."},
-	{KeyPath: "Go.ASMFlags", Name: "asmflags", UsageArgument: "'[pattern=]arg list'", SectionKey: "go-build",
-		Usage: "arguments to pass on each go tool asm invocation."},
+	{KeyPath: "Go.ASMFlags", Name: "asmflags", UsageArgument: "'[pattern=]arg list'", SectionKey: "go-build", emptyClears: true,
+		Usage: "arguments to pass on each go tool asm invocation. Can be specified multiple times: for each package, the last value whose pattern matches it applies."},
 	{KeyPath: "Go.BuildMode", Name: "buildmode", UsageArgument: "mode", SectionKey: "go-build",
 		Usage: "build mode to use. See 'go help buildmode' for more."},
 	{KeyPath: "Go.BuildVCS", Name: "buildvcs", SectionKey: "go-build",
 		Usage: "adds version control information."},
 	{KeyPath: "Go.Compiler", Name: "compiler", UsageArgument: "name", SectionKey: "go-build",
 		Usage: "name of compiler to use, as in runtime.Compiler (gccgo or gc)."},
-	{KeyPath: "Go.GCCGoFlags", Name: "gccgoflags", UsageArgument: "'[pattern=]arg list'", SectionKey: "go-build",
-		Usage: "arguments to pass on each gccgo compiler/linker invocation."},
-	{KeyPath: "Go.GCFlags", Name: "gcflags", UsageArgument: "'[pattern=]arg list'", SectionKey: "go-build",
-		Usage: "arguments to pass on each go tool compile invocation."},
+	{KeyPath: "Go.GCCGoFlags", Name: "gccgoflags", UsageArgument: "'[pattern=]arg list'", SectionKey: "go-build", emptyClears: true,
+		Usage: "arguments to pass on each gccgo compiler/linker invocation. Can be specified multiple times: for each package, the last value whose pattern matches it applies."},
+	{KeyPath: "Go.GCFlags", Name: "gcflags", UsageArgument: "'[pattern=]arg list'", SectionKey: "go-build", emptyClears: true,
+		Usage: "arguments to pass on each go tool compile invocation. Can be specified multiple times: for each package, the last value whose pattern matches it applies."},
 	{KeyPath: "Go.InstallSuffix", Name: "installsuffix", SectionKey: "go-build",
 		Usage: "a suffix to use in the name of the package installation directory, in order to keep output separate from default builds. If using the -race flag, the install suffix is automatically set to raceor, if set explicitly, has _race appended to it. Likewise for the -msan flag.  Using a -buildmode option that requires non-default compile flags has a similar effect."},
 	{KeyPath: "Go.LDFlags", Name: "ldflags", UsageArgument: "'[pattern=]arg list'", SectionKey: "go-build",

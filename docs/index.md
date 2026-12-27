@@ -6165,7 +6165,7 @@ This chapter provides a quick overview and tour of the Ginkgo CLI.  For comprehe
 
 The Ginkgo CLI is the recommended and supported tool for running Ginkgo suites.  While you _can_ run Ginkgo suites with `go test` you must use the CLI to run suites in parallel and to aggregate profiles.  There are also a (small) number of `go test` flags that Ginkgo does not support - an error will be emitted if you attempt to use these (for example, `go test -count=N`, use `ginkgo -repeat=N` instead).
 
-In addition to Ginkgo's own flags, the `ginkgo` CLI also supports passing through (nearly) all `go test` flags and `go build` flags.  These are documented under `ginkgo help run` and `ginkgo help build` (which provides a detailed list of available `go build` flags).  If you think Ginkgo's missing anything, please open an [issue](https://github.com/onsi/ginkgo/issues/new).
+In addition to Ginkgo's own flags, the `ginkgo` CLI also supports passing through (nearly) all `go test` flags and `go build` flags.  These are documented under `ginkgo help run` and `ginkgo help build` (which provides a detailed list of available `go build` flags).  As with `go build`, `--gcflags`, `--asmflags` and `--gccgoflags` can be given more than once, each with its own package pattern: `--gcflags=regexp=-race=false --gcflags=image/...=-race=false`.  For each package, the last value whose pattern matches it applies.  If you think Ginkgo's missing anything, please open an [issue](https://github.com/onsi/ginkgo/issues/new).
 
 ### Running Specs
 
