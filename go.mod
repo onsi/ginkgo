@@ -7,10 +7,10 @@ require (
 	github.com/gkampitakis/go-snaps v0.5.26
 	github.com/go-logr/logr v1.4.4
 	github.com/go-task/slim-sprig/v3 v3.0.0
-	github.com/google/pprof v0.0.0-20261213200306-ca7c90aa472b
+	github.com/google/pprof v0.0.0-20261226191747-6a9d7e0fa8d5
 	github.com/joshdk/go-junit v1.0.0
-	github.com/mfridman/tparse v0.20.0
-	github.com/onsi/gomega v1.47.2
+	github.com/mfridman/tparse v0.20.1
+	github.com/onsi/gomega v1.47.5
 	golang.org/x/sys v0.51.0
 	golang.org/x/tools v0.54.0
 )
@@ -24,9 +24,9 @@ require (
 	github.com/maruel/natural v1.3.0 // indirect
 	github.com/rogpeppe/go-internal v1.16.0 // indirect
 	github.com/sergi/go-diff v1.4.5 // indirect
-	github.com/tidwall/gjson v1.21.3 // indirect
-	github.com/tidwall/match v1.2.0 // indirect
-	github.com/tidwall/pretty v1.3.1 // indirect
+	github.com/tidwall/gjson v1.22.2 // indirect
+	github.com/tidwall/match v1.2.3 // indirect
+	github.com/tidwall/pretty v1.4.0 // indirect
 	github.com/tidwall/sjson v1.2.12 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/mod v0.44.0 // indirect
