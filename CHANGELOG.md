@@ -3,6 +3,8 @@
 ### Features
 
 ### Fixes
+- `--coverpkg` resolves `.`, `..` and paths that start with `../` from the directory you run `ginkgo` in, as it already did for `./` and as `go test` does.  `--coverpkg=.` used to measure each suite's own package: use `--cover` for that.  Thanks @eduardo-afonsojr! (#1736, #1738)
+- `--teamcity-report` creates the report's directory when it does not exist, as the other report flags do, instead of failing the run and losing the report.  Thanks @Mohanad49! (#1740, #1741)
 
 ### Maintenance
 
