@@ -27,6 +27,8 @@ HELD=(
 # go.mod directories (relative to the root) that deps-update leaves alone, as "dir|reason".
 MODULE_EXCLUDE=(
   "integration/_fixtures/version_mismatch_fixture|pins an old Ginkgo on purpose, for the version-mismatch specs"
+  "integration/_fixtures/batch_nested_work_fixture|imports a module only its nested go.work provides, so go mod tidy cannot resolve it"
+  "integration/_fixtures/batch_workspace_fixture/moda|imports a module only its go.work provides, so go mod tidy cannot resolve it"
   "ginkgo/performance/_fixtures/performance_fixture|broken; being fixed separately"
 )
 
