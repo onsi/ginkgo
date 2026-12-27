@@ -1439,6 +1439,159 @@ var _ = Describe("Running a Plan with -plan", func() {
 		})
 	})
 
+	Describe("build-env", Label("build"), func() {
+		writePlan := func(pkg string, plan map[string]any) {
+			GinkgoHelper()
+			plans, err := json.Marshal(map[string]any{"plans": map[string]any{"a": plan}})
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(os.MkdirAll(fm.PathTo(pkg, ".ginkgo"), 0777)).Should(Succeed())
+			fm.WriteFile(pkg, ".ginkgo/plans.jsonc", string(plans))
+		}
+
+		DescribeTable("reaches every go command that finds, describes and compiles the suites, and nothing that runs them", func(batch string) {
+			Ω(os.MkdirAll(fm.PathTo("plan", "guarded"), 0777)).Should(Succeed())
+			fm.WriteFile("plan", "guarded/guarded_suite_test.go", "//go:build buildenvtag\n\npackage guarded_test\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"testing\"\n\n\t. \"github.com/onsi/ginkgo/v2\"\n\t. \"github.com/onsi/gomega\"\n)\n\nfunc TestGuarded(t *testing.T) {\n\tRegisterFailHandler(Fail)\n\tRunSpecs(t, \"Guarded Suite\")\n}\n\nvar _ = It(\"reports its environment\", func() {\n\tfmt.Fprintf(GinkgoWriter, \"spec: GOFLAGS=%q probe=%q\\n\", os.Getenv(\"GOFLAGS\"), os.Getenv(\"BUILD_ENV_PROBE\"))\n})\n")
+			writePlan("plan", map[string]any{
+				"max-procs": 1,
+				"flags":     []string{"--no-color", "-v", "--skip-package=everyproc,probes,tagged", "--cpuprofile=cpu.out", "--after-run-hook=sh hook.sh"},
+				"build-env": map[string]string{"GOFLAGS": "-tags=buildenvtag -p=1", "BUILD_ENV_PROBE": "yes"},
+				"run":       []any{map[string]any{"packages": []string{"./..."}, "procs": 1, "flags": []string{`--exec=sh -c 'echo "exec: probe=[$BUILD_ENV_PROBE] flags=[$GOFLAGS]"; exec "$@"' sh`}}},
+			})
+			fm.WriteFile("plan", "hook.sh", `echo "hook: probe=[$BUILD_ENV_PROBE] flags=[$GOFLAGS]"`)
+			invocations := useGoOnPath("plan")
+
+			session := startWith(fm.PathTo("plan"), []string{"GINKGO_COMPILE_BATCH=" + batch, "GOFLAGS=-p=1", "CUSTOM_GO_TRACE_ENV=BUILD_ENV_PROBE"}, "-plan=a")
+			Eventually(session).WithTimeout(2 * time.Minute).Should(gexec.Exit(0))
+			out := string(session.Out.Contents())
+			Ω(out).Should(ContainSubstring("Ginkgo ran 3 suites"))
+			Ω(out).Should(ContainSubstring(`spec: GOFLAGS="-p=1" probe=""`))
+			Ω(strings.Count(out, "exec: probe=[] flags=[-p=1]")).Should(Equal(3))
+			Ω(strings.Count(out, "hook: probe=[] flags=[-p=1]")).Should(Equal(3))
+
+			trace, err := os.ReadFile(invocations)
+			Ω(err).ShouldNot(HaveOccurred())
+			// the harness runs go itself, without the variable that is traced
+			commands := regexp.MustCompile(`(?m)^.* BUILD_ENV_PROBE=.*$`).FindAllString(string(trace), -1)
+			Ω(commands[0]).Should(Equal("env GOMOD GOWORK BUILD_ENV_PROBE="), "the plan is not read yet")
+			Ω(commands[1:]).Should(HaveEach(HaveSuffix(" BUILD_ENV_PROBE=yes")))
+			Ω(commands[1:]).Should(ContainElements(HavePrefix("list -find -f {{with context}}"), HavePrefix("list -m "), HavePrefix("list -find -f {{range"), HavePrefix("env GOFLAGS "), HavePrefix("test -c ")))
+			if batch == "0" {
+				Ω(compilations(invocations)).Should(HaveLen(3))
+			} else {
+				Ω(commands).Should(ContainElements(HavePrefix("env -json GOFLAGS"), HavePrefix("list -find -e ")))
+				Ω(compilations(invocations)).Should(HaveLen(2))
+				Ω(compilations(invocations)[1]).Should(ContainSubstring("/guarded"))
+			}
+		},
+			Entry("compiling in batches", ""),
+			Entry("compiling each suite alone, with GINKGO_COMPILE_BATCH=0", "0"),
+		)
+
+		It("finds a package that only its GOEXPERIMENT lets go build", Label("slow"), func() {
+			Ω(os.MkdirAll(fm.PathTo("plan", "experiment", "guarded"), 0777)).Should(Succeed())
+			fm.WriteFile("plan", "experiment/guarded/guarded_test.go", "//go:build goexperiment.arenas\n\npackage guarded\n\nimport \"testing\"\n\nfunc TestExperiment(t *testing.T) {}\n")
+			run := []any{map[string]any{"packages": []string{"./experiment/..."}, "procs": 1}}
+			writePlan("plan", map[string]any{"max-procs": 1, "build-env": map[string]string{"GOEXPERIMENT": "arenas"}, "run": run})
+			// go builds the packages of its standard library that the test needs again for a new GOEXPERIMENT
+			session := startGinkgo(fm.PathTo("plan"), "-plan=a", "--no-color")
+			Eventually(session).WithTimeout(4 * time.Minute).Should(gexec.Exit(0))
+			Ω(string(session.Out.Contents())).Should(And(ContainSubstring("--- PASS: TestExperiment"), ContainSubstring("Ginkgo ran 1 suite ")))
+
+			writePlan("plan", map[string]any{"max-procs": 1, "run": run})
+			Ω(failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))).Should(ContainSubstring("Found no test suites"))
+		})
+
+		It("ends in a compile error that says what go refuses, for a package named outright and for one found through /...", func() {
+			writePlan("plan", map[string]any{
+				"max-procs": 1,
+				"flags":     []string{"--no-color", "--keep-going"},
+				"build-env": map[string]string{"GOEXPERIMENT": "bogus"},
+				"run":       []any{map[string]any{"packages": []string{"./alpha", "./beta/..."}, "procs": 1}},
+			})
+			output := failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))
+			Ω(output).Should(ContainSubstring("Running plan"))
+			for _, pkg := range []string{"alpha", "beta"} {
+				Ω(output).Should(ContainSubstring("Failed to compile " + pkg + ":\n\ngo: unknown GOEXPERIMENT bogus\n"))
+			}
+		})
+
+		It("asks go for its build context only to filter what /... finds", func() {
+			invocations := useGoOnPath("plan")
+			contexts := func(packages ...string) int {
+				GinkgoHelper()
+				writePlan("plan", map[string]any{"max-procs": 1, "build-env": map[string]string{"X": "1"}, "run": []any{map[string]any{"packages": packages, "procs": 1}}})
+				Eventually(startGinkgo(fm.PathTo("plan"), "-plan=a")).WithTimeout(2 * time.Minute).Should(gexec.Exit(0))
+				trace, err := os.ReadFile(invocations)
+				Ω(err).ShouldNot(HaveOccurred())
+				Ω(os.Remove(invocations)).Should(Succeed())
+				return strings.Count(string(trace), "{{with context}}")
+			}
+			Ω(contexts("./alpha", "./beta")).Should(Equal(0))
+			Ω(contexts("./alpha/...", "./beta/...")).Should(Equal(1))
+		})
+
+		Describe("where the plan's directory needs the same help as its suites to be a module", func() {
+			var root string
+			write := func(name string, content string) {
+				GinkgoHelper()
+				path := filepath.Join(root, name)
+				Ω(os.MkdirAll(filepath.Dir(path), 0777)).Should(Succeed())
+				Ω(os.WriteFile(path, []byte(content), 0666)).Should(Succeed())
+			}
+			runs := func(packages string, buildEnv map[string]string, flags ...string) {
+				GinkgoHelper()
+				plans, err := json.Marshal(map[string]any{"plans": map[string]any{"a": map[string]any{
+					"max-procs": 1, "flags": append([]string{"--no-color"}, flags...), "build-env": buildEnv, "run": []any{map[string]any{"packages": []string{packages}, "procs": 1}},
+				}}})
+				Ω(err).ShouldNot(HaveOccurred())
+				write(".ginkgo/plans.jsonc", string(plans))
+				session := startGinkgo(root, "-plan=a")
+				Eventually(session).WithTimeout(2 * time.Minute).Should(gexec.Exit(0))
+				Ω(string(session.Out.Contents())).Should(And(ContainSubstring("--- PASS: TestA"), ContainSubstring("Ginkgo ran 1 suite ")))
+			}
+			BeforeEach(func() {
+				root = GinkgoT().TempDir()
+			})
+
+			It("runs a vendored module whose --modfile matches the vendor directory", func() {
+				write("go.mod", "module example.com/m\n\ngo 1.26\n")
+				write("vend.mod", "module example.com/m\n\ngo 1.26\n\nrequire example.com/dep v1.0.0\n")
+				write("vendor/modules.txt", "# example.com/dep v1.0.0\n## explicit; go 1.26\nexample.com/dep\n")
+				write("vendor/example.com/dep/dep.go", "package dep\n\nconst Answer = 42\n")
+				write("a/a_test.go", "package a\n\nimport (\n\t\"testing\"\n\n\t\"example.com/dep\"\n)\n\nfunc TestA(t *testing.T) { _ = dep.Answer }\n")
+				write("guarded/guarded_test.go", "//go:build never\n\npackage guarded\n")
+				for _, packages := range []string{"./a", "./..."} {
+					runs(packages, map[string]string{"X": "1"}, "--modfile="+filepath.Join(root, "vend.mod"))
+				}
+			})
+
+			It("runs a module below a directory that is in none, with a -modfile in GOFLAGS", func() {
+				write("alt.mod", "module example.com/m\n\ngo 1.26\n")
+				write("m/go.mod", "module example.com/m\n\ngo 1.26\n")
+				write("m/a/a_test.go", "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n")
+				write("m/guarded/guarded_test.go", "//go:build never\n\npackage guarded\n")
+				for _, packages := range []string{"./m/a", "./m/..."} {
+					runs(packages, map[string]string{"GOWORK": "off", "GOFLAGS": "-modfile=" + filepath.Join(root, "alt.mod")})
+				}
+			})
+		})
+
+		It("decides which suites to batch by its GOWORK, over the one the CLI inherited", func() {
+			fm.MountFixture("batch_nested_work")
+			writePlan("batch_nested_work", map[string]any{"max-procs": 1, "build-env": map[string]string{"GOWORK": "auto"}, "run": []any{map[string]any{"packages": []string{"./..."}, "procs": 1}}})
+			invocations := useGoOnPath("batch_nested_work")
+			session := startWith(fm.PathTo("batch_nested_work"), []string{"GOWORK=off"}, "-plan=a")
+			Eventually(session).WithTimeout(2 * time.Minute).Should(gexec.Exit(0))
+			Ω(string(session.Out.Contents())).Should(ContainSubstring("Ginkgo ran 5 suites"))
+			Ω(compilations(invocations)).Should(And(HaveLen(4), ContainElement(HaveSuffix(" ./b ./c"))))
+		})
+
+		It("is refused on a run entry, at its line and column", func() {
+			fm.WriteFile("plan", ".ginkgo/plans.jsonc", "{\"plans\": {\"a\": {\"max-procs\": 1, \"run\": [\n  {\"packages\": [\"./alpha\"], \"procs\": 1, \"build-env\": {\"X\": \"1\"}}\n]}}}")
+			Ω(failureOutput(startGinkgo(fm.PathTo("plan"), "-plan=a"))).Should(MatchRegexp(`plans\.jsonc:2:41: build-env belongs on the plan, not on a run entry: a plan's suites are compiled together`))
+		})
+	})
+
 	Describe("typed relative paths", func() {
 		It("resolve relative to the directory that holds .ginkgo, whichever directory ginkgo ran in", func() {
 			session := startGinkgo(fm.PathTo("plan", "alpha"), "-plan=one", "--json-report=out.json", "--output-dir=reports")

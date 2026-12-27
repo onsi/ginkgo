@@ -26,6 +26,8 @@ type selectedPlan struct {
 	// base is the run's configuration: the plan's flags under the typed ones.  The flags that apply to the whole run come from it.
 	base    planConfig
 	entries []*planEntry
+	// buildEnv goes to the go commands that find, describe and compile the suites, and never to the suites
+	buildEnv internal.BuildEnv
 	// skipped are the suites that no entry runs, as an entry skips each
 	skipped internal.TestSuites
 }
@@ -120,7 +122,7 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 		return planConfig{suiteConfig: *suiteConfig, reporterConfig: *reporterConfig, cliConfig: *cliConfig, goFlagsConfig: *goFlagsConfig, seedWasSet: flags.WasSet("seed"), succinctWasSet: flags.WasSet("succinct")}
 	}
 
-	selected := &selectedPlan{name: name, maxProcs: plan.MaxProcs, noPanel: plan.NoPanel, typed: typedFlags, base: layered(plan.Layers)}
+	selected := &selectedPlan{name: name, maxProcs: plan.MaxProcs, noPanel: plan.NoPanel, typed: typedFlags, base: layered(plan.Layers), buildEnv: plan.BuildEnv}
 	selected.flags = describeFlags(flags, plan.Layers)
 	compilers := 0
 	if factor < 1 && !flags.WasSet("compilers") {
@@ -143,7 +145,7 @@ func selectPlan(flags types.GinkgoFlagSet, args []string, suiteConfig *types.Sui
 	command.AbortIfError("Could not change to the plan's directory:", os.Chdir(plan.Dir))
 
 	selection := internal.NewPlanSelection()
-	filter := internal.NewBuildConstraintFilter(selected.base.goFlagsConfig.Tags)
+	filter := internal.NewPlanBuildConstraintFilter(selected.base.goFlagsConfig, selected.buildEnv)
 	warnings := ""
 	// for each --skip-package name, the entries whose configuration carries it: the packages they list and the suites found there
 	skipPackageNames := []string{}

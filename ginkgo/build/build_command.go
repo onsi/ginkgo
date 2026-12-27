@@ -48,11 +48,11 @@ func buildSpecs(args []string, cliConfig types.CLIConfig, goFlagsConfig types.Go
 	defer interruptHandler.Stop()
 	internal.AnnounceInterrupts(interruptHandler)
 	internal.EndBySignalOnceInterrupted(interruptHandler)
-	internal.VerifyCLIAndFrameworkVersion(suites)
+	internal.VerifyCLIAndFrameworkVersion(suites, nil)
 
 	opc := internal.NewOrderedParallelCompiler(cliConfig.ComputedNumCompilers())
 	opc.StopOnClose(interrupted(interruptHandler))
-	opc.StartCompiling(suites, goFlagsConfig, true, os.Stdout)
+	opc.StartCompiling(suites, goFlagsConfig, nil, true, os.Stdout)
 
 	for {
 		suiteIdx, suite := opc.Next()

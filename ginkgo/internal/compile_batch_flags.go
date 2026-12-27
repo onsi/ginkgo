@@ -14,11 +14,11 @@ const compileBatchEnvVar = "GINKGO_COMPILE_BATCH"
 
 var cgoFlagsVars = []string{"CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS"}
 
-func compilesInBatches(goFlagsConfig types.GoFlagsConfig) bool {
-	if os.Getenv(compileBatchEnvVar) == "0" || goFlagsConfig.O != "" || os.Getenv("GINKGO_GOBINARY") != "" || os.Getenv("GO111MODULE") == "off" {
+func compilesInBatches(goFlagsConfig types.GoFlagsConfig, buildEnv BuildEnv) bool {
+	if os.Getenv(compileBatchEnvVar) == "0" || goFlagsConfig.O != "" || os.Getenv("GINKGO_GOBINARY") != "" || buildEnv.getenv("GO111MODULE") == "off" {
 		return false
 	}
-	return batchableGoEnv(goFlagsConfig, os.Getenv)
+	return batchableGoEnv(goFlagsConfig, buildEnv.getenv)
 }
 
 func batchableGoEnv(goFlagsConfig types.GoFlagsConfig, getenv func(string) string) bool {
@@ -48,7 +48,8 @@ func batchableGoFlags(goFlagsConfig types.GoFlagsConfig, goFlags string) bool {
 		return false
 	}
 	for _, flag := range slices.Concat(goFlagsConfig.GCFlags, goFlagsConfig.ASMFlags, goFlagsConfig.GCCGoFlags) {
-		if !batchablePerPackageFlag(flag, true) {
+		// an empty value never reaches go
+		if flag != "" && !batchablePerPackageFlag(flag, true) {
 			return false
 		}
 	}
@@ -120,12 +121,12 @@ func isDotRelative(word string) bool {
 
 // batchablePerPackageFlag reports whether a [pattern=]args flag such as -gcflags selects and builds the same packages in a
 // batch.  A flag with no pattern applies to every package named on the command line, so in a batch it would also reach
-// suite packages that other suites' tests import; a relative pattern and relative paths in the args resolve against the
-// module root rather than the suite's directory.
+// suite packages that other suites' tests import.  A blank flag has no pattern either: it clears those packages' flags.  A
+// relative pattern and relative paths in the args resolve against the module root rather than the suite's directory.
 func batchablePerPackageFlag(flag string, needsPattern bool) bool {
 	flag = strings.TrimSpace(flag)
 	if flag == "" {
-		return true
+		return !needsPattern
 	}
 	args := flag
 	if flag[0] == '-' {

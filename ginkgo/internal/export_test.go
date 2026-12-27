@@ -75,6 +75,7 @@ func SplitForCommandLine(packages []BatchedPackage, shared int, limit int) [][]s
 
 var SplitQuoted = splitQuoted
 var BatchableGoEnv = batchableGoEnv
+var CompilesInBatches = compilesInBatches
 var Replaceable = replaceable
 var InstallBinary = installBinary
 
@@ -86,12 +87,12 @@ type DescribedSuite struct {
 	Entrypoint string
 }
 
-func DescribeSuites(root string, dirs []string, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, goFlagsSetLDFlags bool) ([]DescribedSuite, []string) {
+func DescribeSuites(root string, dirs []string, goFlagsConfig types.GoFlagsConfig, buildEnv BuildEnv, preserveSymbols bool, goFlagsSetLDFlags bool) ([]DescribedSuite, []string) {
 	suites := []*batchSuite{}
 	for _, dir := range dirs {
 		suites = append(suites, &batchSuite{suite: TestSuite{Path: dir, IsGinkgo: true}})
 	}
-	described, undescribed := describeSuites(context.Background(), root, suites, goFlagsConfig, preserveSymbols, goFlagsSetLDFlags)
+	described, undescribed := describeSuites(context.Background(), root, suites, goFlagsConfig, buildEnv, preserveSymbols, goFlagsSetLDFlags)
 	out := []DescribedSuite{}
 	for _, s := range described {
 		out = append(out, DescribedSuite{s.importPath, s.pkgArg, s.binName, s.ldflags, s.suite.GoTestEntrypoint})

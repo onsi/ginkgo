@@ -153,7 +153,7 @@ func (r *planRunner) run() {
 		r.terminal = internal.NewDirectPlanOutput()
 	}
 
-	internal.VerifyCLIAndFrameworkVersion(suites)
+	internal.VerifyCLIAndFrameworkVersion(suites, r.plan.buildEnv)
 
 	if len(skippedSuites) > 0 {
 		fmt.Println("Will skip:")
@@ -344,7 +344,7 @@ func (r *planRunner) runQueue(queue []*planSuite, endTime time.Time) {
 	// compiled before the stop are recorded and cleaned up.
 	opc.StopOnClose(interrupted(r.interruptHandler))
 	go func() {
-		opc.StartCompiling(suites, base.goFlagsConfig, false, cliStdout)
+		opc.StartCompiling(suites, base.goFlagsConfig, r.plan.buildEnv, false, cliStdout)
 		close(compiling)
 		if stopRequested.Load() {
 			opc.Stop()

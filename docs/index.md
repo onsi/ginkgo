@@ -4075,7 +4075,7 @@ Managing output for concurrent test suites is tricky… A suite running alone al
 
 A plan is often the first time your suites run at the same time, and suites that passed running serially can collide over a port, a file or a database that is inadvertantly shared across suties.  Run a new plan a few times, with `--randomize-suites` to vary the order within each entry, before you trust it, and either mark the suites that collide `alone` or identify different sharding patterns to isolate them adequately.
 
-In addition to definiting a concurrent poool of suites, plans are reusable sets of configuration.  In the example above, the `race` plan `extends` `test`: it inherits the same packages and procs and adds `--race`.  The `env` setting reaches every suite's processes; note that setting `GOMAXPROCS`, in particular, is worth doing when many procs share the machine.
+In addition to definiting a concurrent poool of suites, plans are reusable sets of configuration.  In the example above, the `race` plan `extends` `test`: it inherits the same packages and procs and adds `--race`.  The `env` setting reaches every suite's processes (`build-env` is its counterpart for compiling them); note that setting `GOMAXPROCS`, in particular, is worth doing when many procs share the machine.
 
 We recommend measuring and experimenting when adopting plans.  You’ll often find an efficient mix of inter-suite concurrency and intra-suite parallelism that depends on the characteristics of each suite.  For example, heavy integration sutites often saturate a machine’s resoures at `procs <` the number of cores and are best left to run alone or with at most one or two concurrent unit test lanes.  Small unit tests may run more efficiently with small core counts but high concurrency.  Mixing and matching among these is now possible with the `plan` abstraction.  If you use a coding agent, ask it to read the Ginkgo skills and explore the parameter space to optimize your suite’s total runtime.
 
@@ -6165,7 +6165,7 @@ This chapter provides a quick overview and tour of the Ginkgo CLI.  For comprehe
 
 The Ginkgo CLI is the recommended and supported tool for running Ginkgo suites.  While you _can_ run Ginkgo suites with `go test` you must use the CLI to run suites in parallel and to aggregate profiles.  There are also a (small) number of `go test` flags that Ginkgo does not support - an error will be emitted if you attempt to use these (for example, `go test -count=N`, use `ginkgo -repeat=N` instead).
 
-In addition to Ginkgo's own flags, the `ginkgo` CLI also supports passing through (nearly) all `go test` flags and `go build` flags.  These are documented under `ginkgo help run` and `ginkgo help build` (which provides a detailed list of available `go build` flags).  As with `go build`, `--gcflags`, `--asmflags` and `--gccgoflags` can be given more than once, each with its own package pattern: `--gcflags=regexp=-race=false --gcflags=image/...=-race=false`.  For each package, the last value whose pattern matches it applies.  If you think Ginkgo's missing anything, please open an [issue](https://github.com/onsi/ginkgo/issues/new).
+In addition to Ginkgo's own flags, the `ginkgo` CLI also supports passing through (nearly) all `go test` flags and `go build` flags.  These are documented under `ginkgo help run` and `ginkgo help build` (which provides a detailed list of available `go build` flags).  As with `go build`, `--gcflags`, `--asmflags` and `--gccgoflags` can be given more than once, each with its own package pattern: `--gcflags=regexp=-race=false --gcflags=image/...=-race=false`.  For each package, the last value whose pattern matches it applies.  An empty value (`--gcflags=`) drops the ones before it, whereas `go build` applies it only to the packages named on the command line.  If you think Ginkgo's missing anything, please open an [issue](https://github.com/onsi/ginkgo/issues/new).
 
 ### Running Specs
 
@@ -6235,7 +6235,8 @@ A plan has these keys:
   - optionally, `flags` and `env` for the entry's suites, and `alone`: when `true`, each of the entry's suites runs with nothing else running.
 - `flags` are Ginkgo flags for every entry of the plan.  See [Flags in a Plan](#flags-in-a-plan).
 - `env` adds environment variables to every suite's processes: the spec processes and any `--exec` program.  It never reaches compilation or the `ginkgo` CLI itself.
-- `extends` names one parent plan.  The child inherits `max-procs` and `run` unless it sets its own, its `flags` are layered after the parent's, and its `env` is merged with the parent's, the child's keys winning.  Chains are fine; a cycle or an unknown parent is an error.
+- `build-env` adds environment variables to the `go` commands that find, describe and compile the plan's suites, such as `{"CGO_ENABLED": "0"}` or `{"GOFLAGS": "-tags=e2e"}`.  A variable set here replaces an inherited one whole, `GOFLAGS` included.  `PATH` here doesn't choose which `go` runs: use `GOTOOLCHAIN`, or set `PATH` in your shell.  It never reaches the suites, an `--exec` program or an `--after-run-hook`.  A plan's suites are compiled together, so it can't be set on an entry.  Ginkgo's own variables, such as `GINKGO_COMPILE_BATCH`, have no effect here: set them where you run `ginkgo`.
+- `extends` names one parent plan.  The child inherits `max-procs` and `run` unless it sets its own, its `flags` are layered after the parent's, and its `env` and `build-env` are merged with the parent's, the child's keys winning.  Chains are fine; a cycle or an unknown parent is an error.
 - `"panel": false` turns off the live panel described in [Output and Exit Codes](#output-and-exit-codes).
 
 A package runs once per plan, at its first selection.  A later `/...` skips every package that was already selected, so `["./alpha", "./..."]` runs `alpha` first and then everything else, while naming a package outright after something already selected it (`["./...", "./alpha"]`) is an error.
@@ -6252,7 +6253,7 @@ Ginkgo does not set `GOMAXPROCS` for you.  A plan that runs many procs at once c
 "flags": ["--label-filter=!slow && !flaky", "--repeat", "40"]
 ```
 
-Flags are layered, in order: the parent plan, the plan, the entry, and then the flags you type.  The last one to set a flag wins, whatever the value (so `--race=false` turns `--race` off), and a flag that takes a list, like `--focus`, is replaced whole rather than added to.  That means you can narrow any plan from the command line:
+Flags are layered, in order: the parent plan, the plan, the entry, and then the flags you type.  The last one to set a flag wins, whatever the value (so `--race=false` turns `--race` off), and a flag that takes a list, like `--focus` or `--gcflags`, is replaced whole rather than added to (typing `--gcflags=` leaves none).  That means you can narrow any plan from the command line:
 
 ```bash
 ginkgo -plan=test --focus=billing -v

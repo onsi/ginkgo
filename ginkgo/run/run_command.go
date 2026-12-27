@@ -87,7 +87,7 @@ func (r *SpecRunner) RunSpecs(args []string, additionalArgs []string) {
 	suites := found.WithoutState(internal.TestSuiteStateSkippedByFilter)
 	internal.AssignReportPrefixes(suites)
 
-	internal.VerifyCLIAndFrameworkVersion(suites)
+	internal.VerifyCLIAndFrameworkVersion(suites, nil)
 	internal.WarnOfUnmatchedSkipPackages(args, found, r.cliConfig, true)
 
 	if len(skippedSuites) > 0 {
@@ -127,7 +127,7 @@ OUTER_LOOP:
 
 		opc := internal.NewOrderedParallelCompiler(r.cliConfig.ComputedNumCompilers())
 		opc.StopOnClose(interrupted(r.interruptHandler))
-		opc.StartCompiling(suites, r.goFlagsConfig, false, os.Stdout)
+		opc.StartCompiling(suites, r.goFlagsConfig, nil, false, os.Stdout)
 
 	SUITE_LOOP:
 		for {

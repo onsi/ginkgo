@@ -80,7 +80,7 @@ func (w *SpecWatcher) WatchSpecs(args []string, additionalArgs []string) {
 	suites := found.WithoutState(internal.TestSuiteStateSkippedByFilter)
 	internal.AssignReportPrefixes(suites)
 
-	internal.VerifyCLIAndFrameworkVersion(suites)
+	internal.VerifyCLIAndFrameworkVersion(suites, nil)
 	internal.WarnOfUnmatchedSkipPackages(args, found, w.cliConfig, false)
 
 	if len(suites) == 0 {

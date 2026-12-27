@@ -15,10 +15,10 @@ import (
 )
 
 func CompileSuite(suite TestSuite, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, compilerOutput io.Writer) TestSuite {
-	return compileSuite(context.Background(), suite, goFlagsConfig, preserveSymbols, compilerOutput)
+	return compileSuite(context.Background(), suite, goFlagsConfig, nil, preserveSymbols, compilerOutput)
 }
 
-func compileSuite(ctx context.Context, suite TestSuite, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, compilerOutput io.Writer) TestSuite {
+func compileSuite(ctx context.Context, suite TestSuite, goFlagsConfig types.GoFlagsConfig, buildEnv BuildEnv, preserveSymbols bool, compilerOutput io.Writer) TestSuite {
 	if suite.PathToCompiledTest != "" {
 		return suite
 	}
@@ -55,9 +55,9 @@ func compileSuite(ctx context.Context, suite TestSuite, goFlagsConfig types.GoFl
 		return suite
 	}
 	if suite.IsGinkgo {
-		suite.GoTestEntrypoint = findGoTestEntrypoint(ctx, suite.Path, goFlagsConfig)
+		suite.GoTestEntrypoint = findGoTestEntrypoint(ctx, suite.Path, goFlagsConfig, buildEnv)
 		if suite.GoTestEntrypoint != "" {
-			goFlagsConfig.LDFlags = LDFlagsWithEntrypointStamp(goFlagsConfig, preserveSymbols, EntrypointLinkerStamp(suite.GoTestEntrypoint), func() bool { return goFlagsSetLDFlags(ctx, suite.Path) })
+			goFlagsConfig.LDFlags = LDFlagsWithEntrypointStamp(goFlagsConfig, preserveSymbols, EntrypointLinkerStamp(suite.GoTestEntrypoint), func() bool { return goFlagsSetLDFlags(ctx, suite.Path, buildEnv) })
 		}
 	}
 	args, err := types.GenerateGoTestCompileArgs(goFlagsConfig, "./", pathToInvocationPath, preserveSymbols)
@@ -71,9 +71,7 @@ func compileSuite(ctx context.Context, suite TestSuite, goFlagsConfig types.GoFl
 	if goBinary == "" {
 		goBinary = "go"
 	}
-	cmd := exec.CommandContext(ctx, goBinary, args...)
-	cmd.Dir = suite.Path
-	output, err := childOutput(cmd, true)
+	output, err := childOutput(buildEnv.command(ctx, suite.Path, goBinary, args...), true)
 	if err != nil {
 		var exitErr *exec.ExitError
 		suite.CompileInterrupted = ctx.Err() != nil || errors.As(err, &exitErr) && !exitErr.Exited()
@@ -147,15 +145,15 @@ func NewOrderedParallelCompiler(numCompilers int) *OrderedParallelCompiler {
 	}
 }
 
-func (opc *OrderedParallelCompiler) StartCompiling(suites TestSuites, goFlagsConfig types.GoFlagsConfig, preserveSymbols bool, compilerOutput io.Writer) {
+func (opc *OrderedParallelCompiler) StartCompiling(suites TestSuites, goFlagsConfig types.GoFlagsConfig, buildEnv BuildEnv, preserveSymbols bool, compilerOutput io.Writer) {
 	opc.stopped = false
 	opc.idx = 0
 	opc.numSuites = len(suites)
 	opc.completionChannels = make([]chan TestSuite, opc.numSuites)
 	opc.keepBinaries = goFlagsConfig.BinaryMustBePreserved()
 
-	if compilesInBatches(goFlagsConfig) {
-		opc.startBatchCompiling(suites, goFlagsConfig, preserveSymbols, compilerOutput)
+	if compilesInBatches(goFlagsConfig, buildEnv) {
+		opc.startBatchCompiling(suites, goFlagsConfig, buildEnv, preserveSymbols, compilerOutput)
 		return
 	}
 
@@ -172,7 +170,7 @@ func (opc *OrderedParallelCompiler) StartCompiling(suites TestSuites, goFlagsCon
 			for bundle := range toCompile {
 				c, suite := bundle.compiled, bundle.suite
 				if !opc.isStopped() {
-					suite = compileSuite(ctx, suite, goFlagsConfig, preserveSymbols, compilerOutput)
+					suite = compileSuite(ctx, suite, goFlagsConfig, buildEnv, preserveSymbols, compilerOutput)
 				} else if suite.PathToCompiledTest == "" {
 					opc.failIfInterrupted(&suite)
 				}

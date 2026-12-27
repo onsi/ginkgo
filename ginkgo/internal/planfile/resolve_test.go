@@ -73,6 +73,20 @@ var _ = Describe("Resolve", func() {
 		})
 	})
 
+	It("merges build-env through extends with the child winning, and keeps it apart from env", func() {
+		const src = `{"plans": {
+			"base": {"max-procs": 1, "env": {"E": "1"}, "build-env": {"Y": "base", "X": "base"}, "run": [{"packages": ["./one"], "procs": 1}]},
+			"child": {"extends": "base", "build-env": {"Y": "child", "Z": ""}},
+			"grandchild": {"extends": "child"},
+			"none": {"max-procs": 1, "run": [{"packages": ["./one"], "procs": 1}]}
+		}}`
+		Ω(mustResolve("base", src).BuildEnv).Should(Equal([]string{"X=base", "Y=base"}))
+		Ω(mustResolve("child", src).BuildEnv).Should(Equal([]string{"X=base", "Y=child", "Z="}))
+		Ω(mustResolve("grandchild", src).BuildEnv).Should(Equal([]string{"X=base", "Y=child", "Z="}))
+		Ω(mustResolve("grandchild", src).Entries[0].Env).Should(Equal([]string{"E=1"}))
+		Ω(mustResolve("none", src).BuildEnv).Should(BeEmpty())
+	})
+
 	Describe("extends", func() {
 		const src = `{"plans": {
 			"base": {"max-procs": 8, "flags": ["--randomize-all", "--focus=a"], "env": {"X": "base", "Y": "base"},

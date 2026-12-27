@@ -19,7 +19,11 @@ func main() {
 		log.Fatal(err)
 	}
 	args := os.Args[1:]
-	if _, err := fmt.Fprintln(trace, strings.Join(args, " ")); err != nil {
+	line := strings.Join(args, " ")
+	if name := os.Getenv("CUSTOM_GO_TRACE_ENV"); name != "" {
+		line += " " + name + "=" + os.Getenv(name)
+	}
+	if _, err := fmt.Fprintln(trace, line); err != nil {
 		log.Fatal(err)
 	}
 	if err := trace.Close(); err != nil {

@@ -58,7 +58,7 @@ With `-r` or multiple package args, Ginkgo **compiles suites while it runs them 
   - `ginkgo build -o` and `ginkgo watch`
   - `GINKGO_GOBINARY` set, `GO111MODULE=off`, or `GINKGO_COMPILE_BATCH=0`
   - a suite outside a module, or whose `go.work` differs from its module root's
-  - go flags, typed or in `GOFLAGS`, that depend on the directory `go test -c` runs in: `-x`, `-n`, `-work`, `-toolexec`, `-overlay`, a relative `-modfile`, `-pkgdir`, `-pgo` or `-coverpkg`; `-gcflags`/`-asmflags`/`-gccgoflags` (each repeatable, one pattern a value; for each package the last match wins) with a value that has no package pattern; a relative package pattern such as `./...=` in any of these or `-ldflags`; relative paths in their values or in `CGO_*FLAGS`
+  - go flags, typed or in `GOFLAGS` (a plan's `build-env` included), that depend on the directory `go test -c` runs in: `-x`, `-n`, `-work`, `-toolexec`, `-overlay`, a relative `-modfile`, `-pkgdir`, `-pgo` or `-coverpkg`; any `-gcflags`/`-asmflags`/`-gccgoflags` value without a package pattern (these flags repeat: for each package the last match wins, and an empty value drops the ones before it); a relative package pattern such as `./...=` in any of these or `-ldflags`; relative paths in their values or in `CGO_*FLAGS`
 - `--keep-going` — run *all* suites even after one fails (default stops after the first failed suite), to collect every failure. (`--fail-fast` controls stopping *within* a suite.)
 
 You can also run several suites **within one process** by calling `RunSpecs` more than once, resetting Ginkgo's global state between calls with `extensions/globals.Reset()` (a niche escape hatch: only Ginkgo's state is reset, not your package-level state).

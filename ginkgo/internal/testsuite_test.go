@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/ginkgo/v2/ginkgo/internal"
@@ -364,6 +366,76 @@ var _ = Describe("TestSuite", func() {
 				Ω(recursedSuites("")).ShouldNot(ContainElement(HaveField("PackageName", "other")))
 				Ω(recursedSuites("other_tag")).Should(ContainElement(TS("./other", "other", true, TestSuiteStateUncompiled)))
 				Ω(recursedSuites("other_tag")).ShouldNot(ContainElement(HaveField("PackageName", "tagged")))
+			})
+
+			Describe("with a plan's build-env", func() {
+				found := func(goFlagsConfig types.GoFlagsConfig, buildEnv ...string) []string {
+					GinkgoHelper()
+					names := []string{}
+					for _, suite := range FindSuites(nil, cliConf, NewPlanBuildConstraintFilter(goFlagsConfig, buildEnv), false).WithoutState(TestSuiteStateSkippedByFilter) {
+						names = append(names, suite.PackageName)
+					}
+					return names
+				}
+
+				BeforeEach(func() {
+					writeFile("/experiment", "experiment_test.go", "//go:build goexperiment.arenas\n\npackage experiment_test\n", 0666)
+					writeFile("/platform", "platform_test.go", "//go:build plan9 && mips && !cgo\n\npackage platform_test\n", 0666)
+				})
+
+				It("finds what go would build with it: its tags, its experiments and its platform", func() {
+					Ω(found(types.GoFlagsConfig{}, "X=1")).Should(ConsistOf("nested", "plain"))
+					Ω(found(types.GoFlagsConfig{}, "GOFLAGS=-tags=my_tag")).Should(ConsistOf("nested", "plain", "tagged"))
+					Ω(found(types.GoFlagsConfig{}, "GOEXPERIMENT=arenas")).Should(ConsistOf("nested", "plain", "experiment"))
+					Ω(found(types.GoFlagsConfig{}, "GOOS=plan9", "GOARCH=mips", "CGO_ENABLED=0")).Should(ConsistOf("nested", "plain", "platform"))
+				})
+
+				It("lets --tags override its GOFLAGS", func() {
+					Ω(found(types.GoFlagsConfig{Tags: "other_tag"}, "GOFLAGS=-tags=my_tag")).Should(ConsistOf("nested", "plain", "other"))
+				})
+
+				It("keeps every package when go refuses it", func() {
+					Ω(found(types.GoFlagsConfig{}, "GOEXPERIMENT=bogus")).Should(ConsistOf("nested", "plain", "tagged", "other", "experiment", "platform"))
+				})
+
+				It("finds race-tagged packages no differently than without it", func() {
+					writeFile("/raced", "raced_test.go", "//go:build race || msan || asan\n\npackage raced_test\n", 0666)
+					Ω(found(types.GoFlagsConfig{Race: true}, "X=1")).Should(ConsistOf("nested", "plain"))
+					Ω(found(types.GoFlagsConfig{Race: true})).Should(ConsistOf("nested", "plain"))
+				})
+
+				Context("when the go command is a stand-in", func() {
+					BeforeEach(func() {
+						if runtime.GOOS == "windows" {
+							Skip("the stand-in is a shell script")
+						}
+						writeFile("/bin", "go", "#!/bin/sh\necho \"$(basename \"$PWD\") $*\" >> \"$GO_TRACE\"\n[ -e refuse ] && exit 1\nprintf 'linux amd64 true\\n\\n\\ngo1.1 go9.99\\n'\n", 0777)
+						writeFile("/release", "release_test.go", "//go:build go9.99\n\npackage release_test\n", 0666)
+						GinkgoT().Setenv("PATH", filepath.Join(tmpDir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+						GinkgoT().Setenv("GO_TRACE", filepath.Join(tmpDir, "trace"))
+					})
+					trace := func() []string {
+						GinkgoHelper()
+						content, err := os.ReadFile(filepath.Join(tmpDir, "trace"))
+						Ω(err).ShouldNot(HaveOccurred())
+						return strings.Split(strings.TrimSpace(string(content)), "\n")
+					}
+
+					It("asks once, in the first directory it filters, with the flags that select files, and takes the release tags from the answer", func() {
+						Ω(found(types.GoFlagsConfig{Tags: "a,b", Mod: "mod", ModFile: "alt.mod", Compiler: "gc", Race: true, MSan: true, ASan: true}, "X=1")).Should(ConsistOf("nested", "plain", "release"))
+						Ω(trace()).Should(HaveLen(1))
+						Ω(trace()[0]).Should(HavePrefix("colonelmustard list "))
+						Ω(trace()[0]).Should(And(ContainSubstring(" --tags=a,b "), ContainSubstring(" --mod=mod "), ContainSubstring(" --modfile=alt.mod "), ContainSubstring(" --compiler=gc ")))
+						Ω(trace()[0]).ShouldNot(Or(ContainSubstring("race"), ContainSubstring("san")))
+					})
+
+					It("keeps a package where go refuses, and asks again in the next one", func() {
+						writeFile("/other", "refuse", "", 0666)
+						suites := FindSuites([]string{"other/...", "tagged/..."}, cliConf, NewPlanBuildConstraintFilter(types.GoFlagsConfig{}, BuildEnv{"X=1"}), false)
+						Ω(suites).Should(ConsistOf(HaveField("PackageName", "other"), HaveField("PackageName", "nested")))
+						Ω(trace()).Should(HaveExactElements(HavePrefix("other "), HavePrefix("nested ")))
+					})
+				})
 			})
 
 			It("keeps every package when there is no filter", func() {

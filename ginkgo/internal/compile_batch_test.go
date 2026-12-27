@@ -3,6 +3,7 @@ package internal_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	"github.com/onsi/ginkgo/v2/ginkgo/internal"
@@ -95,7 +96,7 @@ var _ = Describe("Batched compilation", func() {
 		const prefix = "github.com/onsi/ginkgo/v2/ginkgo/internal/_testdata/entrypoint/"
 
 		It("finds each suite's import path, binary name and entrypoint stamp", func() {
-			described, undescribed := internal.DescribeSuites(root, []string{dir("single"), dir("two_runspecs"), dir("tagged")}, types.GoFlagsConfig{}, false, false)
+			described, undescribed := internal.DescribeSuites(root, []string{dir("single"), dir("two_runspecs"), dir("tagged")}, types.GoFlagsConfig{}, nil, false, false)
 			Ω(undescribed).Should(BeEmpty())
 			Ω(described).Should(Equal([]internal.DescribedSuite{
 				{prefix + "single", "./ginkgo/internal/_testdata/entrypoint/single", "single.test", "-w -s -X github.com/onsi/ginkgo/v2/internal.SuiteEntrypoint=ginkgo-suite-entrypoint[TestSingle]", "TestSingle"},
@@ -105,24 +106,30 @@ var _ = Describe("Batched compilation", func() {
 		})
 
 		It("selects the test files with the build flags", func() {
-			described, _ := internal.DescribeSuites(root, []string{dir("tagged"), dir("tag_pair")}, types.GoFlagsConfig{Tags: "special,e2e"}, false, false)
+			described, _ := internal.DescribeSuites(root, []string{dir("tagged"), dir("tag_pair")}, types.GoFlagsConfig{Tags: "special,e2e"}, nil, false, false)
+			Ω(described[0].Entrypoint).Should(Equal(""))
+			Ω(described[1].Entrypoint).Should(Equal("TestE2E"))
+		})
+
+		It("selects the test files with a plan's build-env", func() {
+			described, _ := internal.DescribeSuites(root, []string{dir("tagged"), dir("tag_pair")}, types.GoFlagsConfig{}, internal.BuildEnv{"GOFLAGS=-tags=special,e2e"}, false, false)
 			Ω(described[0].Entrypoint).Should(Equal(""))
 			Ω(described[1].Entrypoint).Should(Equal("TestE2E"))
 		})
 
 		It("does not stamp when GOFLAGS sets -ldflags and nothing else would be passed", func() {
-			described, _ := internal.DescribeSuites(root, []string{dir("single"), dir("qualified")}, types.GoFlagsConfig{}, true, true)
+			described, _ := internal.DescribeSuites(root, []string{dir("single"), dir("qualified")}, types.GoFlagsConfig{}, nil, true, true)
 			Ω(described[0].LDFlags).Should(BeEmpty())
 			Ω(described[0].Entrypoint).Should(Equal("TestSingle"))
 		})
 
 		It("leaves the pattern=args -ldflags form unstamped", func() {
-			described, _ := internal.DescribeSuites(root, []string{dir("single"), dir("qualified")}, types.GoFlagsConfig{LDFlags: "all=-X a=b"}, false, false)
+			described, _ := internal.DescribeSuites(root, []string{dir("single"), dir("qualified")}, types.GoFlagsConfig{LDFlags: "all=-X a=b"}, nil, false, false)
 			Ω(described[0].LDFlags).Should(BeEmpty())
 		})
 
 		It("returns the suites go list cannot describe", func() {
-			described, undescribed := internal.DescribeSuites(root, []string{dir("single"), filepath.Join("..", "..", "..")}, types.GoFlagsConfig{}, false, false)
+			described, undescribed := internal.DescribeSuites(root, []string{dir("single"), filepath.Join("..", "..", "..")}, types.GoFlagsConfig{}, nil, false, false)
 			Ω(described).Should(HaveLen(1))
 			Ω(undescribed).Should(Equal([]string{filepath.Join("..", "..", "..")}))
 		})
@@ -149,6 +156,10 @@ var _ = Describe("Batched compilation", func() {
 		Entry("several patterned gcflags, asmflags and gccgoflags", types.GoFlagsConfig{GCFlags: []string{"regexp=-race=false", "image/...=-N -l"}, ASMFlags: []string{"a=-S", "b=-S"}, GCCGoFlags: []string{"a=-O2", "b=-O2"}}, "", true),
 		Entry("an unpatterned value after a patterned one in gcflags", types.GoFlagsConfig{GCFlags: []string{"all=-N", "-l"}}, "", false),
 		Entry("an unpatterned value before a patterned one in asmflags", types.GoFlagsConfig{ASMFlags: []string{"-S", "all=-S"}}, "", false),
+		Entry("an empty value, which never reaches go", types.GoFlagsConfig{GCFlags: []string{"all=-N", ""}}, "", true),
+		Entry("a blank value after a patterned one in gcflags", types.GoFlagsConfig{GCFlags: []string{"all=-N", " "}}, "", false),
+		Entry("an empty -gcflags after a patterned one in GOFLAGS", types.GoFlagsConfig{}, "-gcflags=all=-N -gcflags=", false),
+		Entry("blank ldflags, which need no pattern", types.GoFlagsConfig{LDFlags: " "}, "", true),
 		Entry("a relative pattern among gccgoflags", types.GoFlagsConfig{GCCGoFlags: []string{"all=-O2", "./a=-O2"}}, "", false),
 		Entry("-x in GOFLAGS", types.GoFlagsConfig{}, "-mod=mod -x", false),
 		Entry("-x=false in GOFLAGS", types.GoFlagsConfig{}, "-x=false", true),
@@ -189,6 +200,30 @@ var _ = Describe("Batched compilation", func() {
 		Entry("a ./ word in -gcflags", types.GoFlagsConfig{GCFlags: []string{"all=-trimpath ./src"}}, "", false),
 		Entry("a relative -importcfg in -gcflags", types.GoFlagsConfig{GCFlags: []string{"all=-importcfg=cfg"}}, "", false),
 		Entry("-X with a ./ value", types.GoFlagsConfig{LDFlags: "-X main.dir=./data"}, "", true),
+	)
+
+	DescribeTable("deciding whether to batch from the environment, which a plan's build-env overrides, and from Ginkgo's own switches, which it does not",
+		func(inherited []string, buildEnv internal.BuildEnv, expected bool) {
+			for _, name := range []string{"GOFLAGS", "GO111MODULE", "CGO_CFLAGS", "CGO_LDFLAGS", "GINKGO_COMPILE_BATCH", "GINKGO_GOBINARY"} {
+				GinkgoT().Setenv(name, "")
+			}
+			for _, pair := range inherited {
+				name, value, _ := strings.Cut(pair, "=")
+				GinkgoT().Setenv(name, value)
+			}
+			Ω(internal.CompilesInBatches(types.GoFlagsConfig{}, buildEnv)).Should(Equal(expected))
+		},
+		Entry("neither sets anything", nil, nil, true),
+		Entry("build-env sets a GOFLAGS that forbids a batch", nil, internal.BuildEnv{"GOFLAGS=-overlay=overlay.json"}, false),
+		Entry("build-env blanks a GOFLAGS that forbids a batch", []string{"GOFLAGS=-overlay=overlay.json"}, internal.BuildEnv{"GOFLAGS="}, true),
+		Entry("build-env leaves GOFLAGS alone", []string{"GOFLAGS=-overlay=overlay.json"}, internal.BuildEnv{"X=1"}, false),
+		Entry("build-env sets a relative CGO_LDFLAGS", nil, internal.BuildEnv{"CGO_LDFLAGS=-L../lib"}, false),
+		Entry("build-env replaces a relative CGO_CFLAGS", []string{"CGO_CFLAGS=-Iinclude"}, internal.BuildEnv{"CGO_CFLAGS=-O2"}, true),
+		Entry("build-env sets GO111MODULE=off", nil, internal.BuildEnv{"GO111MODULE=off"}, false),
+		Entry("build-env replaces GO111MODULE=off", []string{"GO111MODULE=off"}, internal.BuildEnv{"GO111MODULE=on"}, true),
+		Entry("GINKGO_COMPILE_BATCH in build-env", nil, internal.BuildEnv{"GINKGO_COMPILE_BATCH=0"}, true),
+		Entry("GINKGO_COMPILE_BATCH in the CLI's environment", []string{"GINKGO_COMPILE_BATCH=0"}, internal.BuildEnv{"GINKGO_COMPILE_BATCH=1"}, false),
+		Entry("GINKGO_GOBINARY in build-env", nil, internal.BuildEnv{"GINKGO_GOBINARY=mygo"}, true),
 	)
 
 	DescribeTable("deciding whether the cgo flags allow a batch",
@@ -314,7 +349,7 @@ var _ = Describe("Compiling suites one at a time", func() {
 
 		opc := internal.NewOrderedParallelCompiler(2)
 		opc.StopOnClose(interrupted)
-		opc.StartCompiling(suites, types.GoFlagsConfig{O: GinkgoT().TempDir()}, false, GinkgoWriter)
+		opc.StartCompiling(suites, types.GoFlagsConfig{O: GinkgoT().TempDir()}, nil, false, GinkgoWriter)
 		for range suites[:2] {
 			_, suite := opc.Next()
 			Ω(suite.State).Should(Equal(internal.TestSuiteStateFailedToCompile))

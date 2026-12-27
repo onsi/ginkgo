@@ -25,6 +25,8 @@ type Resolved struct {
 	// Layers are the flags set at plan level, the root of the extends chain first
 	Layers  []planlayers.Layer
 	Entries []Entry
+	// BuildEnv is the environment for compiling the plan's suites, as KEY=VALUE pairs in key order
+	BuildEnv []string
 	// NoPanel is set when the plan, or the nearest plan it extends that says, sets panel to false
 	NoPanel bool
 }
@@ -72,7 +74,7 @@ func (f *File) Resolve(name string) (*Resolved, error) {
 	slices.Reverse(chain)
 
 	resolved := &Resolved{Name: name, Dir: f.Dir}
-	env := map[string]string{}
+	env, buildEnv := map[string]string{}, map[string]string{}
 	var run []entry
 	for _, link := range chain {
 		c := f.plans[link]
@@ -86,6 +88,7 @@ func (f *File) Resolve(name string) (*Resolved, error) {
 			resolved.NoPanel = !*c.panel
 		}
 		env = overlay(envKeysAreCaseInsensitive, env, c.env)
+		buildEnv = overlay(envKeysAreCaseInsensitive, buildEnv, c.buildEnv)
 		if c.flags != nil {
 			layer := planlayers.Layer{Name: fmt.Sprintf("plan %q", link), Args: c.flags.args}
 			if err := checkFlags(c.flags.pos, layer); err != nil {
@@ -113,11 +116,9 @@ func (f *File) Resolve(name string) (*Resolved, error) {
 				return nil, err
 			}
 		}
-		merged := overlay(envKeysAreCaseInsensitive, env, e.env)
-		for _, key := range sortedKeys(merged) {
-			out.Env = append(out.Env, key+"="+merged[key])
-		}
+		out.Env = envPairs(overlay(envKeysAreCaseInsensitive, env, e.env))
 	}
+	resolved.BuildEnv = envPairs(buildEnv)
 	return resolved, nil
 }
 
@@ -139,6 +140,14 @@ func overlay(caseInsensitive bool, layers ...map[string]string) map[string]strin
 		}
 	}
 	return merged
+}
+
+func envPairs(env map[string]string) []string {
+	var pairs []string
+	for _, key := range sortedKeys(env) {
+		pairs = append(pairs, key+"="+env[key])
+	}
+	return pairs
 }
 
 func sortedKeys(m map[string]string) []string {

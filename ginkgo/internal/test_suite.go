@@ -386,10 +386,33 @@ func NewBuildConstraintFilter(tags string) BuildConstraintFilter {
 			ctx := BuildContextForTags(tags)
 			buildContext = &ctx
 		}
-		pkg, err := buildContext.ImportDir(dir, 0)
-		var noGoError *build.NoGoError
-		return errors.As(err, &noGoError) && len(pkg.IgnoredGoFiles) > 0
+		return excludesPackage(*buildContext, dir)
 	}
+}
+
+// NewPlanBuildConstraintFilter returns a filter for a plan's go flags and build-env.
+func NewPlanBuildConstraintFilter(goFlagsConfig types.GoFlagsConfig, buildEnv BuildEnv) BuildConstraintFilter {
+	if len(buildEnv) == 0 {
+		return NewBuildConstraintFilter(goFlagsConfig.Tags)
+	}
+	var buildContext *build.Context
+	return func(dir string) bool {
+		if buildContext == nil {
+			ctx, ok := buildContextForBuildEnv(dir, goFlagsConfig, buildEnv)
+			if !ok {
+				// compiling the package reports why go refuses
+				return false
+			}
+			buildContext = &ctx
+		}
+		return excludesPackage(*buildContext, dir)
+	}
+}
+
+func excludesPackage(buildContext build.Context, dir string) bool {
+	pkg, err := buildContext.ImportDir(dir, 0)
+	var noGoError *build.NoGoError
+	return errors.As(err, &noGoError) && len(pkg.IgnoredGoFiles) > 0
 }
 
 func suitesInDir(dir string, recurse bool, excluded BuildConstraintFilter) TestSuites {

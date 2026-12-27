@@ -27,7 +27,7 @@
         "extends": {
           "type": "string",
           "minLength": 1,
-          "description": "The name of one parent plan.  Chains are allowed; a cycle or an unknown parent is an error.  max-procs and run replace the parent's when given and are otherwise inherited whole.  flags layer, the parent's first and then this plan's: for any one flag, the last layer that sets it wins, and a list flag is replaced whole.  env merges, with this plan's keys winning."
+          "description": "The name of one parent plan.  Chains are allowed; a cycle or an unknown parent is an error.  max-procs and run replace the parent's when given and are otherwise inherited whole.  flags layer, the parent's first and then this plan's: for any one flag, the last layer that sets it wins, and a list flag is replaced whole.  env and build-env merge, with this plan's keys winning."
         },
         "max-procs": {
           "type": "integer",
@@ -37,6 +37,10 @@
         },
         "flags": {"$ref": "#/$defs/flags"},
         "env": {"$ref": "#/$defs/env"},
+        "build-env": {
+          "$ref": "#/$defs/env",
+          "description": "Environment variables for the go commands that find, describe and compile the plan's suites, such as {\"CGO_ENABLED\": \"0\"} or {\"GOFLAGS\": \"-tags=e2e\"}, added to the inherited environment.  Each replaces an inherited variable whole, GOFLAGS included.  PATH does not choose which go runs: use GOTOOLCHAIN, or PATH in the shell.  They never reach the suites, an --exec wrapper or an --after-run-hook.  A plan's suites are compiled together, so an entry cannot set it.  Ginkgo's own variables, such as GINKGO_COMPILE_BATCH, have no effect here."
+        },
         "panel": {
           "type": "boolean",
           "default": true,
@@ -92,7 +96,7 @@
     },
     "env": {
       "type": "object",
-      "description": "Environment variables for the suite's processes (the spec processes and any --exec wrapper), added to the inherited environment.  They never reach compilation or the ginkgo CLI itself.",
+      "description": "Environment variables for the suite's processes (the spec processes and any --exec wrapper), added to the inherited environment.  They never reach compilation, which a plan's build-env is for, or the ginkgo CLI itself.",
       "additionalProperties": {"type": "string"},
       "propertyNames": {"minLength": 1, "pattern": "^[^=]+$"}
     }
