@@ -434,12 +434,13 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 		suite.State = TestSuiteStateFailed
 	}
 
-	reportProcessFailures := false
+	reportProcessFailures, reportUncapturedRaces := false, false
 	procNeverReachedRunSpecs := false
 	select {
 	case <-server.GetSuiteDone():
 		// SuiteDidEnd records the result before the server closes this channel.
 		reportProcessFailures = reporter.suiteSucceeded && !passed
+		reportUncapturedRaces = !reportProcessFailures
 		fmt.Fprintln(run.out.Stdout, "")
 	default:
 		// every process has exited, so any process that was going to report back already has
@@ -489,6 +490,11 @@ func runParallel(suite TestSuite, execPrefix []string, run suiteRun, ginkgoConfi
 				continue
 			}
 			fmt.Fprintf(run.out.Stderr, "Parallel process %d returned %s after Ginkgo reported a successful suite.\n%s", proc, procs[proc-1].exitResult, output)
+			continue
+		}
+		if reportUncapturedRaces && !procs[proc-1].passed && strings.Contains(output, "WARNING: DATA RACE") {
+			// a process's output reaches the user only here when the race happened outside of a spec, or with output interception off
+			fmt.Fprintf(run.out.Stderr, "Parallel process %d detected a data race.\n%s", proc, output)
 			continue
 		}
 		if strings.Contains(output, "deprecated Ginkgo functionality") {

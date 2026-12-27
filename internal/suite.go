@@ -32,6 +32,8 @@ const (
 
 const ProgressReporterDeadline = 5 * time.Second
 
+const dataRaceFailureReason = "Data race detected"
+
 type Suite struct {
 	tree               *TreeNode
 	topLevelContainers Nodes
@@ -79,6 +81,16 @@ type Suite struct {
 
 	currentByStep types.SpecEvent
 	timelineOrder int
+
+	raceErrors func() int
+	racesSeen  int
+	// whether any node has run since willRun: only then can the current spec or suite node be blamed for a race
+	currentSpecRanNode bool
+	// whether the current spec or suite node carries a race, and whether nothing else has failed it
+	currentSpecRaced            bool
+	currentSpecOnlyFailedByRace bool
+	// true once something other than a data race has failed the suite
+	failedNotByRace bool
 
 	/*
 		We don't need to lock around all operations.  Just those that *could* happen concurrently.
@@ -148,6 +160,8 @@ func (suite *Suite) BuildTree() error {
 	// During PhaseBuildTopLevel, the top level containers are stored in suite.topLevelCotainers and entered
 	// We now enter PhaseBuildTree where these top level containers are entered and added to the spec tree
 	suite.phase = PhaseBuildTree
+	suite.raceErrors = raceErrors
+	suite.racesSeen = suite.raceErrors()
 	for _, topLevelContainer := range suite.topLevelContainers {
 		err := suite.PushNode(topLevelContainer)
 		if err != nil {
@@ -774,6 +788,8 @@ func (suite *Suite) isRunningInParallel() bool {
 
 // willRun announces that the current spec or suite node is about to run.  It must be followed by exactly one processCurrentSpecReport.
 func (suite *Suite) willRun() {
+	suite.failSuiteIfRaced()
+	suite.currentSpecRanNode, suite.currentSpecRaced, suite.currentSpecOnlyFailedByRace = false, false, false
 	suite.selectiveLock.Lock()
 	suite.resetCapturedOutput()
 	report := suite.currentSpecReport
@@ -796,6 +812,7 @@ func (suite *Suite) willRun() {
 }
 
 func (suite *Suite) processCurrentSpecReport() {
+	suite.failCurrentSpecIfRaced()
 	suite.selectiveLock.Lock()
 	suite.currentSpecReport = suite.withTimelineInCapturedOutput(suite.currentSpecReport, suite.capturedGinkgoWriterOutput)
 	report := suite.currentSpecReport
@@ -808,6 +825,7 @@ func (suite *Suite) processCurrentSpecReport() {
 
 	if report.State.Is(types.SpecStateFailureStates) {
 		suite.report.SuiteSucceeded = false
+		suite.failedNotByRace = suite.failedNotByRace || !suite.currentSpecOnlyFailedByRace
 		if suite.config.FailFast || report.State.Is(types.SpecStateAborted) {
 			suite.skipAll = true
 			if suite.isRunningInParallel() {
@@ -815,6 +833,70 @@ func (suite *Suite) processCurrentSpecReport() {
 			}
 		}
 	}
+}
+
+func (suite *Suite) hasNewRaces() bool {
+	races := suite.raceErrors()
+	raced := races > suite.racesSeen
+	suite.racesSeen = races
+	return raced
+}
+
+// failSuiteIfRaced fails the suite for races counted while no spec or suite node was there to blame
+func (suite *Suite) failSuiteIfRaced() {
+	if suite.hasNewRaces() {
+		suite.failSuiteForRace()
+	}
+}
+
+func (suite *Suite) failSuiteForRace() {
+	suite.report.SuiteSucceeded = false
+	if !slices.Contains(suite.report.SpecialSuiteFailureReasons, dataRaceFailureReason) {
+		suite.report.SpecialSuiteFailureReasons = append(suite.report.SpecialSuiteFailureReasons, dataRaceFailureReason)
+	}
+}
+
+// failCurrentSpecIfRaced fails the current spec or suite node, once, for races counted since willRun
+func (suite *Suite) failCurrentSpecIfRaced() {
+	if !suite.hasNewRaces() || suite.currentSpecRaced {
+		return
+	}
+	if !suite.currentSpecRanNode {
+		suite.failSuiteForRace()
+		return
+	}
+	suite.currentSpecRaced = true
+
+	// what the writer holds has been captured by now, and the failure's place in the timeline would count it twice
+	suite.writer.Truncate()
+	leafNode := Node{NodeType: suite.currentSpecReport.LeafNodeType, CodeLocation: suite.currentSpecReport.LeafNodeLocation}
+	failure := suite.failureForLeafNodeWithMessage(leafNode, "Data race detected.  See the race detector's report for the goroutines involved.")
+
+	if suite.currentSpecReport.State.Is(types.SpecStateFailureStates) {
+		suite.currentSpecReport.AdditionalFailures = append(suite.currentSpecReport.AdditionalFailures, types.AdditionalFailure{State: types.SpecStateFailed, Failure: failure})
+	} else {
+		if suite.currentSpecReport.State.Is(types.SpecStateSkipped) && suite.currentSpecReport.Failure.Message != "" {
+			suite.keepSkipReason(suite.currentSpecReport.Failure)
+		}
+		suite.currentSpecOnlyFailedByRace = true
+		suite.currentSpecReport.State, suite.currentSpecReport.Failure = types.SpecStateFailed, failure
+	}
+	suite.reporter.EmitFailure(types.SpecStateFailed, failure)
+}
+
+// keepSkipReason records why the current spec was skipped as a report entry, when a data race or a failure
+// in the teardown of an Ordered container's scope replaces the skip as the spec's outcome
+func (suite *Suite) keepSkipReason(skip types.Failure) {
+	entry, err := NewReportEntry("Skipped", skip.Location, types.ReportEntryVisibilityFailureOrVerbose, skip.Message)
+	if err != nil {
+		return
+	}
+	// placed in the timeline where the skip happened, before the failure that replaced it
+	entry.TimelineLocation, entry.Time = skip.TimelineLocation, skip.TimelineLocation.Time
+	suite.selectiveLock.Lock()
+	suite.currentSpecReport.ReportEntries = append(suite.currentSpecReport.ReportEntries, entry)
+	suite.selectiveLock.Unlock()
+	suite.reporter.EmitReportEntry(entry)
 }
 
 func (suite *Suite) runSpecs(description string, suiteLabels Labels, suiteSemVerConstraints SemVerConstraints, suiteComponentSemVerConstraints ComponentSemVerConstraints, suitePath string, hasProgrammaticFocus bool, specs Specs) bool {
@@ -847,12 +929,13 @@ func (suite *Suite) runSpecs(description string, suiteLabels Labels, suiteSemVer
 
 	suite.runReportSuiteNodesIfNeedBe(types.NodeTypeReportBeforeSuite)
 
-	ranBeforeSuite := suite.report.SuiteSucceeded
-	if suite.report.SuiteSucceeded {
+	ranBeforeSuite := !suite.failedNotByRace && !suite.skipAll
+	if ranBeforeSuite {
 		suite.runBeforeSuite(numSpecsThatWillBeRun)
 	}
 
-	if suite.report.SuiteSucceeded {
+	// a race in BeforeSuite fails the suite but doesn't stop the specs: the setup itself worked, and the specs may have more to report
+	if ranBeforeSuite && !suite.failedNotByRace {
 		groupedSpecIndices, serialGroupedSpecIndices := OrderSpecs(specs, suite.config)
 		nextIndex := MakeIncrementingIndexCounter()
 		if suite.isRunningInParallel() {
@@ -917,6 +1000,7 @@ func (suite *Suite) runSpecs(description string, suiteLabels Labels, suiteSemVer
 
 	suite.runReportSuiteNodesIfNeedBe(types.NodeTypeReportAfterSuite)
 	suite.waitForLateCalls()
+	suite.failSuiteIfRaced()
 	suite.reporter.SuiteDidEnd(suite.report)
 	if suite.isRunningInParallel() {
 		suite.client.PostSuiteDidEnd(suite.report)
@@ -1019,7 +1103,13 @@ func (suite *Suite) reportEach(spec Spec, nodeType types.NodeType) {
 
 		// If the spec is not in a failure state (i.e. it's Passed/Skipped/Pending) and the reporter has failed, override the state.
 		// Also, if the reporter is every aborted - always override the state to propagate the abort
-		if (!suite.currentSpecReport.State.Is(types.SpecStateFailureStates) && state.Is(types.SpecStateFailureStates)) || state.Is(types.SpecStateAborted) {
+		// A failure that is only a race gives way to the reporter's, and stays as an additional failure
+		specFailed := suite.currentSpecReport.State.Is(types.SpecStateFailureStates) && !suite.currentSpecOnlyFailedByRace
+		if (!specFailed && state.Is(types.SpecStateFailureStates)) || state.Is(types.SpecStateAborted) {
+			if suite.currentSpecOnlyFailedByRace {
+				suite.currentSpecReport.AdditionalFailures = append(suite.currentSpecReport.AdditionalFailures, types.AdditionalFailure{State: suite.currentSpecReport.State, Failure: suite.currentSpecReport.Failure})
+				suite.currentSpecOnlyFailedByRace = false
+			}
 			suite.currentSpecReport.State = state
 			suite.currentSpecReport.Failure = failure
 		}
@@ -1159,6 +1249,7 @@ func (suite *Suite) runReportSuiteNodesIfNeedBe(nodeType types.NodeType) {
 		state, err := suite.client.BlockUntilReportBeforeSuiteCompleted()
 		if err != nil || state.Is(types.SpecStateFailed) {
 			suite.report.SuiteSucceeded = false
+			suite.failedNotByRace = true
 		}
 		return
 	}
@@ -1181,7 +1272,7 @@ func (suite *Suite) runReportSuiteNodesIfNeedBe(nodeType types.NodeType) {
 
 	// if we're running ReportBeforeSuite and we're running in parallel - we shuld tell the other procs that we're done
 	if nodeType.Is(types.NodeTypeReportBeforeSuite) && suite.isRunningInParallel() && len(nodes) > 0 {
-		if suite.report.SuiteSucceeded {
+		if !suite.failedNotByRace && !suite.skipAll {
 			suite.client.PostReportBeforeSuiteCompleted(types.SpecStatePassed)
 		} else {
 			suite.client.PostReportBeforeSuiteCompleted(types.SpecStateFailed)
@@ -1299,6 +1390,7 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (ret
 		return types.SpecStateSkipped, types.Failure{}
 	}
 
+	suite.currentSpecRanNode = true
 	suite.selectiveLock.Lock()
 	suite.currentNode = node
 	suite.currentNodeStartTime = time.Now()

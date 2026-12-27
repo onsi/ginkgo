@@ -3,6 +3,7 @@
 ### Features
 
 ### Fixes
+- Under `--race`, a spec that races is now reported as failed, in the console and in every report.  It used to be reported as passed, in a suite that succeeded, though the run exited 1.  A race that can't be blamed on a spec or a suite node fails the suite with the reason `Data race detected`.
 
 ### Maintenance
 
