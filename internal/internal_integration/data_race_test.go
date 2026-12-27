@@ -1,6 +1,7 @@
 package internal_integration_test
 
 import (
+	"sync"
 	"sync/atomic"
 	"time"
 	_ "unsafe"
@@ -28,6 +29,28 @@ func (c racingClient) PostSpecWillRun(spec parallel_support.SpecWillRun) {
 		c.onWillRun()
 	}
 	c.Client.PostSpecWillRun(spec)
+}
+
+// lateProc1Client holds process 1 back at the start of its suite until another process has aborted
+type lateProc1Client struct {
+	parallel_support.Client
+}
+
+func (c lateProc1Client) PostSuiteWillBegin(report types.Report, specIdentities []string) error {
+	err := c.Client.PostSuiteWillBegin(report, specIdentities)
+	if report.SuiteConfig.ParallelProcess == 1 {
+		waitForAbort(c.Client)
+	}
+	return err
+}
+
+func waitForAbort(client parallel_support.Client) bool {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if client.ShouldAbort() {
+			return true
+		}
+	}
+	return false
 }
 
 func (c racingClient) PostDidRun(report types.SpecReport) error {
@@ -147,22 +170,34 @@ var _ = Describe("Data races", func() {
 		Ω(reporter.Did.Find("A")).Should(HaveKeptSkipReason("not today"))
 	})
 
-	DescribeTable("reaches its verdict without racing with a goroutine that asks for the current spec's report", func(body func()) {
+	DescribeTable("reaches its verdict without racing with a goroutine that asks for the current spec's report", func(expected string, body func(), reportAfterEach ...func()) {
 		var report types.SpecReport
-		var asked chan struct{}
+		var stopAsking func()
 		specDone := false
 		raceErrors = func() int {
-			if specDone && asked == nil {
-				// the first look at the count after the spec ran: the verdict follows it, without waiting for this goroutine
-				asked = make(chan struct{})
+			if stopAsking != nil {
+				// the second look, once the verdict is in
+				stopAsking()
+			} else if specDone {
+				// the first look after the spec ran: the verdict follows it
+				stop, stopped := make(chan struct{}), make(chan struct{})
 				go func() {
-					defer close(asked)
-					time.Sleep(50 * time.Millisecond)
-					report = CurrentSpecReport()
+					defer close(stopped)
+					for {
+						report = CurrentSpecReport()
+						select {
+						case <-stop:
+							return
+						default:
+						}
+					}
 				}()
-			} else if asked != nil {
-				// the second look: until it returns, the runner takes no lock that would order the verdict before the goroutine's read
-				<-asked
+				stopAsking = sync.OnceFunc(func() {
+					// the runner holds no lock here, so without one around the verdict nothing orders it before these reads
+					time.Sleep(50 * time.Millisecond)
+					close(stop)
+					<-stopped
+				})
 			}
 			return int(races.Load())
 		}
@@ -172,13 +207,17 @@ var _ = Describe("Data races", func() {
 				race()
 				body()
 			})
+			for _, body := range reportAfterEach {
+				ReportAfterEach(func(_ SpecReport) { body() })
+			}
 		})
-		Ω(asked).Should(BeClosed())
-		Ω(report.Failed()).Should(BeTrue())
-		Ω(reporter.Did.Find("A").Failed()).Should(BeTrue())
+		Ω(stopAsking).ShouldNot(BeNil())
+		Ω(report).Should(HaveFailed(expected))
+		Ω(reporter.Did.Find("A")).Should(HaveFailed(expected))
 	},
-		Entry("when the race is the spec's only failure", func() {}),
-		Entry("when the spec failed too", func() { F("boom") }),
+		Entry("when the race is the spec's only failure", message, func() {}),
+		Entry("when the spec failed too", "boom", func() { F("boom") }),
+		Entry("when a ReportAfterEach then fails", "reporter failed", func() {}, func() { F("reporter failed") }),
 	)
 
 	Describe("with several attempts", func() {
@@ -502,8 +541,11 @@ var _ = Describe("Data races", func() {
 		var aggregated types.Report
 
 		// each process has a race count of its own, as real ones do
-		runInParallel := func(fixture func(proc int, race func())) {
+		runInParallel := func(fixture func(proc int, race func()), wrapClient ...func(parallel_support.Client) parallel_support.Client) {
 			SetUpForParallelWithAllProcs(2)
+			for _, wrap := range wrapClient {
+				client = wrap(client)
+			}
 			aggregated = types.Report{}
 			success = RunFixtureInParallel("data races", func(proc int) {
 				count := &atomic.Int64{}
@@ -585,6 +627,50 @@ var _ = Describe("Data races", func() {
 			Ω(rt).Should(HaveTrackedNothing())
 			Ω(success).Should(BeFalse())
 			Ω(aggregated.SpecialSuiteFailureReasons).Should(ConsistOf(suiteReason, "Interrupted by Other Ginkgo Process"))
+		})
+
+		Context("when process 2 races in its tree with --fail-fast", func() {
+			var reportBeforeSuite func()
+
+			fixture := func(proc int, race func()) {
+				Describe("container", func() {
+					if proc == 2 {
+						race()
+					}
+					It("A", rt.T("A"))
+				})
+				ReportBeforeSuite(func(_ Report) { rt.T("RBS", reportBeforeSuite)() })
+				BeforeSuite(rt.T("BS"))
+			}
+
+			BeforeEach(func() {
+				conf.FailFast = true
+			})
+
+			It("aborts while process 1's ReportBeforeSuite is still running, so that nothing follows it but reports", func() {
+				aborted := false
+				reportBeforeSuite = func() { aborted = waitForAbort(client) }
+				runInParallel(fixture)
+				Ω(aborted).Should(BeTrue())
+				Ω(rt).Should(HaveTracked("RBS"))
+				Ω(success).Should(BeFalse())
+				Ω(Reports(aggregated.SpecReports).FindByLeafNodeType(types.NodeTypeReportBeforeSuite)).Should(HavePassed())
+				Ω(aggregated.SpecialSuiteFailureReasons).Should(ConsistOf(suiteReason, "Interrupted by Other Ginkgo Process"))
+			})
+
+			It("lets a ReportBeforeSuite that starts after the abort run for longer than the grace period", func() {
+				conf.GracePeriod = 500 * time.Millisecond
+				abortedFirst := false
+				reportBeforeSuite = func() {
+					abortedFirst = client.ShouldAbort()
+					time.Sleep(time.Second)
+				}
+				runInParallel(fixture, func(c parallel_support.Client) parallel_support.Client { return lateProc1Client{c} })
+				Ω(abortedFirst).Should(BeTrue())
+				Ω(rt).Should(HaveTracked("RBS"))
+				Ω(success).Should(BeFalse())
+				Ω(Reports(aggregated.SpecReports).FindByLeafNodeType(types.NodeTypeReportBeforeSuite)).Should(HavePassed())
+			})
 		})
 
 		It("does not tell the other processes that ReportBeforeSuite or SynchronizedBeforeSuite failed", func() {

@@ -936,6 +936,8 @@ func (suite *Suite) runSpecs(description string, suiteLabels Labels, suiteSemVer
 	}
 
 	suite.report.SuiteSucceeded = true
+	// checked before the other processes wait for process 1's ReportBeforeSuite, which would hold back an abort
+	suite.failSuiteIfRaced()
 
 	suite.runReportSuiteNodesIfNeedBe(types.NodeTypeReportBeforeSuite)
 
@@ -1123,12 +1125,14 @@ func (suite *Suite) reportEach(spec Spec, nodeType types.NodeType) {
 		// A failure that is only a race gives way to the reporter's, and stays as an additional failure
 		specFailed := suite.currentSpecReport.State.Is(types.SpecStateFailureStates) && !suite.currentSpecOnlyFailedByRace
 		if (!specFailed && state.Is(types.SpecStateFailureStates)) || state.Is(types.SpecStateAborted) {
+			suite.selectiveLock.Lock()
 			if suite.currentSpecOnlyFailedByRace {
 				suite.currentSpecReport.AdditionalFailures = append(suite.currentSpecReport.AdditionalFailures, types.AdditionalFailure{State: suite.currentSpecReport.State, Failure: suite.currentSpecReport.Failure})
 				suite.currentSpecOnlyFailedByRace = false
 			}
 			suite.currentSpecReport.State = state
 			suite.currentSpecReport.Failure = failure
+			suite.selectiveLock.Unlock()
 		}
 		suite.captureOutput()
 	}
@@ -1460,7 +1464,9 @@ func (suite *Suite) runNode(node Node, specDeadline time.Time, text string) (ret
 		deadline = now.Add(node.NodeTimeout)
 		timeoutInPlay = "node"
 	}
-	if (!deadline.IsZero() && deadline.Before(now)) || interruptStatus.Interrupted() {
+	// an abort that beats ReportBeforeSuite to its start leaves it all the time it needs, as one that arrives while it runs does
+	abortedBeforeReport := node.NodeType.Is(types.NodeTypeReportBeforeSuite) && interruptStatus.Cause == interrupt_handler.InterruptCauseAbortByOtherProcess
+	if (!deadline.IsZero() && deadline.Before(now)) || (interruptStatus.Interrupted() && !abortedBeforeReport) {
 		// we're out of time already.  let's wait for a NodeTimeout if we have it, or GracePeriod if we don't
 		if node.NodeTimeout > 0 {
 			deadline = now.Add(node.NodeTimeout)
