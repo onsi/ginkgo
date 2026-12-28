@@ -58,8 +58,8 @@ This function sets the `Skip` property on specs by applying Ginkgo's focus polic
 *Note:* specs with pending nodes are Skipped when created by NewSpec.
 */
 func ApplyFocusToSpecs(specs Specs, description string, suiteLabels Labels, suiteSemVerConstraints SemVerConstraints, suiteComponentSemVerConstraints ComponentSemVerConstraints, suiteConfig types.SuiteConfig) (Specs, bool) {
-	focusString := strings.Join(suiteConfig.FocusStrings, "|")
-	skipString := strings.Join(suiteConfig.SkipStrings, "|")
+	focusString := joinTextFilters(suiteConfig.FocusStrings)
+	skipString := joinTextFilters(suiteConfig.SkipStrings)
 
 	type SkipCheck func(spec Spec) bool
 
@@ -146,6 +146,17 @@ func ApplyFocusToSpecs(specs Specs, description string, suiteLabels Labels, suit
 	}
 
 	return processedSpecs, hasProgrammaticFocus
+}
+
+// joinTextFilters ORs the filters together.  Empty filters are ignored: ORed with the others, an empty one would match every spec.
+func joinTextFilters(filters []string) string {
+	nonEmpty := []string{}
+	for _, filter := range filters {
+		if filter != "" {
+			nonEmpty = append(nonEmpty, filter)
+		}
+	}
+	return strings.Join(nonEmpty, "|")
 }
 
 // A single-line filter resolves to the nearest node of any type declared at or above the line, separately in each file it matches.
