@@ -181,6 +181,19 @@ var _ = Describe("Focus", func() {
 				})
 			})
 
+			DescribeTable("ignores empty focus and skip strings", func(focus []string, skip []string, expected []bool) {
+				conf.FocusStrings = focus
+				conf.SkipStrings = skip
+				specs, _ := internal.ApplyFocusToSpecs(specs, description, suiteLabels, suiteSemVerConstraints, suiteComponentSemVerConstraints, conf)
+				Ω(harvestSkips(specs)).Should(Equal(expected))
+			},
+				Entry("an empty focus string after another", []string{"red", ""}, nil, []bool{true, true, false, true, true, true, true}),
+				Entry("an empty focus string before another", []string{"", "red"}, nil, []bool{true, true, false, true, true, true, true}),
+				Entry("an empty skip string after another", nil, []string{"red", ""}, []bool{false, false, true, false, true, false, false}),
+				Entry("an empty skip string before another", nil, []string{"", "red"}, []bool{false, false, true, false, true, false, false}),
+				Entry("only empty strings", []string{"", ""}, []string{"", ""}, []bool{false, false, false, false, true, false, false}),
+			)
+
 			Context("when there are skip strings configured", func() {
 				BeforeEach(func() {
 					conf.SkipStrings = []string{"blue [dD]ragon", "red dragon"}
