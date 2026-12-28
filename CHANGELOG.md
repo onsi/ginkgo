@@ -3,6 +3,7 @@
 ### Features
 
 ### Fixes
+- Empty `--focus` and `--skip` values are ignored when given beside others.  `--skip=slow --skip=` used to skip every spec and exit 0, and `--focus=slow --focus=` used to run every spec.  Thanks @eduardo-afonsojr! (#1742, #1743)
 
 ### Maintenance
 
