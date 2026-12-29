@@ -4,6 +4,7 @@
 
 ### Fixes
 - Empty `--focus` and `--skip` values are ignored when given beside others.  `--skip=slow --skip=` used to skip every spec and exit 0, and `--focus=slow --focus=` used to run every spec.  Thanks @eduardo-afonsojr! (#1742, #1743)
+- Ginkgo can be used with any Go 1.26 release again: its `go.mod` asks for Go 1.26.0 instead of 1.26.7.  Ginkgo now requires Gomega v1.47.7, so update the two together.  Thanks @ldez! (#1744)
 
 ### Maintenance
 

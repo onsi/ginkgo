@@ -1,6 +1,6 @@
 module github.com/onsi/ginkgo/v2
 
-go 1.26.7
+go 1.26.0
 
 require (
 	github.com/Masterminds/semver/v3 v3.5.0
@@ -10,7 +10,7 @@ require (
 	github.com/google/pprof v0.0.0-20261226191747-6a9d7e0fa8d5
 	github.com/joshdk/go-junit v1.0.0
 	github.com/mfridman/tparse v0.20.1
-	github.com/onsi/gomega v1.47.6
+	github.com/onsi/gomega v1.47.7
 	golang.org/x/sys v0.51.0
 	golang.org/x/tools v0.54.0
 )
