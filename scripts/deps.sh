@@ -263,6 +263,23 @@ check_config() {
   [ "$ok" = 1 ] && echo "  every configured entry matches something"
 }
 
+# A release between the held one and the latest can fit when the latest doesn't.
+# For sort -V, "-" becomes "~", which places a prerelease below its release.
+check_hold_move() { # check_hold_move dir module held minor
+  local dir=$1 p=$2 cur=$3 want=$4 versions v gomod need why
+  versions=$(cd "$ROOT/$dir" && go list -m -versions -f '{{join .Versions " "}}' "$p" 2>/dev/null) || { problem "could not list the releases of $p"; return 0; }
+  while read -r v; do
+    [[ $v == *-* && $cur != *-* ]] && continue
+    gomod=$(cd "$ROOT/$dir" && go list -m -f '{{.GoMod}}' "$p@$v" 2>/dev/null)
+    [ -n "$gomod" ] || { problem "could not tell whether $p@$v fits go $want.0"; return 0; }
+    need=$(gomod_go "$gomod")
+    [ -z "$need" ] || go_fits "$need" "$want" || continue
+    why="has no go line, so it"; [ -z "$need" ] || why="needs go $need, which"
+    problem "can move the hold on $p from $cur to $v: $v $why fits go $want.0"
+    return 0
+  done < <(printf '%s\n' "$cur" $versions | sed 's/-/~/' | sort -rV | awk -v cur="$cur" '{ sub(/~/, "-") } $0 == cur { exit } 1')
+}
+
 # Reports a held module in a module's build list, direct or not, and flags a hold that is no longer needed.
 check_held() { # check_held dir module minor
   local dir=$1 p=$2 want=$3 out cur lat need gomod
@@ -275,7 +292,10 @@ check_held() { # check_held dir module minor
   need=""; [ -n "$gomod" ] && need=$(gomod_go "$gomod")
   if [ -z "$need" ] || [ -z "$want" ]; then problem "could not tell whether $p@$lat fits go $want.0"
   elif go_fits "$need" "$want"; then problem "can drop the hold on $p: $lat needs go $need, which fits go $want.0"
-  else echo "  held: $p $cur (latest $lat needs go $need, above go $want.0): $HELD_REASON"; fi
+  else
+    echo "  held: $p $cur (latest $lat needs go $need, above go $want.0): $HELD_REASON"
+    check_hold_move "$dir" "$p" "$cur" "$want"
+  fi
 }
 
 cmd_check() {
