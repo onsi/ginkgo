@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"math/big"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -99,6 +100,12 @@ var _ = Describe("ReportEntries", func() {
 			Ω(fails.ReportEntries[5].Name).Should(Equal("fails-never-see-report"))
 			Ω(fails.ReportEntries[5].GetRawValue()).Should(Equal(float64(6)))
 			Ω(fails.ReportEntries[5].StringRepresentation()).Should(Equal("6"))
+
+			awkward := reports.Find("adds values that are awkward to encode as JSON")
+			Ω(awkward.State).Should(Equal(types.SpecStatePassed))
+			Ω(awkward.ReportEntries).Should(HaveLen(2))
+			Ω(awkward.ReportEntries[0].GetRawValue()).Should(Equal("NaN"))
+			Ω(awkward.ReportEntries[1].Value.AsJSON).Should(Equal(new(big.Int).Lsh(big.NewInt(1), 2048).String()))
 
 			by := reports.Find("has By entries")
 			byEvents := by.SpecEvents.WithType(types.SpecEventByStart | types.SpecEventByEnd)

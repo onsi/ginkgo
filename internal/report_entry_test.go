@@ -3,6 +3,8 @@ package internal_test
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"math/big"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -36,6 +38,21 @@ func (s ColorableStringerStruct) String() string {
 
 func (s ColorableStringerStruct) ColorableString() string {
 	return fmt.Sprintf("{{red}}%s {{green}}%d{{/}}", s.Label, s.Count)
+}
+
+type UnencodableStringer struct {
+	Label string
+	C     chan int
+}
+
+func (s UnencodableStringer) String() string {
+	return "I am " + s.Label
+}
+
+type Modulus struct{ *big.Int }
+
+func (m Modulus) String() string {
+	return fmt.Sprintf("%d-bit modulus", m.BitLen())
 }
 
 func reportEntryJSONRoundTrip(reportEntry internal.ReportEntry) internal.ReportEntry {
@@ -188,6 +205,48 @@ var _ = Describe("ReportEntry and ReportEntries", func() {
 			rtEntry := reportEntryJSONRoundTrip(reportEntry)
 			Ω(rtEntry.GetRawValue()).Should(Equal(map[string]any{"Label": "bob", "Count": float64(17)}))
 			Ω(rtEntry.StringRepresentation()).Should(Equal("{{red}}bob {{green}}17{{/}}"))
+		})
+	})
+
+	DescribeTable("with a passed-in value that JSON can't encode",
+		func(value any, representation string) {
+			reportEntry, err = internal.NewReportEntry("name", cl, value)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(reportEntry.StringRepresentation()).Should(Equal(representation))
+
+			rtEntry := reportEntryJSONRoundTrip(reportEntry)
+			Ω(rtEntry.GetRawValue()).Should(Equal(representation))
+			Ω(rtEntry.StringRepresentation()).Should(Equal(representation))
+
+			// the CLI decodes and re-encodes reports when it merges them
+			Ω(reportEntryJSONRoundTrip(rtEntry)).Should(Equal(rtEntry))
+		},
+		Entry("NaN", math.NaN(), "NaN"),
+		Entry("a struct with a nested unsupported value", struct{ Ratio float64 }{math.Inf(1)}, "{Ratio:+Inf}"),
+		Entry("a Stringer", UnencodableStringer{Label: "bob"}, "I am bob"),
+	)
+
+	Context("with a passed-in number that overflows float64", func() {
+		It("round-trips through JSON without losing precision", func() {
+			n := new(big.Int).Lsh(big.NewInt(1), 2048)
+			reportEntry, err = internal.NewReportEntry("name", cl, map[string]any{"modulus": n})
+			Ω(err).ShouldNot(HaveOccurred())
+
+			rtEntry := reportEntryJSONRoundTrip(reportEntry)
+			Ω(rtEntry.GetRawValue()).Should(Equal(map[string]any{"modulus": json.Number(n.String())}))
+			Ω(rtEntry.StringRepresentation()).Should(Equal(reportEntry.StringRepresentation()))
+			Ω(reportEntryJSONRoundTrip(rtEntry)).Should(Equal(rtEntry))
+		})
+	})
+
+	Context("with a passed-in stringer that encodes as a number that overflows float64", func() {
+		It("keeps its StringRepresentation", func() {
+			reportEntry, err = internal.NewReportEntry("name", cl, Modulus{new(big.Int).Lsh(big.NewInt(1), 2048)})
+			Ω(err).ShouldNot(HaveOccurred())
+
+			rtEntry := reportEntryJSONRoundTrip(reportEntry)
+			Ω(rtEntry.StringRepresentation()).Should(Equal("2049-bit modulus"))
+			Ω(reportEntryJSONRoundTrip(rtEntry)).Should(Equal(rtEntry))
 		})
 	})
 

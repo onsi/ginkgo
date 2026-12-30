@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -29,15 +30,16 @@ func (rev ReportEntryValue) String() string {
 	if rev.raw == nil {
 		return ""
 	}
+	//only decoded values have a Representation, and it takes precedence as a decoded json.Number is a Stringer
+	if rev.Representation != "" {
+		return rev.Representation
+	}
 	if colorableStringer, ok := rev.raw.(ColorableStringer); ok {
 		return colorableStringer.ColorableString()
 	}
 
 	if stringer, ok := rev.raw.(fmt.Stringer); ok {
 		return stringer.String()
-	}
-	if rev.Representation != "" {
-		return rev.Representation
 	}
 	return fmt.Sprintf("%+v", rev.raw)
 }
@@ -53,7 +55,11 @@ func (rev ReportEntryValue) MarshalJSON() ([]byte, error) {
 	}
 	asJSON, err := json.Marshal(rev.raw)
 	if err != nil {
-		return nil, err
+		//JSON can't encode every value (e.g. NaN or a channel) and an error here would cost us the entire report
+		asJSON, err = json.Marshal(out.Representation)
+		if err != nil {
+			return nil, err
+		}
 	}
 	out.AsJSON = string(asJSON)
 
@@ -71,7 +77,13 @@ func (rev *ReportEntryValue) UnmarshalJSON(data []byte) error {
 	}
 	rev.AsJSON = in.AsJSON
 	rev.Representation = in.Representation
-	return json.Unmarshal([]byte(in.AsJSON), &(rev.raw))
+	if json.Unmarshal([]byte(in.AsJSON), &(rev.raw)) == nil {
+		return nil
+	}
+	//numbers that overflow float64 (e.g. a large *big.Int) are decoded as json.Number
+	decoder := json.NewDecoder(strings.NewReader(in.AsJSON))
+	decoder.UseNumber()
+	return decoder.Decode(&(rev.raw))
 }
 
 func (rev ReportEntryValue) GobEncode() ([]byte, error) {
@@ -118,7 +130,7 @@ func (entry ReportEntry) StringRepresentation() string {
 // If called in-process this will be the same object that was passed into AddReportEntry.
 // If used from a rehydrated JSON file _or_ in a ReportAfterSuite when running in parallel this will be
 // a JSON-decoded {}interface.  If you want to reconstitute your original object you can decode the entry.Value.AsJSON
-// field yourself.
+// field yourself.  An object that can't be encoded as JSON is stored as its string representation.
 func (entry ReportEntry) GetRawValue() any {
 	return entry.Value.GetRawValue()
 }

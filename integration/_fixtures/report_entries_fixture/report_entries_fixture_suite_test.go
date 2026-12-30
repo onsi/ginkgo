@@ -2,6 +2,8 @@ package report_entries_fixture_test
 
 import (
 	"fmt"
+	"math"
+	"math/big"
 	"testing"
 	"time"
 
@@ -49,6 +51,11 @@ var _ = Describe("top-level container", func() {
 		AddReportEntry("fails-failure-report", 5, ReportEntryVisibilityFailureOrVerbose)
 		AddReportEntry("fails-never-see-report", 6, ReportEntryVisibilityNever)
 		Fail("boom")
+	})
+
+	It("adds values that are awkward to encode as JSON", func() {
+		AddReportEntry("nan-report", math.NaN())
+		AddReportEntry("huge-number-report", new(big.Int).Lsh(big.NewInt(1), 2048))
 	})
 
 	It("has By entries", func() {
