@@ -39,13 +39,15 @@ func (d *DeltaTracker) Delta(suites internal.TestSuites) (delta Delta, errors Su
 
 	d.packageHashes.StartTrackingUsage()
 
-	for _, suite := range d.suites {
+	for path, suite := range d.suites {
 		if providedSuitePaths[suite.Suite.Path] {
 			if suite.Delta() > 0 {
 				delta.modifiedSuites = append(delta.modifiedSuites, suite)
 			}
 		} else {
 			delta.RemovedSuites = append(delta.RemovedSuites, suite)
+			// its package hashes are pruned below, so if it comes back it is a new suite
+			delete(d.suites, path)
 		}
 	}
 
