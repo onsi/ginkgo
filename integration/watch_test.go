@@ -309,4 +309,26 @@ var _ = Describe("Watch", MarkSlow, func() {
 			Eventually(session).Should(gbytes.Say("D Suite"))
 		})
 	})
+
+	Describe("when a test suite is removed and then comes back", func() {
+		It("should run it as a new suite and keep monitoring it", func() {
+			fm.MountFixture("watch", "D")
+			session = startGinkgo(fm.PathTo("watch"), "watch", "-succinct", "-r", "-depth=1")
+			Eventually(session).Should(gbytes.Say("Watching 4 suites"))
+
+			Ω(os.RemoveAll(fm.PathTo("watch", "D"))).Should(Succeed())
+			// once a later change is detected, the removal has been too
+			modifyCode("A")
+			Eventually(session).Should(gbytes.Say("Detected changes in"))
+			Eventually(session).Should(gbytes.Say("Resuming watch"))
+
+			fm.MountFixture("watch", "D")
+			Eventually(session).Should(gbytes.Say("Detected 1 new suite"))
+			Eventually(session).Should(gbytes.Say("D Suite"))
+
+			modifyCode("D")
+			Eventually(session).Should(gbytes.Say("Detected changes in"))
+			Eventually(session).Should(gbytes.Say("D Suite"))
+		})
+	})
 })
