@@ -3,7 +3,7 @@
 ### Features
 
 ### Fixes
-- A value passed to `AddReportEntry` that can't be encoded as JSON, such as `NaN` or a struct with an exported channel field, is stored in reports as its string representation.  It used to hang `ginkgo -p`, and to lose the reports of a serial run.  A number too large for a `float64`, such as a 2048-bit `*big.Int`, no longer fails the spec under `ginkgo -p` or loses the JSON report.
+- A value passed to `AddReportEntry` that can't be encoded as JSON, such as `NaN` or a struct with an exported channel field, is stored in reports as its string representation.  It used to hang `ginkgo -p`, and to lose the reports of a serial run.  A number too large for a `float64`, such as a 2048-bit `*big.Int`, no longer fails the spec under `ginkgo -p` or loses the JSON report.  Thanks @mansur-akhmadi! (#1745, #1746)
 
 ### Maintenance
 
