@@ -10,6 +10,7 @@
 - `ginkgo watch` notices when a file with an old modification time is moved into a package, and when one of a package's files is deleted.  Both used to be missed once the suite had run since the package was last edited.  A file with a modification time in the future no longer makes it run the suite over and over.
 
 ### Maintenance
+- Ginkgo requires Gomega v1.47.8 or later, and a newer `google/pprof`.
 
 ## 2.41.1
 
