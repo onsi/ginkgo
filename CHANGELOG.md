@@ -8,6 +8,7 @@
 - `ginkgo watch` no longer panics when the directory of a watched suite goes away and comes back, for example when switching to another git branch and back.  The suite is run again as a new suite.  Thanks @Ibrahem-al! (#1749, #1750)
 - `ginkgo watch` runs a suite again when a package it imports goes away and comes back, for example when switching to another git branch and back, and when a package that it already imports is created.  The suite used to stay at its failed compile until the suite itself was edited.  A package that watch has never found is noticed as it is created only if it belongs to your module, to another module in its workspace or to a module replaced by a directory, as these were when watch started.
 - `ginkgo watch` notices when a file with an old modification time is moved into a package, and when one of a package's files is deleted.  Both used to be missed once the suite had run since the package was last edited.  A file with a modification time in the future no longer makes it run the suite over and over.
+- When a suite fails before any of its specs run, for example because it doesn't compile or is empty under `--fail-on-empty`, `--gojson-report` now records it as `fail`.  It used to record `skip`.  Suites that never ran because an earlier one failed, or because the run was interrupted, are now `fail` too.  Thanks @okdaokda! (#1751)
 
 ### Maintenance
 - Ginkgo requires Gomega v1.47.8 or later, and a newer `google/pprof`.
