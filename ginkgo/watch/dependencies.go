@@ -44,6 +44,18 @@ func (d Dependencies) Dependencies() map[string]int {
 	return d.deps
 }
 
+// a dependency that can't be imported is kept so that the suite is run again once it can be
+func (d Dependencies) keepMissing(previous Dependencies) {
+	for dep, depth := range previous.deps {
+		if _, ok := d.deps[dep]; ok {
+			continue
+		}
+		if _, err := d.buildConfig.ImportDir(dep, 0); err != nil {
+			d.deps[dep] = depth
+		}
+	}
+}
+
 func (d Dependencies) seedWithDepsForPackageAtPath(path string) error {
 	pkg, err := d.buildConfig.ImportDir(path, 0)
 	if err != nil {

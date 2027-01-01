@@ -331,4 +331,54 @@ var _ = Describe("Watch", MarkSlow, func() {
 			Eventually(session).Should(gbytes.Say("D Suite"))
 		})
 	})
+
+	Describe("when a dependency is removed and then comes back", func() {
+		var dependency, elsewhere string
+
+		BeforeEach(func() {
+			dependency, elsewhere = fm.PathTo("watch", "B"), fm.PathTo("elsewhere")
+		})
+
+		// A imports B, and C depends on neither
+		watchAndRemoveDependency := func() {
+			GinkgoHelper()
+			session = startGinkgo(fm.PathTo("watch"), "watch", "-succinct", "-r", "-depth=1")
+			Eventually(session).Should(gbytes.Say("Watching"))
+
+			Ω(os.Rename(dependency, elsewhere)).Should(Succeed())
+			Eventually(session).Should(gbytes.Say("Failed to compile A"))
+			Eventually(session).Should(gbytes.Say("Resuming watch"))
+
+			// modifyCode sleeps long enough for watch to look again while the dependency is missing
+			seen := len(session.Out.Contents())
+			modifyCode("C")
+			Eventually(session).Should(gbytes.Say("C Suite"))
+			Eventually(session).Should(gbytes.Say("Resuming watch"))
+			since := string(session.Out.Contents()[seen:])
+			Ω(since).ShouldNot(ContainSubstring("Failed to compile"))
+			Ω(since).ShouldNot(ContainSubstring(filepath.Join("watch", "B")))
+		}
+
+		It("reruns the dependent suite when the dependency, a suite itself, is moved back unchanged", func() {
+			watchAndRemoveDependency()
+
+			seen := len(session.Out.Contents())
+			Ω(os.Rename(elsewhere, dependency)).Should(Succeed())
+			// watch can see that B's files are back before it lists B as a suite, so A and B run in either order
+			Eventually(func() string {
+				return string(session.Out.Contents()[seen:])
+			}).Should(And(ContainSubstring("A Suite"), ContainSubstring("B Suite")))
+		})
+
+		It("reruns the dependent suite when the dependency, not a suite, is written again", func() {
+			fm.RemoveFile("watch", "B/B_suite_test.go")
+			fm.RemoveFile("watch", "B/B_test.go")
+			code := fm.ContentOf("watch", "B/B.go")
+			watchAndRemoveDependency()
+
+			Ω(os.Mkdir(dependency, 0777)).Should(Succeed())
+			fm.WriteFile("watch", "B/B.go", code)
+			Eventually(session).Should(gbytes.Say("A Suite"))
+		})
+	})
 })

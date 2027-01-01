@@ -36,23 +36,31 @@ func (p *PackageHash) CheckForChanges() bool {
 	codeHash, codeModifiedTime, testHash, testModifiedTime, deleted := p.computeHashes()
 
 	if deleted {
-		if !p.Deleted {
-			t := time.Now()
-			p.CodeModifiedTime = t
-			p.TestModifiedTime = t
+		if p.Deleted {
+			return false
 		}
+		t := time.Now()
+		p.CodeModifiedTime = t
+		p.TestModifiedTime = t
 		p.Deleted = true
 		return true
 	}
 
 	modified := false
+	returned := p.Deleted
 	p.Deleted = false
 
-	if p.codeHash != codeHash {
+	if returned {
+		// files that are moved back keep their times and hashes, so a return counts as modified now
+		codeModifiedTime = time.Now()
+		testModifiedTime = codeModifiedTime
+	}
+
+	if returned || p.codeHash != codeHash {
 		p.CodeModifiedTime = codeModifiedTime
 		modified = true
 	}
-	if p.testHash != testHash {
+	if returned || p.testHash != testHash {
 		p.TestModifiedTime = testModifiedTime
 		modified = true
 	}

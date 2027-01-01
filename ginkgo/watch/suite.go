@@ -55,6 +55,7 @@ func (s *Suite) MarkAsRunAndRecomputedDependencies(maxDepth int) error {
 	if err != nil {
 		return err
 	}
+	deps.keepMissing(s.Dependencies)
 
 	s.sharedPackageHashes.Add(s.Suite.Path)
 	for dep := range deps.Dependencies() {
