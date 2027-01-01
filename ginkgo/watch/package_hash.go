@@ -19,12 +19,14 @@ type PackageHash struct {
 	codeHash    string
 	testHash    string
 	watchRegExp *regexp.Regexp
+	lastChecked time.Time
 }
 
 func NewPackageHash(path string, watchRegExp *regexp.Regexp) *PackageHash {
 	p := &PackageHash{
 		path:        path,
 		watchRegExp: watchRegExp,
+		lastChecked: time.Now(),
 	}
 
 	p.codeHash, _, p.testHash, _, p.Deleted = p.computeHashes()
@@ -33,48 +35,43 @@ func NewPackageHash(path string, watchRegExp *regexp.Regexp) *PackageHash {
 }
 
 func (p *PackageHash) CheckForChanges() bool {
+	checkedAt := time.Now()
 	codeHash, codeModifiedTime, testHash, testModifiedTime, deleted := p.computeHashes()
 
-	if deleted {
-		if p.Deleted {
-			return false
-		}
-		t := time.Now()
-		p.CodeModifiedTime = t
-		p.TestModifiedTime = t
-		p.Deleted = true
-		return true
-	}
-
 	modified := false
-	returned := p.Deleted
-	p.Deleted = false
-
-	if returned {
-		// files that are moved back keep their times and hashes, so a return counts as modified now
-		codeModifiedTime = time.Now()
-		testModifiedTime = codeModifiedTime
-	}
-
-	if returned || p.codeHash != codeHash {
-		p.CodeModifiedTime = codeModifiedTime
+	// Deleted is compared too, as --watch-regexp may leave the Go files out of the hash
+	if p.codeHash != codeHash || p.Deleted != deleted {
+		p.CodeModifiedTime = p.changeTime(codeModifiedTime)
 		modified = true
 	}
-	if returned || p.testHash != testHash {
-		p.TestModifiedTime = testModifiedTime
+	if p.testHash != testHash {
+		p.TestModifiedTime = p.changeTime(testModifiedTime)
 		modified = true
 	}
 
 	p.codeHash = codeHash
 	p.testHash = testHash
+	p.Deleted = deleted
+	p.lastChecked = checkedAt
 	return modified
 }
 
+// changeTime returns the newest file's time, so that a suite which started after an edit doesn't run again for it.  A time that isn't between the
+// last check and now counts as now: a file moved into place keeps an old time, and a removed file leaves none.
+func (p *PackageHash) changeTime(newestFile time.Time) time.Time {
+	now := time.Now()
+	if newestFile.Before(p.lastChecked) || newestFile.After(now) {
+		return now
+	}
+	return newestFile
+}
+
+// deleted is true when there is no Go code to import, even if the directory is still there
 func (p *PackageHash) computeHashes() (codeHash string, codeModifiedTime time.Time, testHash string, testModifiedTime time.Time, deleted bool) {
+	deleted = true
 	entries, err := os.ReadDir(p.path)
 
 	if err != nil {
-		deleted = true
 		return
 	}
 
@@ -98,6 +95,10 @@ func (p *PackageHash) computeHashes() (codeHash string, codeModifiedTime time.Ti
 				testModifiedTime = info.ModTime()
 			}
 			continue
+		}
+
+		if strings.HasSuffix(info.Name(), ".go") {
+			deleted = false
 		}
 
 		if p.watchRegExp.MatchString(info.Name()) {

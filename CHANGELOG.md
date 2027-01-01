@@ -7,6 +7,7 @@
 - A label filter with a regular expression that is missing its closing `/` is now a syntax error.  `--label-filter='/dog && cat'` used to look for the text `dog && cat`, so it could run no specs and still pass.  A filter such as `/dog`, which used to work, now needs its closing slash: `/dog/`.  Thanks @eduardo-afonsojr! (#1747, #1748)
 - `ginkgo watch` no longer panics when the directory of a watched suite goes away and comes back, for example when switching to another git branch and back.  The suite is run again as a new suite.  Thanks @Ibrahem-al! (#1749, #1750)
 - `ginkgo watch` runs a suite again when a package it imports goes away and comes back, for example when switching to another git branch and back.  The suite used to stay at its failed compile until the suite itself was edited.
+- `ginkgo watch` notices when a file with an old modification time is moved into a package, and when one of a package's files is deleted.  Both used to be missed once the suite had run since the package was last edited.  A file with a modification time in the future no longer makes it run the suite over and over.
 
 ### Maintenance
 

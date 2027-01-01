@@ -381,4 +381,22 @@ var _ = Describe("Watch", MarkSlow, func() {
 			Eventually(session).Should(gbytes.Say("A Suite"))
 		})
 	})
+
+	It("runs the dependent suites when a file is moved into a dependency with an old modification time", func() {
+		elsewhere, old := fm.PathTo("old.go"), time.Now().Add(-time.Hour)
+		Ω(os.WriteFile(elsewhere, []byte("package B\n"), 0666)).Should(Succeed())
+		Ω(os.Chtimes(elsewhere, old, old)).Should(Succeed())
+
+		session = startGinkgo(fm.PathTo("watch"), "watch", "-succinct", "A")
+		Eventually(session).Should(gbytes.Say("A Suite"))
+		// a file is only too old once watch has run the suite for a change
+		modifyCode("A")
+		Eventually(session).Should(gbytes.Say("Detected changes in"))
+		Eventually(session).Should(gbytes.Say("A Suite"))
+		Eventually(session).Should(gbytes.Say("Resuming watch"))
+
+		Ω(os.Rename(elsewhere, fm.PathTo("watch", "B", "old.go"))).Should(Succeed())
+		Eventually(session).Should(gbytes.Say("Detected changes in"))
+		Eventually(session).Should(gbytes.Say("A Suite"))
+	})
 })
