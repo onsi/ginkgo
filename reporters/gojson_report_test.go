@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/mfridman/tparse/parse"
@@ -105,6 +106,26 @@ var _ = Describe("GoJSONReport", func() {
 			snaps.MatchSnapshot(GinkgoT(), summaryOutput.String(), "package summary output match")
 		})
 	})
+
+	DescribeTable("the suite's result",
+		func(specsThatWillRun int, succeeded bool, expectedAction string) {
+			report.PreRunStats.SpecsThatWillRun = specsThatWillRun
+			report.SpecReports = nil
+			report.SuiteSucceeded = succeeded
+
+			dst := filepath.Join(GinkgoT().TempDir(), "report.go.json")
+			Ω(reporters.GenerateGoTestJSONReport(report, dst)).Should(Succeed())
+			content, err := os.ReadFile(dst)
+			Ω(err).ShouldNot(HaveOccurred())
+			lines := strings.Split(strings.TrimSpace(string(content)), "\n")
+			Ω(lines).Should(HaveLen(2))
+			Ω(lines[1]).Should(ContainSubstring(`"Action":"` + expectedAction + `"`))
+		},
+		Entry("is pass when the suite ran specs and succeeded", 1, true, "pass"),
+		Entry("is fail when the suite ran specs and failed", 1, false, "fail"),
+		Entry("is skip when the suite ran no specs and succeeded", 0, true, "skip"),
+		Entry("is fail when the suite ran no specs and failed", 0, false, "fail"),
+	)
 
 	Describe("MergeAndCleanupGoTestJSONReports", func() {
 		var dir string

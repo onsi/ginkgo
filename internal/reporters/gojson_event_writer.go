@@ -32,12 +32,12 @@ func (r *GoJSONEventWriter) WriteSuiteStart(report *gojsonReport) error {
 func (r *GoJSONEventWriter) WriteSuiteResult(report *gojsonReport) error {
 	var action GoJSONAction
 	switch {
+	case !report.o.SuiteSucceeded:
+		action = GoJSONFail
 	case report.o.PreRunStats.SpecsThatWillRun == 0:
 		action = GoJSONSkip
-	case report.o.SuiteSucceeded:
-		action = GoJSONPass
 	default:
-		action = GoJSONFail
+		action = GoJSONPass
 	}
 	e := &gojsonEvent{
 		Time:        &report.o.EndTime,
