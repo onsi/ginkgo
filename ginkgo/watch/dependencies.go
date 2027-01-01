@@ -8,16 +8,18 @@ import (
 type Dependencies struct {
 	deps        map[string]int
 	buildConfig *build.Context
+	importDirs  importDirs
 }
 
 func NewDependencies(path string, maxDepth int) (Dependencies, error) {
-	return newDependencies(path, maxDepth, &build.Default)
+	return newDependencies(path, maxDepth, &build.Default, nil)
 }
 
-func newDependencies(path string, maxDepth int, buildConfig *build.Context) (Dependencies, error) {
+func newDependencies(path string, maxDepth int, buildConfig *build.Context, dirs importDirs) (Dependencies, error) {
 	d := Dependencies{
 		deps:        map[string]int{},
 		buildConfig: buildConfig,
+		importDirs:  dirs,
 	}
 
 	if maxDepth == 0 {
@@ -42,18 +44,6 @@ func newDependencies(path string, maxDepth int, buildConfig *build.Context) (Dep
 
 func (d Dependencies) Dependencies() map[string]int {
 	return d.deps
-}
-
-// a dependency that can't be imported is kept so that the suite is run again once it can be
-func (d Dependencies) keepMissing(previous Dependencies) {
-	for dep, depth := range previous.deps {
-		if _, ok := d.deps[dep]; ok {
-			continue
-		}
-		if _, err := d.buildConfig.ImportDir(dep, 0); err != nil {
-			d.deps[dep] = depth
-		}
-	}
 }
 
 func (d Dependencies) seedWithDepsForPackageAtPath(path string) error {
@@ -81,7 +71,6 @@ func (d Dependencies) addDepsForDepth(depth int) {
 func (d Dependencies) addDepsForDep(dep string, depth int) {
 	pkg, err := d.buildConfig.ImportDir(dep, 0)
 	if err != nil {
-		println(err.Error())
 		return
 	}
 	d.resolveAndAdd(pkg.Imports, depth)
@@ -90,11 +79,15 @@ func (d Dependencies) addDepsForDep(dep string, depth int) {
 func (d Dependencies) resolveAndAdd(deps []string, depth int) {
 	for _, dep := range deps {
 		pkg, err := d.buildConfig.Import(dep, ".", 0)
-		if err != nil {
-			continue
+		dir := pkg.Dir
+		if err != nil && dir == "" {
+			// the directory where the package would appear is watched like any other dependency, so the suite runs once it does
+			dir = d.importDirs.dirFor(dep)
+		} else if d.importDirs != nil && !pkg.Goroot {
+			d.importDirs[dep] = dir
 		}
-		if !pkg.Goroot && (!matchesGinkgoOrGomega(pkg.Dir) || matchesGinkgoIntegration(pkg.Dir)) {
-			d.addDepIfNotPresent(pkg.Dir, depth)
+		if dir != "" && !pkg.Goroot && (!matchesGinkgoOrGomega(dir) || matchesGinkgoIntegration(dir)) {
+			d.addDepIfNotPresent(dir, depth)
 		}
 	}
 }

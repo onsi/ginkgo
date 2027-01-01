@@ -380,6 +380,46 @@ var _ = Describe("Watch", MarkSlow, func() {
 			fm.WriteFile("watch", "B/B.go", code)
 			Eventually(session).Should(gbytes.Say("A Suite"))
 		})
+
+		It("reruns the dependent suite when they both went away and the dependent suite came back first", func() {
+			session = startGinkgo(fm.PathTo("watch"), "watch", "-succinct", "-r", "-depth=1")
+			Eventually(session).Should(gbytes.Say("Watching 3 suites"))
+
+			dependent, dependentElsewhere := fm.PathTo("watch", "A"), fm.PathTo("dependent-elsewhere")
+			Ω(os.Rename(dependent, dependentElsewhere)).Should(Succeed())
+			Ω(os.Rename(dependency, elsewhere)).Should(Succeed())
+			// once a later change is detected, the removals have been too
+			modifyCode("C")
+			Eventually(session).Should(gbytes.Say("C Suite"))
+			Eventually(session).Should(gbytes.Say("Resuming watch"))
+
+			Ω(os.Rename(dependentElsewhere, dependent)).Should(Succeed())
+			Eventually(session).Should(gbytes.Say("Detected 1 new suite"))
+			Eventually(session).Should(gbytes.Say("Failed to compile A"))
+			Eventually(session).Should(gbytes.Say("Resuming watch"))
+
+			Ω(os.Rename(elsewhere, dependency)).Should(Succeed())
+			Eventually(session).Should(gbytes.Say("A Suite"))
+		})
+	})
+
+	It("runs a suite once when a package that it already imports is created", func() {
+		session = startGinkgo(fm.PathTo("watch"), "watch", "-succinct", "-r", "-depth=1")
+		Eventually(session).Should(gbytes.Say("Watching 3 suites"))
+
+		importsE := strings.NewReplacer("package A", "package C", "B", "E").Replace(fm.ContentOf("watch", "A/A.go"))
+		createFile(fm.PathTo("watch", "C", "C.go"), []byte(importsE))
+		Eventually(session).Should(gbytes.Say("Failed to compile C"))
+		Eventually(session).Should(gbytes.Say("Resuming watch"))
+
+		elsewhere := fm.PathTo("elsewhere")
+		Ω(os.Mkdir(elsewhere, 0777)).Should(Succeed())
+		Ω(os.WriteFile(filepath.Join(elsewhere, "E.go"), []byte("package E\n\nfunc DoIt() string { return \"done!\" }\n"), 0666)).Should(Succeed())
+		Ω(os.Rename(elsewhere, fm.PathTo("watch", "E"))).Should(Succeed())
+		Eventually(session).Should(gbytes.Say("C Suite"))
+		// watch looks for changes every second
+		Consistently(session, 2500*time.Millisecond).ShouldNot(gbytes.Say("Detected changes in"))
+		Ω(strings.Count(string(session.Out.Contents()), "Failed to compile C")).Should(Equal(1))
 	})
 
 	It("runs the dependent suites when a file is moved into a dependency with an old modification time", func() {
