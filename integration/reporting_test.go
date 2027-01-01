@@ -346,6 +346,10 @@ var _ = Describe("Reporting", func() {
 			Ω(lines).Should(ContainElement("##teamcity[testSuiteFinished name='']"))
 		}
 
+		checkGoJSONFailedCompilationReport := func(data string) {
+			Ω(data).Should(MatchRegexp(`"Action":"fail","Package":"[^"]*/malformed_sub_package"`))
+		}
+
 		Context("the default behavior", func() {
 			BeforeEach(func() {
 				session := startGinkgo(fm.PathTo("reporting"), "--no-color", "-r", "--keep-going", "--procs=2", "--json-report=out.json", "--gojson-report=out.go.json", "--junit-report=out.xml", "--teamcity-report=out.tc", "-seed=17")
@@ -366,6 +370,8 @@ var _ = Describe("Reporting", func() {
 				checkTeamcityReport(fm.ContentOf("reporting", "out.tc"))
 				checkTeamcitySubpackageReport(fm.ContentOf("reporting", "out.tc"))
 				checkTeamcityFailedCompilationReport(fm.ContentOf("reporting", "out.tc"))
+
+				checkGoJSONFailedCompilationReport(fm.ContentOf("reporting", "out.go.json"))
 			})
 		})
 
