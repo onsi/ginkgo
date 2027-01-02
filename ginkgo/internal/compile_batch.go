@@ -357,6 +357,11 @@ func installBinary(built, target string) error {
 	if !replaceable(target) {
 		return errLeaveToGo
 	}
+	return moveBinary(built, target)
+}
+
+// moveBinary copies a binary that can't be renamed to target, as when target is on another filesystem
+func moveBinary(built, target string) error {
 	if err := os.Rename(built, target); err == nil {
 		return nil
 	}
@@ -385,8 +390,10 @@ func installBinary(built, target string) error {
 	}
 	if err != nil {
 		os.Remove(out.Name())
+		return err
 	}
-	return err
+	os.Remove(built)
+	return nil
 }
 
 type goEnv struct {
