@@ -450,6 +450,33 @@ var _ = Describe("Profiling Specs", MarkSlow, func() {
 				}
 			})
 		})
+
+		Context("when output-dir is on a different filesystem than the package", func() {
+			It("moves the binary to output-dir and still merges the reports", func() {
+				outputDir, err := os.MkdirTemp("/dev/shm", "ginkgo-output-dir-")
+				if err != nil {
+					Skip("needs a writable /dev/shm: " + err.Error())
+				}
+				DeferCleanup(os.RemoveAll, outputDir)
+
+				probe := filepath.Join(fm.TmpDir, "probe")
+				Ω(os.WriteFile(probe, nil, 0666)).Should(Succeed())
+				if os.Rename(probe, filepath.Join(outputDir, "probe")) == nil {
+					Skip("needs /dev/shm to be on a different filesystem than the fixtures")
+				}
+
+				session := startGinkgo(fm.PathTo("profile"), "--no-color", "--cpuprofile=cpu.out", "--junit-report=report.xml", "--output-dir="+outputDir, "./block_contest")
+				Eventually(session).Should(gexec.Exit(0))
+
+				binary := filepath.Join(outputDir, "block_contest.test")
+				Ω(binary).Should(BeAnExistingFile())
+				info, err := os.Stat(binary)
+				Ω(err).ShouldNot(HaveOccurred())
+				Ω(info.Mode().Perm()&0100).ShouldNot(BeZero(), "keep the binary executable")
+				Ω(fm.PathTo("profile", "block_contest", "block_contest.test")).ShouldNot(BeAnExistingFile(), "move, not copy, the binary")
+				Ω(filepath.Join(outputDir, "report.xml")).Should(BeAnExistingFile())
+			})
+		})
 	})
 
 	Context("when a suite has programmatic focus", func() {

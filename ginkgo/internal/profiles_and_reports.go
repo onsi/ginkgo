@@ -225,7 +225,7 @@ func finalizeProfiles(suites TestSuites, cliConfig types.CLIConfig, goFlagsConfi
 					}
 				}
 			} else {
-				if err := os.Rename(src, dst); err != nil {
+				if err := moveBinary(src, dst); err != nil {
 					if err = warn(err); err != nil {
 						return messages, err
 					}
